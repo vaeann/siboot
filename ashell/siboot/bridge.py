@@ -57,9 +57,9 @@ no runtime and the bridge does nothing. iOS keeps its system libraries in
 the shared cache, not as files: the runtime is opened, never looked for on
 disk (BariStore alpha.1 looked, so it never started).
 
-The page is dark (its theme-color is #170a10), so the own view is dark too:
-nothing white shows before the page paints, and the status bar's letters
-stay light."""
+The page is light (its theme-color is #f7eef1), so the own view is light too:
+nothing dark shows before the page paints, and the status bar's letters
+stay dark."""
 
 import ctypes
 import itertools
@@ -77,7 +77,7 @@ _id, _sel, _bool, _long, _ulong = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bo
 # outlives an update's restart (launcher.py lets siboot's own modules go).
 _kept = vars(ctypes).setdefault("_siboot_imps", [])
 _turn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)         # dispatch_sync_f's work function (its context)
-DARK = 2                # UIUserInterfaceStyle.dark: the page is dark
+LIGHT = 1               # UIUserInterfaceStyle.light: the page is light
 
 
 class Missing(Exception):
@@ -586,11 +586,11 @@ class Bridge:
             view = rt.send(vc, "view")
             if not view:
                 raise Missing("no view")
-            # The page's own dark (#170a10): nothing white shows before the page paints.
-            dark = rt.send(colours, "colorWithRed:green:blue:alpha:",
-                           0x17 / 255, 0x0A / 255, 0x10 / 255, 1.0,
+            # The page's own light (#f7eef1): nothing dark shows before the page paints.
+            light = rt.send(colours, "colorWithRed:green:blue:alpha:",
+                            0xF7 / 255, 0xEE / 255, 0xF1 / 255, 1.0,
                            argtypes=[ctypes.c_double] * 4)
-            rt.send(view, "setBackgroundColor:", dark, restype=None, argtypes=[_id])
+            rt.send(view, "setBackgroundColor:", light, restype=None, argtypes=[_id])
             rt.send(view, "addSubview:", wv, restype=None, argtypes=[_id])
             if not rt.responds(view, "keyboardLayoutGuide"):
                 raise Missing("no keyboard layout guide")
@@ -607,7 +607,7 @@ class Bridge:
                 rt.send(fix, "setActive:", True, restype=None, argtypes=[_id])
             rt.send(vc, "setModalPresentationStyle:", 0, restype=None, argtypes=[_long])      # full screen
             rt.send(vc, "setModalTransitionStyle:", 2, restype=None, argtypes=[_long])        # cross dissolve
-            rt.send(vc, "setOverrideUserInterfaceStyle:", DARK, restype=None, argtypes=[_long])
+            rt.send(vc, "setOverrideUserInterfaceStyle:", LIGHT, restype=None, argtypes=[_long])
             self._load(wv, url)
             where = identifier(scene)
             rt.send(root, "presentViewController:animated:completion:", vc, True, None, restype=None,

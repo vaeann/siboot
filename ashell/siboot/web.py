@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in ART:
                 return self._send(404)
             return self._send(200, pkgutil.get_data(__package__, "assets/%s.png" % name), "image/png",
-                              "private, max-age=86400")
+                              "no-store")
         if route == "/certificate":
             # SideStore's answer to sidestore://certificate?callback_template=…,
             # opened in Safari while the Picture in Picture keeps siboot
