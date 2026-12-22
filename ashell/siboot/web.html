@@ -1709,7 +1709,7 @@ function aboutBody() {
       meta('siboot V 是 vaeann 维护的非官方简体中文版，V 取自 vaeann；原作是 FrizzleM 的 siboot。' +
            '与原版的区别：全中文界面、全屏显示（无 a-Shell 工具栏），启动命令为 sibootv，' +
            '安装与更新走 vaeann 的仓库；其中 SideStore 与 LiveContainer 是 vaeann 的优化版。')),
-    card(sectionTitle('about', 'siboot V ' + S.version), taskBox('about'),
+    card(sectionTitle('about', 'sibootv ' + S.version), taskBox('about'),
       h('div', {class: 'btns'}, secondary('检查更新', () => act('update'), {icon: 'refresh', disabled: busy()}))),
     card(sectionTitle('heart', '特别感谢'), h('div', {class: 'rows'},
       credit('FrizzleM', '原作 siboot 与 SideInstaller', 'https://github.com/FrizzleM/siboot'),
@@ -1819,7 +1819,7 @@ function settingsBody() {
       h('div', {class: 'btns'}, secondary(ui.log == null ? '显示日志' : '重新加载', loadLog),
         ui.log && secondary('复制', () => copyText(ui.log))),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
-    card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
+    card(sectionTitle('power', 'sibootv ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
         secondary('退出 siboot V', () => localPopup({title: '要退出 siboot V 吗？', ok: '退出', danger: true,
