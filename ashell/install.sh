@@ -1,6 +1,7 @@
 #!/bin/sh
-# siboot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+# siboot 简体中文版（非官方 Fork，原作 FrizzleM），适用于 a-Shell 或 a-Shell mini。
+# 粘贴到任一终端并按回车：
+#   curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh
 # It installs siboot and opens it. BRANCH below is where it downloads from.
 #
 # Puts siboot (ashell/bin/siboot.zip, checked against SHA256 below) in
@@ -21,26 +22,26 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=fd50b37c58dda08b1e30a1e63e62191a69754ca8125df10b71c6c00367a32781
-VERSION=2.4.0
+SHA256=38d9b7737ef0f43d94254ddd65b476d981211a8bc638e41205ded294fc5f52f9
+VERSION=2.4.0-zh.1
 BRANCH=main
 FILE=ashell/bin/siboot.zip
-BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH}"
+BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://cdn.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastly.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://gcore.jsdelivr.net/gh/vaeann/siboot@$BRANCH}"
 
 DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
 ok=1
 installed=0
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
-  echo "siboot runs in a-Shell or a-Shell mini, free on the"
-  echo "App Store. Open one of them and paste this line there:"
-  echo "  curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh"
+  echo "siboot 在 a-Shell 或 a-Shell mini 中运行，两者都可在"
+  echo "App Store 免费下载。打开其中一个，把这行粘贴进去："
+  echo "  curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh"
   ok=0
 fi
 if [ "$ok" = 1 ]; then
   rm -rf "$WORK"
   if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
-    echo "siboot can't write in $DOCS."
+    echo "siboot 无法写入 $DOCS。"
     ok=0
   fi
 fi
@@ -61,9 +62,9 @@ if [ "$ok" = 1 ]; then
     'except OSError:' \
     '    data = b""' \
     'if not data:' \
-    '    print("No answer from %s; trying the next." % host)' \
+    '    print("%s 没有回应，正在尝试下一个。" % host)' \
     'elif hashlib.sha256(data).hexdigest() != want:' \
-    '    print("The copy from %s is not the build this install line carries." % host)' \
+    '    print("%s 上的副本不是这条安装命令所带的版本。" % host)' \
     'else:' \
     '    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:' \
     '        del sys.modules[name]' \
@@ -72,9 +73,9 @@ if [ "$ok" = 1 ]; then
     '    version = update.place(path, want)' \
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
-    '    print("siboot %s is installed." % version)' \
+    '    print("siboot %s 已安装。" % version)' \
     > "$WORK/check.py"
-  echo "Downloading siboot $VERSION..."
+  echo "正在下载 siboot $VERSION…"
   # Each copy is checked, and the next host tried, by what check.py leaves
   # (the done file), not by exit statuses.
   for base in $BASES; do
@@ -86,12 +87,12 @@ if [ "$ok" = 1 ]; then
   done
   if [ -f "$WORK/done" ]; then
     installed=1
-    echo "Next time, just type siboot."
+    echo "下次直接输入 siboot 即可。"
     echo ""
   else
-    echo "Couldn't download siboot. Check the internet"
-    echo "connection, wait a few minutes after an"
-    echo "update, and paste the line again."
+    echo "无法下载 siboot。请检查网络"
+    echo "连接；更新后请等几分钟，"
+    echo "再重新粘贴这行命令。"
   fi
   rm -rf "$WORK"
 fi

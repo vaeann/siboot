@@ -63,7 +63,7 @@ def choose(url):
             pass
         return
     if not url.startswith(("https://", "http://")):
-        raise ValueError("An anisette server's address starts with https://")
+        raise ValueError("anisette 服务器地址应以 https:// 开头")
     state.write_private(state.path("anisette-choice"), url)
 
 
@@ -111,10 +111,10 @@ def advertised(client, server):
     except http.HttpError as e:
         raise RuntimeError("%s: %s" % (server, e)) from e
     if not isinstance(info, dict) or not isinstance(info.get("client_info"), str):
-        raise RuntimeError("%s: bad client_info" % server)
+        raise RuntimeError("%s：client_info 无效" % server)
     info = {"client_info": info["client_info"], "user_agent": str(info.get("user_agent") or "")}
     if android_adi(info) or not info["client_info"].strip():
-        raise RuntimeError("%s runs Apple's Android ADI library, which Apple refuses (-80046)" % server)
+        raise RuntimeError("%s 运行的是 Apple 的 Android ADI 库，Apple 会拒绝（-80046）" % server)
     return info
 
 
@@ -201,8 +201,8 @@ class Anisette:
             if "-45061" in message:
                 self.forget()
                 continue
-            raise RuntimeError("anisette server refused: %s" % message)
-        raise RuntimeError("anisette provisioning kept failing")
+            raise RuntimeError("anisette 服务器拒绝：%s" % message)
+        raise RuntimeError("anisette 身份预配一直失败")
 
     def _get_headers(self, client, body):
         """POST /v3/get_headers; a 5xx is asked again twice (servers have
@@ -221,7 +221,7 @@ class Anisette:
                 return reply if isinstance(reply, dict) else {}
             except http.HttpError as e:
                 raise RuntimeError("%s: %s" % (self.server, e)) from e
-        raise RuntimeError("%s: no answer" % self.server)
+        raise RuntimeError("%s：无响应" % self.server)
 
     def _provision(self, gs):
         start, finish = gs.url("midStartProvisioning"), gs.url("midFinishProvisioning")
@@ -230,16 +230,16 @@ class Anisette:
         try:
             ws = http.websocket(ws_url, timeout=30)
         except http.HttpError as e:
-            raise RuntimeError("anisette provisioning socket: %s" % e) from e
+            raise RuntimeError("anisette 预配连接：%s" % e) from e
         extra = {"X-Apple-I-MD-LU": self.local_user(), "X-Mme-Device-Id": self.device_id()}
         try:
             while True:
                 try:
                     text = ws.next_text(30)
                 except http.HttpError as e:
-                    raise RuntimeError("anisette provisioning: %s" % e) from e
+                    raise RuntimeError("anisette 预配：%s" % e) from e
                 if text is None:
-                    raise RuntimeError("anisette provisioning socket closed")
+                    raise RuntimeError("anisette 预配连接已关闭")
                 m = json.loads(text)
                 result = m.get("result")
                 if result == "GiveIdentifier":
@@ -256,7 +256,7 @@ class Anisette:
                     log("anisette: provisioned with %s" % self.server)
                     return
                 else:
-                    raise RuntimeError("anisette provisioning failed: %s %s" % (result, m.get("message") or ""))
+                    raise RuntimeError("anisette 预配失败：%s %s" % (result, m.get("message") or ""))
                 ws.send_text(json.dumps(reply))
         finally:
             ws.close()

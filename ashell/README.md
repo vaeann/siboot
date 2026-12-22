@@ -1,5 +1,10 @@
 # siboot for a-Shell
 
+> **简体中文 Fork 说明：**本仓库是 [FrizzleM/siboot](https://github.com/FrizzleM/siboot)
+> 的非官方简体中文版，界面、安装流程和终端提示已汉化，安装与更新从
+> [vaeann/siboot](https://github.com/vaeann/siboot) 下载。下方是上游英文技术文档，
+> 其中安装命令已换成本仓库；中文使用说明见[仓库首页](../README.md)。
+
 SideInstaller, from a terminal. siboot installs SideInstaller, SideStore,
 LiveContainer + SideStore, Madeira, AltStore or any IPA onto the iPhone it
 runs on, signed with your own Apple Account, from
@@ -36,7 +41,7 @@ for siboot's [Loopback](#loopback-wireguard). Before the first run:
 Then paste this line into a-Shell and press Return:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh
 ```
 
 It installs siboot and opens it; later, type `siboot`. The first time, the
@@ -389,7 +394,7 @@ Pushing main publishes it: `install.sh` and `bin/siboot.zip` are read from it
 (`BRANCH`), by the install line and by `siboot update`. raw.githubusercontent.com
 caches each file for about 5 minutes and jsDelivr for 12 hours, so after a
 push, purge them on jsDelivr
-(`https://purge.jsdelivr.net/gh/FrizzleM/siboot@main/ashell/install.sh` and
+(`https://purge.jsdelivr.net/gh/vaeann/siboot@main/ashell/install.sh` and
 `…/ashell/bin/siboot.zip`). A copy that doesn't match install.sh's SHA-256 is
 passed over for the next host.
 

@@ -23,8 +23,8 @@ def build():
 
 
 if not build():
-    print("siboot isn't installed whole. Paste its install line again:")
-    print("curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh")
+    print("siboot 没有完整安装。请重新粘贴它的安装命令：")
+    print("curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh")
     sys.exit(1)
 sys.path.insert(0, build())
 from siboot import launcher  # noqa: E402

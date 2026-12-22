@@ -42,7 +42,7 @@ def sources():
             saved = json.load(f)
     except (OSError, ValueError):
         saved = []
-    out = [_source(BUILT_IN, "FrizzleM's Source")]
+    out = [_source(BUILT_IN, "FrizzleM 的软件源")]
     for s in saved if isinstance(saved, list) else []:
         if isinstance(s, dict) and isinstance(s.get("url"), str) and s["url"] != BUILT_IN and \
                 not any(o["url"] == s["url"] for o in out):
@@ -78,12 +78,12 @@ def get(c, url, accept):
             why = "HTTP %d" % r.status
         except http.HttpError as e:
             if e.timeout:
-                raise http.HttpError("it did not answer in time", True)
+                raise http.HttpError("它没有及时响应", True)
             if not waits:
                 raise
             why = str(e)
         wait = waits.pop(0)
-        log("sources: %s: %s; trying again in %d s" % (url, why, wait))
+        log("软件源：%s：%s；%d 秒后重试" % (url, why, wait))
         time.sleep(wait)
 
 
@@ -133,7 +133,7 @@ def parse_source(doc, source):
                 "date": _text(v, "date"), "url": _text(v, "downloadURL"), "size": _size(v),
                 "sha256": _text(v, "sha256"), "min_os": _text(v, "minOSVersion"),
                 "notes": _text(v, "localizedDescription"),
-                "warning": "A beta track (%s): pre-release builds may be unstable." % channel if channel else ""}
+                "warning": "这是测试版通道（%s）：预发布版本可能不稳定。" % channel if channel else ""}
 
     apps = []
     for a in doc.get("apps") or [] if isinstance(doc, dict) else []:
@@ -183,11 +183,11 @@ def refresh():
             r = get(c, s["url"], "application/json")
             if not r.ok:
                 r.read()
-                return "the source answered HTTP %d" % r.status
+                return "软件源返回了 HTTP %d" % r.status
             doc = r.json()
-            return doc if isinstance(doc, dict) else "not an AltSource"
+            return doc if isinstance(doc, dict) else "不是 AltSource 格式的软件源"
         except http.HttpError as e:
-            return "could not reach the source (%s)" % e
+            return "无法连接该软件源（%s）" % e
 
     with ThreadPoolExecutor(max(1, min(len(listed), 8))) as pool:
         results = list(pool.map(fetch, listed))

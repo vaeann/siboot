@@ -175,7 +175,7 @@ def write_checked(afc, path, data):
     afc.write_file(path, _Bytes(data), len(data))
     back = afc.read_file(path, 4 << 20)
     if back != data:
-        raise services.ServiceError("%s reads back different from what was written (%d bytes, not %d)"
+        raise services.ServiceError("%s 读回的内容与写入的不同（%d 字节，应为 %d 字节）"
                                     % (path, len(back), len(data)))
 
 
@@ -200,19 +200,19 @@ def sidestore_anisette(prefs):
     changes = []
     if prefs.get("useOnDeviceAnisette") is not False:
         prefs["useOnDeviceAnisette"] = False
-        changes.append("on-device anisette off")
+        changes.append("本机 Anisette 已关")
     if prefs.get("disableAnisetteRotation") is not True:
         prefs["disableAnisetteRotation"] = True
-        changes.append("auto-rotation off")
+        changes.append("自动轮换已关")
     picked = prefs.get("menuAnisetteURL") if isinstance(prefs.get("menuAnisetteURL"), str) else ""
     if catalog.host_of(picked).lower() not in KEPT_HOSTS:
         prefs["menuAnisetteURL"] = SIDESTORE_SERVER
-        changes.append("server “SideStore (New)”")
+        changes.append("服务器为“SideStore (New)”")
     saved = prefs.get("customAnisetteClientInfo") if isinstance(prefs.get("customAnisetteClientInfo"), str) else ""
     if not keeps_client_info(saved):
         prefs["customAnisetteClientInfo"] = SIDESTORE_CLIENT_INFO
         prefs["customAnisetteUserAgent"] = SIDESTORE_USER_AGENT
-        changes.append("client info macOS 26.6, spelled “Mac OS X”")
+        changes.append("客户端信息为 macOS 26.6，写作“Mac OS X”")
     return changes
 
 
@@ -291,15 +291,15 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                     prefs[SIDEINSTALLER_CERTIFICATE_PASSWORD_KEY] = sign_in.p12_password
                     handed.certificate = True
                 except services.ServiceError as e:
-                    handed.notes.append("Couldn't give SideInstaller the certificate (%s)." % e)
+                    handed.notes.append("未能把证书交给 SideInstaller（%s）。" % e)
             try:
                 update_plist(afc, "/Library/Preferences/%s.plist" % bundle_id, lambda p: p.update(prefs))
             except services.ServiceError as e:
-                handed.notes.append("SideInstaller may offer to pair again (%s)." % e)
+                handed.notes.append("SideInstaller 可能会再次提示配对（%s）。" % e)
             handed.pairing = True
             if handed.certificate:
-                handed.notes.append("Open SideInstaller and sign in with the same Apple ID: it signs with "
-                                    "siboot's certificate, and it's paired already.")
+                handed.notes.append("打开 SideInstaller 并用同一个 Apple ID 登录：它会用 siboot 的证书签名，"
+                                    "而且已经配对好了。")
         finally:
             afc.close()
     elif build in (catalog.SIDESTORE, catalog.LIVECONTAINER):
@@ -317,7 +317,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                     continue
                 path = vended(docs + name, whole)
                 if path is None:
-                    raise services.ServiceError("SideStore's Documents can't be reached")
+                    raise services.ServiceError("无法访问 SideStore 的 Documents 目录")
                 write_checked(afc, path, data)
             handed.pairing = True
             # The record SideStore loads: lockdown where lockdownd still takes
@@ -335,20 +335,19 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 try:
                     update_plist(afc, prefs, edit)
                     if changed:
-                        log("handoff: SideStore's anisette: %s" % ", ".join(changed))
+                        log("handoff: SideStore 的 Anisette：%s" % ", ".join(changed))
                 except services.ServiceError as e:
-                    handed.notes.append("Couldn't set SideStore's anisette server (%s). If its sign-in fails, pick "
-                                        "“SideStore (New)” in its settings." % e)
+                    handed.notes.append("未能设置 SideStore 的 Anisette 服务器（%s）。如果它登录失败，请在其设置中选择"
+                                        "“SideStore (New)”。" % e)
             if sign_in is not None and not signed.executable_contains(PROMPTING_IMPORTER):
                 try:
                     write_checked(afc, vended(docs + "Account.sideconf", whole) or "/Account.sideconf",
                                   account_config(sign_in).encode())
                     handed.certificate = True
                 except services.ServiceError as e:
-                    handed.notes.append("Couldn't give SideStore the certificate (%s). It signs itself at its first "
-                                        "sign-in." % e)
+                    handed.notes.append("未能把证书交给 SideStore（%s）。它会在首次登录时自己完成签名。" % e)
             elif sign_in is not None:
-                handed.notes.append("This SideStore signs itself at its first sign-in.")
+                handed.notes.append("这个 SideStore 会在首次登录时自己完成签名。")
         finally:
             afc.close()
     elif build == catalog.ALTSTORE:
@@ -356,7 +355,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
         try:
             write_checked(afc, vended("Documents/ALTPairingFile.plist", whole), rp)
             handed.pairing = True
-            handed.notes.append("In AltStore, set up Remote AltServer: it uses the pairing file siboot left.")
+            handed.notes.append("在 AltStore 中设置 Remote AltServer：它会使用 siboot 留下的配对文件。")
         finally:
             afc.close()
     elif build == catalog.MADEIRA:
@@ -366,19 +365,19 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 write_checked(afc, vended("Documents/StikJIT/pairingFile.plist", whole), rp)
                 handed.pairing = True
             except services.ServiceError as e:
-                handed.notes.append("Couldn't give Madeira the pairing file (%s). Write it from Tools › Pairing." % e)
+                handed.notes.append("未能把配对文件交给 Madeira（%s）。请从“工具 › 配对”写入。" % e)
             account = madeira_signing(sign_in) if sign_in is not None else None
             if MADEIRA_SIGNING_KEY not in signed.info:
-                handed.notes.append("This Madeira can't refresh itself. Refresh it from My apps.")
+                handed.notes.append("这个 Madeira 无法自行续签。请从“我的应用”续签它。")
             elif account is not None and whole:
                 try:
                     write_checked(afc, "/Library/Application Support/SigningAccount.plist",
                                   plistlib.dumps(account, fmt=plistlib.FMT_XML))
                     handed.sign_in = True
                 except services.ServiceError as e:
-                    handed.notes.append("Couldn't give Madeira the sign-in (%s). Refresh it from My apps." % e)
+                    handed.notes.append("未能把登录信息交给 Madeira（%s）。请从“我的应用”续签它。" % e)
             else:
-                handed.notes.append("Madeira didn't get the sign-in. Refresh it from My apps.")
+                handed.notes.append("Madeira 没有拿到登录信息。请从“我的应用”续签它。")
         finally:
             afc.close()
     return handed
@@ -401,7 +400,7 @@ TARGETS = [
     Target("Feather", "pairingFile.plist"),
     Target("Ksign", "pairingFile.plist"),
     Target("StikDebug", "pairingFile.plist"),
-    Target("StikDebug (Sideloaded)", "pairingFile.plist", "com.stik.stikdebug"),
+    Target("StikDebug（侧载版）", "pairingFile.plist", "com.stik.stikdebug"),
     Target("StosDebug", "pairingFile.plist"),
     Target("StikTest", "stiktest_pairing.plist"),
     Target("Protokolle", "pairingFile.plist"),
@@ -449,7 +448,7 @@ def write_into(session, target, bundle_id, record):
     try:
         path = vended("Documents/" + target.path, whole)
         if path is None:
-            raise services.ServiceError("the app's Documents can't be reached")
+            raise services.ServiceError("无法访问这个应用的 Documents 目录")
         write_checked(afc, path, record.handed_over(getattr(session, "udid", "") or ""))
     finally:
         afc.close()

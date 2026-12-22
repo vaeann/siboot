@@ -201,8 +201,8 @@ class Links:
 
     def summary(self):
         if not self.known:
-            return "ifconfig gave nothing"
-        return "Wi-Fi %s, mobile data %s" % ("on" if self.wifi else "off", "on" if self.mobile else "off")
+            return "ifconfig 未返回任何信息"
+        return "Wi-Fi %s，移动数据 %s" % ("开" if self.wifi else "关", "开" if self.mobile else "关")
 
 
 def links_of(text):

@@ -69,7 +69,7 @@ def listen(prefer=None):
                 last = e
                 if s is not None:
                     s.close()
-    raise OSError("cannot listen: %s" % ways.err_text(last))
+    raise OSError("无法监听：%s" % ways.err_text(last))
 
 
 class Announcer:
@@ -117,12 +117,12 @@ class Announcer:
         self.sweep()
         net = ways.Net(self.info or netinfo.discover())
         if not net.ip:
-            self.error = "no Wi-Fi IPv4 address: join Wi-Fi"
+            self.error = "没有 Wi-Fi IPv4 地址：请加入 Wi-Fi"
             self._set("failed", self.error)
             return False
         self.ways = self._open_ways(net)
         if not self.ways:
-            self.error = "no way to announce on this network"
+            self.error = "在此网络上无法广播配对主机"
             self._set("failed", self.error)
             return False
         self.identity = identity.HostIdentity.generate()

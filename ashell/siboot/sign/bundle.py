@@ -82,7 +82,7 @@ def archive(path):
     try:
         return zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError, ValueError):
-        raise BundleError("This file is not an IPA.")
+        raise BundleError("此文件不是 IPA。")
 
 
 def _mode(info):
@@ -166,13 +166,13 @@ def peek(path):
         extensions, removable = extension_counts(file_names)
         name = _main_info_name(file_names)
         if name is None:
-            raise BundleError("This IPA has no app in Payload/.")
+            raise BundleError("此 IPA 的 Payload/ 中没有应用。")
         info = _plist(z.read(name))
     if info is None:
-        raise BundleError("The app's Info.plist cannot be read.")
+        raise BundleError("无法读取应用的 Info.plist。")
     text = lambda k: info.get(k) if isinstance(info.get(k), str) else ""
     if not text("CFBundleIdentifier"):
-        raise BundleError("The app has no bundle identifier.")
+        raise BundleError("应用没有包标识符（Bundle ID）。")
     shown = text("CFBundleDisplayName") or text("CFBundleName") or text("CFBundleExecutable")
     return Peek(shown, text("CFBundleIdentifier"), text("CFBundleShortVersionString"), extensions, removable)
 
@@ -186,19 +186,19 @@ def jit_requests(path):
     with archive(path) as z:
         info_name = _main_info_name(z.namelist())
         if info_name is None:
-            raise BundleError("This IPA has no app in Payload/.")
+            raise BundleError("此 IPA 的 Payload/ 中没有应用。")
         info = _plist(z.read(info_name)) or {}
         exe = info.get("CFBundleExecutable")
         try:
             member = z.getinfo(info_name[:-len("Info.plist")] + exe)
         except (KeyError, TypeError):
-            raise BundleError("The app's executable is missing.")
+            raise BundleError("应用的可执行文件缺失。")
         with z.open(member) as f:
             first, length = codesign.read_exact(f, 4), member.file_size
             if first in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
                 fat = first + codesign.read_exact(f, 4 + 20)
                 if len(fat) < 28:
-                    raise BundleError("The app's executable is cut short.")
+                    raise BundleError("应用的可执行文件被截断。")
                 at, length = struct.unpack_from(">II", fat, 16)
                 codesign.read_exact(f, at - 28)
                 first = codesign.read_exact(f, 4)
@@ -297,7 +297,7 @@ class Ipa:
                     continue
                 name = info.filename
                 if name.startswith("/") or ".." in name.split("/"):
-                    raise BundleError("unsafe path in IPA: %s" % name)
+                    raise BundleError("IPA 中有不安全的路径：%s" % name)
                 if macos_leftover(z, info):
                     self.leftovers += 1
                     continue
@@ -315,7 +315,7 @@ class Ipa:
                 done += info.compress_size
                 progress(done, total)
         except (zipfile.BadZipFile, OSError, EOFError, zlib.error) as e:
-            raise BundleError("the IPA cannot be read: %s" % e)
+            raise BundleError("无法读取 IPA：%s" % e)
         finally:
             z.close()
 
@@ -365,7 +365,7 @@ class Ipa:
                               text("CFBundleDisplayName") or text("CFBundleName") or executable,
                               text("CFBundleShortVersionString"), executable, info))
         if not any(b.kind == APP and b.dir.startswith("Payload/") and b.depth() == 1 for b in out):
-            raise BundleError("no app found in Payload/")
+            raise BundleError("在 Payload/ 中未找到应用")
         return out
 
     def main_app(self):
@@ -505,7 +505,7 @@ def _sign(ipa, plan, packing, progress):
             b.info = info
     missing = next((b for b in bundles if b.kind != FRAMEWORK and b.dir not in plan.bundles), None)
     if missing:
-        raise BundleError("no profile was prepared for %s (%s)" % (missing.name, missing.id))
+        raise BundleError("未为 %s（%s）准备描述文件" % (missing.name, missing.id))
     dirs = [b.dir for b in bundles]
     total, done = len(bundles), 0
     # Deepest first (parents seal their children), a depth at a time: the
@@ -604,7 +604,7 @@ def verify(ipa):
         else:
             thin = _thin_arm64(entry.data)
             if thin is None:
-                raise BundleError("%s: no arm64 slice" % main)
+                raise BundleError("%s：没有 arm64 切片" % main)
             cd = _code_directory_of(thin)
         if not cd:
             raise BundleError("%s: no CodeDirectory" % main)

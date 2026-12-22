@@ -125,9 +125,9 @@ CERTIFICATE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>siboot</title>
 <style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;
 color:#111;background:#f2f2f7}@media(prefers-color-scheme:dark){body{color:#eee;background:#000}}
-h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot has SideStore's certificate</h1>
-<p>Go back to %s: siboot asks there before it signs with it.</p>
-<p><a href="/%s/#certs">Open siboot here</a></p></body></html>"""
+h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot 已收到 SideStore 的证书</h1>
+<p>回到 %s：siboot 用它签名之前，会先在那里询问你。</p>
+<p><a href="/%s/#certs">在此打开 siboot</a></p></body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -215,11 +215,11 @@ class Handler(BaseHTTPRequestHandler):
             # says yes to its popup, back in a-Shell.
             got = certificate_link(query)
             if got is None:
-                app.note_failure("certs", "Use SideStore's certificate",
-                                 "SideStore's answer carried no certificate siboot can read.")
-            elif not app.spawn_task("certs", "Checking SideStore's certificate",
+                app.note_failure("certs", "使用 SideStore 的证书",
+                                 "SideStore 的回复里没有 siboot 能读取的证书。")
+            elif not app.spawn_task("certs", "正在检查 SideStore 的证书",
                                     lambda a: a.use_certificate(got[0], got[1])):
-                app.note_failure("certs", "Use SideStore's certificate", app_mod.BUSY)
+                app.note_failure("certs", "使用 SideStore 的证书", app_mod.BUSY)
             return self._send(200, CERTIFICATE_PAGE % (ashell.app_name(), web.key), "text/html; charset=utf-8")
         if route == "/api/state":
             return self._json(app.snapshot())
@@ -269,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = 0
         if n <= 0:
-            return {"ok": False, "message": "The file is empty."}
+            return {"ok": False, "message": "文件是空的。"}
         if app.busy():
             return {"ok": False, "message": app_mod.BUSY}
         d = catalog.downloads_dir()
@@ -284,16 +284,16 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     piece = b""
                 if not piece:
-                    failure = "The upload stopped before the end."
+                    failure = "上传在完成之前中断了。"
                     break
                 try:
                     f.write(piece)
                 except OSError:
-                    failure = "Couldn't save the file (is the iPhone full?)."
+                    failure = "无法保存文件（iPhone 存储空间满了吗？）。"
                     break
                 received += len(piece)
         if failure is None and not catalog.is_zip(part):
-            failure = "That file isn't an IPA."
+            failure = "那个文件不是 IPA。"
         if failure:
             os.remove(part)
             return {"ok": False, "message": failure}
@@ -428,53 +428,53 @@ def action(app, r, web):
             return {"ok": app.answer(_index(r, "id") or 0, value)}
         if a == "custom_link":
             url = _s(r, "url").strip()
-            return task("install", "Downloading the IPA", lambda x: x.custom_from_link(url))
+            return task("install", "正在下载 IPA", lambda x: x.custom_from_link(url))
         if a == "apps":
-            return task("apps", "Reading the iPhone", lambda x: x.load_apps())
+            return task("apps", "正在读取 iPhone", lambda x: x.load_apps())
         if a == "refresh":
             only = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None
-            return task("apps", "Refreshing", lambda x: x.refresh(only))
+            return task("apps", "正在刷新", lambda x: x.refresh(only))
         if a == "delete_app":
             bid = _s(r, "bundle_id")
-            return task("apps", "Deleting", lambda x: x.delete_app(bid))
+            return task("apps", "正在删除", lambda x: x.delete_app(bid))
         if a == "certs":
-            return task("certs", "Reading the certificates", lambda x: x.load_certs())
+            return task("certs", "正在读取证书", lambda x: x.load_certs())
         if a == "revoke":
             serial = _s(r, "serial")
-            return task("certs", "Revoking", lambda x: x.revoke(serial))
+            return task("certs", "正在吊销", lambda x: x.revoke(serial))
         if a == "export_cert":
             return {"ok": True, "file": app.export_certificate(_s(r, "password"))}
         if a == "sidestore_certificate":
             if not app.open_app(sidestore_certificate_link(web)):
-                return {"ok": False, "message": "SideStore didn't open. Is it installed?"}
+                return {"ok": False, "message": "SideStore 没有打开。它安装了吗？"}
             return ok
         if a == "targets":
-            return task("pairing", "Scanning", lambda x: x.load_targets())
+            return task("pairing", "正在扫描", lambda x: x.load_targets())
         if a == "write_pairing":
             only = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None
-            return task("pairing", "Writing the pairing", lambda x: x.write_pairing(only))
+            return task("pairing", "正在写入配对", lambda x: x.write_pairing(only))
         if a == "import_pairing":
             return {"ok": True, "message": app.import_pairing(_s(r, "name"), _s(r, "data"))}
         if a == "export_pairing":
             return {"ok": True, "file": app.export_pairing()}
         if a == "pair_again":
-            return task("pairing", "Pairing", lambda x: x.pair_again())
+            return task("pairing", "正在配对", lambda x: x.pair_again())
         if a == "app_ids":
-            return task("entitlements", "Reading the App IDs", lambda x: x.load_app_ids())
+            return task("entitlements", "正在读取 App ID", lambda x: x.load_app_ids())
         if a == "capabilities":
             app_id = _s(r, "app_id")
             caps = [c for c in r.get("capabilities") or [] if isinstance(c, str)] \
                 if isinstance(r.get("capabilities"), list) else []
-            return task("entitlements", "Asking Apple", lambda x: x.add_capabilities(app_id, caps))
+            return task("entitlements", "正在询问 Apple", lambda x: x.add_capabilities(app_id, caps))
         if a == "jit_apps":
-            return task("jit", "Reading the apps", lambda x: x.load_jit_apps())
+            return task("jit", "正在读取应用", lambda x: x.load_jit_apps())
         if a == "lc_apps":
-            return task("jit", "Reading LiveContainer", lambda x: x.load_lc_apps())
+            return task("jit", "正在读取 LiveContainer", lambda x: x.load_lc_apps())
         if a == "jit":
             bid, name, script = _s(r, "bundle_id"), _s(r, "name"), _s(r, "script") or None
             if r.get("lc") is True:
-                return task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bid, script))
-            return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name, script))
+                return task("jit", "为 %s 启用 JIT" % name, lambda x: x.enable_jit_lc(bid, script))
+            return task("jit", "为 %s 启用 JIT" % name, lambda x: x.enable_jit(bid, name, script))
         if a == "settings":
             # Tools › JIT's script per app (state.settings).
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
@@ -490,7 +490,7 @@ def action(app, r, web):
             return ok
         if a == "source_get":
             key, index = _s(r, "key"), _index(r, "index") or 0
-            return task("install", "Downloading from the source", lambda x: x.source_download(key, index))
+            return task("install", "正在从软件源下载", lambda x: x.source_download(key, index))
         if a == "sign_out":
             app.sign_out()
             return ok
@@ -508,7 +508,7 @@ def action(app, r, web):
             return ok
         if a in ("devmode_show", "devmode_on"):
             on = a == "devmode_on"
-            return task("settings", "Developer Mode", lambda x: x.developer_mode(on))
+            return task("settings", "开发者模式", lambda x: x.developer_mode(on))
         if a == "check":
             if r.get("now") is True:
                 # Turn on Loopback's Check again: answered when it's done.
@@ -521,11 +521,11 @@ def action(app, r, web):
             app.mobile.close_note()
             return ok
         if a == "update":
-            return task("about", "Checking for updates", lambda x: x.update_siboot())
+            return task("about", "正在检查更新", lambda x: x.update_siboot())
         if a == "open_url":
             url = _s(r, "url")
             if not url.startswith(OPENABLE):
-                return {"ok": False, "message": "siboot doesn't open that link."}
+                return {"ok": False, "message": "siboot 不打开那个链接。"}
             return {"ok": app.open_app(url)}
         if a == "copy":
             return {"ok": ashell.copy(_s(r, "text"))}
@@ -534,13 +534,13 @@ def action(app, r, web):
         if a == "save_wireguard":
             path = wireguard.write_config(state.exports())
             log("loopback: %s saved for WireGuard" % os.path.basename(path))
-            return {"ok": True, "message": "Saved in Files: On My iPhone › %s › siboot › %s"
+            return {"ok": True, "message": "已保存到「文件」：我的 iPhone › %s › siboot › %s"
                                            % (ashell.app_name(), os.path.basename(path))}
         if a == "quit":
             log("quit from the page")
             threading.Thread(target=lambda: (time.sleep(0.3), web.quit()), daemon=True).start()
             return ok
-        return {"ok": False, "message": "siboot doesn't know “%s”." % a}
+        return {"ok": False, "message": "siboot 不认识“%s”。" % a}
     except Exception as e:
         return {"ok": False, "message": app_mod.words(e)}
 
@@ -550,11 +550,11 @@ def save_file(name, data):
     saved where the Files app shows it."""
     name = os.path.basename(name)
     if not name.endswith(SAVABLE) or name.startswith("."):
-        raise app_mod.Failure("Not a file siboot exports.")
+        raise app_mod.Failure("这不是 siboot 导出的文件。")
     try:
         content = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
-        raise app_mod.Failure("The file wasn't received whole.")
+        raise app_mod.Failure("文件没有完整收到。")
     with open(os.path.join(state.exports(), name), "wb") as f:
         f.write(content)
-    return "Saved in Files: On My iPhone › %s › siboot › %s" % (ashell.app_name(), name)
+    return "已保存到「文件」：我的 iPhone › %s › siboot › %s" % (ashell.app_name(), name)

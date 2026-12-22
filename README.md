@@ -2,179 +2,183 @@
 
 <img src="ashell/siboot/assets/SibootLogo.png" alt="siboot" width="120" />
 
-# siboot
+# siboot 简体中文版
 
-**SideInstaller from a terminal. Sideload straight from your iPhone. No PC, no certificate.**
+**终端里的 SideInstaller。直接在 iPhone 上侧载，无需电脑，无需证书。**
 
-[![Install](https://img.shields.io/badge/Install-siboot-2ea44f?style=for-the-badge)](#how-to-use-it)
-[![Version](https://img.shields.io/badge/version-2.4.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
-[![Platform](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#requirements)
-[![Runs in](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
+[![安装](https://img.shields.io/badge/%E5%AE%89%E8%A3%85-siboot-2ea44f?style=for-the-badge)](#使用方法)
+[![版本](https://img.shields.io/badge/version-2.4.0--zh.1-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![平台](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#要求)
+[![运行环境](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
 </div>
 
 ---
 
-> [!CAUTION]
-> **Only run siboot from the official source.**
+> [!IMPORTANT]
+> **这是非官方的简体中文 Fork。**
 >
-> siboot asks for your Apple Account email and password. Anyone can fork this code, add a line that
-> uploads them to their own server, and pass it around under the same name and the same install line
-> with a different address in it.
+> siboot 原作是 [FrizzleM](https://github.com/FrizzleM) 的
+> [FrizzleM/siboot](https://github.com/FrizzleM/siboot)，本仓库
+> [vaeann/siboot](https://github.com/vaeann/siboot) 在它的基础上把现行 a-Shell 版界面、
+> 安装流程、终端提示和常见错误译成简体中文，并跟进上游更新。功能与上游一致，
+> 安装和更新只从本仓库下载。
 >
-> The **only** places I publish siboot are:
-> - **Repository:** https://github.com/FrizzleM/siboot
-> - **Install line:** the one [below](#how-to-use-it), which downloads from `raw.githubusercontent.com/FrizzleM/siboot`
->   (or jsDelivr's copy of it, `@FrizzleM/siboot`)
->
-> Don't paste a siboot line from any other site, Telegram channel, Discord server or video description,
-> however official it looks. If the address in it isn't `FrizzleM/siboot`, it isn't siboot.
+> siboot 需要输入你的 Apple 账号邮箱、密码和验证码。任何人都能 Fork 这份代码，
+> 加一行把凭据上传到自己服务器的代码，再冒充同名工具传播。只从本仓库的安装命令安装，
+> 不要粘贴其他网站、群聊或视频简介里的 siboot 命令；想用英文原版，请到官方仓库。
 
 ---
 
-## What it is
+## 这是什么
 
-[SideInstaller](https://github.com/FrizzleM/SideInstaller) installs SideStore and LiveContainer on an
-iPhone without a PC. But SideInstaller is itself a sideloaded app, so something has to install it
-first. On iOS 27 that something can be siboot, and on iOS 17 to 26 too, with a pairing file made on a
-computer.
+[SideInstaller](https://github.com/FrizzleM/SideInstaller) 能在没有电脑的情况下，
+在 iPhone 上安装 SideStore 和 LiveContainer。但 SideInstaller 本身也是侧载应用，
+总得先有个东西把它装上。在 iOS 27 上，这个东西可以是 siboot；iOS 17 到 26
+也可以，配合电脑制作的配对文件。
 
-siboot is SideInstaller's install engine as one small program that runs in
-[a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), free terminals on the App Store. It pairs the
-iPhone with itself, signs the app with **your own Apple Account**, and installs it onto the iPhone
-it's running on. No computer, no enterprise certificate, no other device.
+siboot 是 SideInstaller 的安装引擎，做成一个小巧的程序，运行在
+[a-Shell](https://apps.apple.com/app/id1473805438) 或
+[a-Shell mini](https://apps.apple.com/app/id1543537943) 里（App Store 免费终端）。
+它让 iPhone 与自身配对，用**你自己的 Apple 账号**签名，把应用装到它正在运行的
+这台 iPhone 上。无需电脑、无需企业证书、无需另一台设备，也不占免费账号的
+3 个应用名额。
 
-It isn't only a bootstrapper. siboot opens as a page in a-Shell's own browser, drawn the way
-SideInstaller draws itself, with SideInstaller's tools:
+它不只是个引导安装器。siboot 会在 a-Shell 自己的浏览器里打开一个页面，
+界面和工具都照 SideInstaller 的样子：
 
-- **Install** SideInstaller, SideStore, LiveContainer + SideStore, Madeira, AltStore, or any IPA from
-  Files or a link, each signed and set up exactly as SideInstaller sets it up.
-- **My apps** shows what siboot installed and how many days each has left, and refreshes them;
-  `siboot refresh` does it from a Shortcut ([how](ashell#refreshing-from-shortcuts)).
-- **Tools:** the pairing file (export it, or hand it to SideStore, LiveContainer, StikDebug and the
-  rest), JIT, certificates, entitlements, every sideloaded app on the iPhone, and app sources.
+- **安装** SideInstaller、SideStore、LiveContainer + SideStore、Madeira、AltStore，
+  或从「文件」/链接安装任意 IPA；每个应用的签名和设置方式都与 SideInstaller 一致。
+- **我的应用** 显示 siboot 安装过的应用和各自剩余天数，并能续签；
+  `siboot refresh` 可以从快捷指令续签（[方法](ashell#refreshing-from-shortcuts)）。
+- **工具：**配对文件（导出，或交给 SideStore、LiveContainer、StikDebug 等）、
+  JIT、证书、权限、这台 iPhone 上的全部侧载应用，以及软件源。
 
-And because it's open source, you don't have to take my word for any of it: everything it does is in
-this repository.
+而且它完全开源：它做的每一件事都在这个仓库里，不必只听我一面之词。
 
-## Requirements
+## 要求
 
-- An iPhone or iPad on **iOS 27 or later**, or on iOS 17 to 26 with a pairing file made on a computer
-  ([how](ashell#below-ios-27-a-pairing-file-from-a-computer))
+- iPhone 或 iPad，**iOS 27 或更高**；或 iOS 17 到 26，配合电脑制作的配对文件
+  （[方法](ashell#below-ios-27-a-pairing-file-from-a-computer)）
 - Wi-Fi
-- [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), and
-  [WireGuard](https://apps.apple.com/app/id1441195209), all free on the App Store. LocalDevVPN was taken down
-  from the App Store; where it's still installed, it works too (and so does
-  [Mobile Data Mode, beta](ashell#mobile-data-mode-beta), which WireGuard can't do)
-- Your Apple Account (a free one works; it's never stored)
+- [a-Shell](https://apps.apple.com/app/id1473805438) 或
+  [a-Shell mini](https://apps.apple.com/app/id1543537943)，以及
+  [WireGuard](https://apps.apple.com/app/id1441195209)，都在 App Store 免费。
+  LocalDevVPN 已从 App Store 下架；以前装过的还能用
+  （[蜂窝数据模式（beta）](ashell#mobile-data-mode-beta) 也可以，WireGuard 做不到这一点）
+- 你的 Apple 账号（免费账号即可；密码绝不会被保存）
 
-## How to use it
+## 使用方法
 
-1. **Turn on Developer Mode.** Settings › Privacy & Security › Developer Mode, then restart. Not
-   there yet? It appears once siboot is waiting to pair, so turn it on then.
-2. **Turn on Loopback in WireGuard.** On Wi-Fi. siboot shows how when it's off: **Save Loopback.conf**
-   puts the tunnel in Files, and WireGuard imports it (+, Create from file or archive). Or get
-   Loopback.conf from [sideinstaller.net/loopback](https://sideinstaller.net/loopback). siboot answers
-   WireGuard itself, so the tunnel carries only while siboot runs.
-   [How it works](ashell#loopback-wireguard).
-3. **Run siboot.** Paste this into a-Shell (or a-Shell mini) and press Return:
+1. **打开开发者模式。**「设置 › 隐私与安全性 › 开发者模式」，然后重启。
+   还没有这个选项？等 siboot 等待配对时它会出现，到时再打开。
+2. **在 WireGuard 中打开回环。**连着 Wi-Fi。回环没开时 siboot 会告诉你怎么开：
+   **保存 Loopback.conf** 会把隧道存到「文件」，再在 WireGuard 里导入
+   （轻点 +，再轻点「从文件或压缩包创建」）。也可以从
+   [sideinstaller.net/loopback](https://sideinstaller.net/loopback) 获取 Loopback.conf。
+   siboot 自己应答 WireGuard，所以隧道只在 siboot 运行时承载流量。
+   [原理](ashell#loopback-wireguard)。
+3. **运行 siboot。**把下面这行粘贴到 a-Shell（或 a-Shell mini）并按回车：
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh
    ```
 
-   It installs siboot and opens it. Tap **Allow** when a-Shell asks for the local network. siboot
-   opens its page in a-Shell. Pick an app on the Install tab and tap **Install**.
-4. **Pair, the first time only.** Tap **Start pairing**: a Picture in Picture keeps siboot running
-   while you're in Settings, and shows the code. Open **Settings › Privacy & Security › Developer
-   Mode**, scroll to the bottom, tap **Pair with siboot**, and enter your passcode and the 6-digit
-   code. Then go back to a-Shell.
-5. **Sign in.** Your Apple Account email, password and verification code. siboot keeps the sign-in
-   Apple gives back, never the password.
-6. **Trust it.** The first time, trust your Apple Account in **Settings › General › VPN & Device
-   Management**.
+   它会安装并打开 siboot。a-Shell 询问本地网络权限时轻点**允许**。
+   siboot 会在 a-Shell 里打开它的页面。在「安装」标签页选一个应用，轻点**安装**。
+4. **配对，只需第一次。**轻点**开始配对**：画中画会让 siboot 在你去「设置」时
+   继续运行，并显示配对码。打开**「设置 › 隐私与安全性 › 开发者模式」**，
+   滑到底部，轻点**「与 siboot 配对」**，输入锁屏密码和 6 位配对码。
+   然后回到 a-Shell。
+5. **登录。**输入 Apple 账号邮箱、密码和验证码。siboot 只保存 Apple 返回的
+   登录状态，绝不保存密码。
+6. **信任。**第一次安装后，在**「设置 › 通用 › VPN 与设备管理」**里信任你的
+   Apple 账号。
 
-Keep a-Shell open while siboot works: iOS stops it in the background. A free account's apps last 7
-days (**My apps** refreshes them); a paid team's last a year. Later, just type `siboot` in a-Shell.
-`siboot update` gets the newest build.
+siboot 工作时请保持 a-Shell 打开：iOS 会停止后台运行的它。免费账号的应用
+有效期 7 天（在**我的应用**里续签）；付费团队的有效期一年。之后在 a-Shell 里
+输入 `siboot` 即可。`siboot update` 获取最新版本。
 
-The full walkthrough, every tab, and how it works inside a-Shell are in
-[ashell/README.md](ashell#readme).
+完整流程、每个标签页的说明，以及它在 a-Shell 里的运行原理，见
+[ashell/README.md](ashell#readme)（上游英文文档，安装命令已换成本仓库）。
 
-### Where GitHub is blocked
+### GitHub 被屏蔽时
 
-The install line falls back to jsDelivr when `raw.githubusercontent.com` doesn't answer. iOS runs one
-VPN at a time, so siboot downloads the app first, over whatever VPN you have on, and only then asks
-you to turn on Loopback. It keeps each download, so later installs work even when GitHub can't be
-reached. [Details](ashell#where-github-is-blocked).
+`raw.githubusercontent.com` 没有回应时，安装命令会自动改走 jsDelivr。
+iOS 同时只能开一个 VPN，所以 siboot 会先用你当前开着的 VPN 下载应用，
+之后才要求你打开回环。下载过的文件会保留，之后 GitHub 连不上也能安装。
+[详情](ashell#where-github-is-blocked)。
 
-## What it installs
+## 能安装什么
 
-| App | From | Handed over after the install |
+| 应用 | 来源 | 安装后交接 |
 | --- | --- | --- |
-| SideInstaller | its latest GitHub release | the pairing file |
-| SideStore | GitHub, stable or nightly | the pairing file, anisette server and certificate, so it refreshes itself |
-| LiveContainer + SideStore | GitHub, stable or nightly | the same, plus LiveContainer's certificate link |
-| Madeira | its releases, or its newest build of main | the pairing file and signing account |
-| AltStore | apps.altstore.io, for this iOS | the pairing file |
-| Any IPA | Files or a link | as above, when it's one of these |
+| SideInstaller | 它最新的 GitHub 发布版 | 配对文件 |
+| SideStore | GitHub，正式版或每夜版 | 配对文件、Anisette 服务器和证书，它可自行续签 |
+| LiveContainer + SideStore | GitHub，正式版或每夜版 | 同上，外加 LiveContainer 的证书链接 |
+| Madeira | 它的发布版，或 main 最新构建 | 配对文件和签名账号 |
+| AltStore | apps.altstore.io，适用于当前 iOS | 配对文件 |
+| 任意 IPA | 「文件」或链接 | 若是以上应用之一，同样交接 |
 
-## Compatibility
+## 兼容性
 
-| | Is it compatible? |
+| | 是否兼容？ |
 | --- | --- |
-| iOS 27+ in a-Shell or a-Shell mini | ✅ Yes |
-| iOS 27+ in rootshell | ❌ No longer: rootshell 1.0.17 took WebAssembly out, which siboot 1.0 ran on ([`rootshell/`](rootshell#readme), discontinued) |
-| iOS 27+ in Open Minis | ⚠️ Discontinued: still works where Open Minis 1.16+ is installed, SideInstaller only ([`minis/`](minis#readme)) |
-| iOS 17–26 in a-Shell or a-Shell mini | ⚠️ With a pairing file made on a computer (idevice_pair, jitterbugpair, or StikDebug's or SideStore's), imported in siboot ([how](ashell#below-ios-27-a-pairing-file-from-a-computer)); not yet run on an iPhone |
-| iOS 16 and older | ❌ No: use [SideInstaller's other ways](https://github.com/FrizzleM/SideInstaller#compatibility) |
+| iOS 27+，a-Shell 或 a-Shell mini | ✅ 是 |
+| iOS 27+，rootshell | ❌ 不再支持：rootshell 移除了 WebAssembly，siboot 1.0 靠它运行（[`rootshell/`](rootshell#readme)，已停更） |
+| iOS 27+，Open Minis | ⚠️ 已停更：装有 Open Minis 1.16+ 的设备仍可用，仅 SideInstaller（[`minis/`](minis#readme)） |
+| iOS 17–26，a-Shell 或 a-Shell mini | ⚠️ 配合电脑制作的配对文件（idevice_pair、jitterbugpair，或 StikDebug / SideStore 的），在 siboot 里导入（[方法](ashell#below-ios-27-a-pairing-file-from-a-computer)）；尚未在 iPhone 上实测 |
+| iOS 16 及更低 | ❌ 否：请用 [SideInstaller 的其他方法](https://github.com/FrizzleM/SideInstaller#compatibility) |
 
-## Is siboot safe?
+## siboot 安全吗？
 
-siboot is built the same way SideInstaller is: fully local and fully open source.
+siboot 的做法与 SideInstaller 一样：完全本地运行，完全开源。
 
-**Your Apple Account goes only to Apple.** The password is sent to Apple's sign-in and nowhere else,
-and is never saved. siboot keeps only the sign-in token Apple gives back, and its log never holds an
-email, a password or a code.
+**你的 Apple 账号只发送给 Apple。**密码只发送到 Apple 的登录服务，
+不去其他任何地方，也绝不会被保存。siboot 只保存 Apple 返回的登录令牌，
+日志里从不记录邮箱、密码或验证码。
 
-**No server, no analytics, no account.** There's nothing of mine between your iPhone and Apple.
+**没有服务器、没有统计、没有账号。**你的 iPhone 和 Apple 之间没有我的任何东西。
 
-**The page is yours alone.** It's served on the iPhone's loopback under a random 128-bit key, and
-checks every request's host and origin, so neither another app, a website in Safari nor anything on
-your Wi-Fi can drive it ([how](ashell#how-the-page-is-kept-to-this-iphone-and-to-itself)).
+**页面只属于你。**它在这台 iPhone 的回环地址上提供服务，带随机 128 位密钥，
+并检查每个请求的主机和来源，所以其他应用、Safari 里的网站、同一 Wi-Fi 下的
+任何设备都驱动不了它（[原理](ashell#how-the-page-is-kept-to-this-iphone-and-to-itself)）。
 
-**Checked before it runs.** The install line checks `siboot.zip` against the SHA-256 it carries, and
-runs nothing that doesn't match. So does `siboot update`.
+**运行前先校验。**安装命令会用自带的 SHA-256 校验 `siboot.zip`，
+对不上就不运行。`siboot update` 也一样。
 
 > [!WARNING]
-> All of the above is true of **this** repository and the builds published from it. It is **not** a
-> guarantee for forks or copies found elsewhere, which can be changed to steal the Apple Account you
-> type into them.
+> 以上只对**本仓库**和从本仓库发布的版本成立。其他地方的 Fork 或副本
+> 可以被改成窃取你输入的 Apple 账号，本仓库不对它们作任何保证。
 
-## Project layout
+## 项目结构
 
-| Path | What's in it |
+| 路径 | 内容 |
 | :-- | :-- |
-| `ashell/` | siboot 2: a Python program for a-Shell and a-Shell mini, its page, and `install.sh` |
-| `rootshell/` | siboot 1.0: one WebAssembly program for rootshell (discontinued: rootshell 1.0.17 took WebAssembly out) |
-| `minis/` | The first siboot, for Open Minis's Linux shell (discontinued) |
-| `SideInstaller/` | [SideInstaller](https://github.com/FrizzleM/SideInstaller) as a submodule, pinned to one commit, for its vendored crates |
+| `ashell/` | siboot 2：给 a-Shell 和 a-Shell mini 的 Python 程序、它的页面，以及 `install.sh`。中文版只汉化这一份 |
+| `rootshell/` | siboot 1.0：给 rootshell 的 WebAssembly 程序（已停更） |
+| `minis/` | 最早的 siboot，给 Open Minis 的 Linux 终端（已停更） |
+| `SideInstaller/` | [SideInstaller](https://github.com/FrizzleM/SideInstaller) 子模块，固定在一个提交，用它的 vendored crates |
 
-Pushing `main` publishes siboot: the install line and `siboot update` read `ashell/install.sh` and
-`ashell/bin/siboot.zip` straight from it. Building and testing are in
-[ashell/README.md](ashell#building).
+推送 `main` 即发布：安装命令和 `siboot update` 直接从 `main` 读取
+`ashell/install.sh` 和 `ashell/bin/siboot.zip`。构建和测试见
+[ashell/README.md](ashell#building)。
 
-## Thanks
+跟进上游时合并 FrizzleM/siboot 的 `main`，解决中文文案冲突后重新运行
+`python3 ashell/build.py` 打包，并更新版本号后缀（如 `2.5.0-zh.1`）。
 
-- [BariStore](https://github.com/barismd/BariStore): the a-Shell engine siboot runs on, and the
-  rootshell one before it (MIT, [notices](ashell/THIRD_PARTY_NOTICES.md))
-- [idevice](https://github.com/jkcoxson/idevice): device protocols (MIT)
-- [StikDebug](https://github.com/StephenDev0/StikDebug): JIT
-- SideStore, LiveContainer, AltStore and Madeira: the apps siboot installs
-- [a-Shell](https://github.com/holzschu/a-shell): the terminal siboot runs in
+## 致谢
+
+- [FrizzleM](https://github.com/FrizzleM)：siboot 与 SideInstaller 原作者
+- [BariStore](https://github.com/barismd/BariStore)：siboot 运行所用的 a-Shell 引擎，
+  以及更早的 rootshell 引擎（MIT，[声明](ashell/THIRD_PARTY_NOTICES.md)）
+- [idevice](https://github.com/jkcoxson/idevice)：设备协议（MIT）
+- [StikDebug](https://github.com/StephenDev0/StikDebug)：JIT
+- SideStore、LiveContainer、AltStore 和 Madeira：siboot 安装的应用
+- [a-Shell](https://github.com/holzschu/a-shell)：siboot 运行的终端
 
 <div align="center">
 
-**siboot by [FrizzleM](https://github.com/FrizzleM)**
+**siboot by [FrizzleM](https://github.com/FrizzleM) · 简体中文 Fork 由 vaeann 维护**
 
 </div>

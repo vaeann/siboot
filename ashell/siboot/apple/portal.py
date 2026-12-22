@@ -24,7 +24,7 @@ class PortalError(Exception):
         self.message, self.code = message, code
 
     def __str__(self):
-        return self.message if self.code == 0 else "%s (Apple code %d)" % (self.message, self.code)
+        return self.message if self.code == 0 else "%s（Apple 错误码 %d）" % (self.message, self.code)
 
 
 class DevCert:
@@ -194,17 +194,17 @@ class Portal:
             r = self.gs.http.post(url, headers=self._headers(), body=plistlib.dumps(body, fmt=plistlib.FMT_XML))
             text = r.read()
         except http.HttpError as e:
-            raise PortalError("developer services: %s" % e) from e
+            raise PortalError("开发者服务：%s" % e) from e
         try:
             reply = plistlib.loads(text)
             if not isinstance(reply, dict):
                 raise ValueError
         except Exception:
-            raise PortalError("developer services answered HTTP %d: %s" % (r.status, text[:160].decode(
+            raise PortalError("开发者服务返回 HTTP %d：%s" % (r.status, text[:160].decode(
                 "utf-8", "replace")))
         code = reply.get("resultCode", 0)
         if isinstance(code, int) and code != 0:
-            message = _s(reply, "userString") or _s(reply, "resultString") or "refused"
+            message = _s(reply, "userString") or _s(reply, "resultString") or "已被拒绝"
             log("portal: %s -> %d %s" % (endpoint, code, message))
             raise PortalError(message, code)
         return reply
@@ -241,7 +241,7 @@ class Portal:
                 info = None
             expires = _unix(c.get("expirationDate")) or (info.not_after if info else 0)
             current = bool(info and modulus and spki_matches(info.spki, modulus))
-            name = _s(c, "machineName") or _s(c, "name") or "Unnamed"
+            name = _s(c, "machineName") or _s(c, "name") or "未命名"
             out.append(CertSummary(_s(c, "serialNumber") or _s(c, "serialNum"), name, expires, current))
         out.sort(key=lambda c: c.expires)
         return out
@@ -303,7 +303,7 @@ class Portal:
                 cert.machine_id = cert.machine_id or machine_id
                 log("portal: new certificate %s" % cert.serial)
                 return cert
-        raise PortalError("Apple issued a certificate but does not list it yet; try again in a minute")
+        raise PortalError("Apple 已签发证书，但尚未列出；请稍后再试")
 
     def app_ids(self, team):
         return [to_app_id(d) for d in _list(self.call("listAppIds", team), "appIds")]
@@ -311,7 +311,7 @@ class Portal:
     def add_app_id(self, team, identifier, name):
         r = self.call("addAppId", team, {"identifier": identifier, "name": clean_name(name)})
         if not isinstance(r.get("appId"), dict):
-            raise PortalError("addAppId answered without an App ID")
+            raise PortalError("addAppId 的响应中没有 App ID")
         return to_app_id(r["appId"])
 
     def update_features(self, team, app, features):
@@ -354,7 +354,7 @@ class Portal:
         r = self.call("downloadTeamProvisioningProfile", team, {"appIdId": app.id})
         p = r.get("provisioningProfile") if isinstance(r.get("provisioningProfile"), dict) else {}
         if not isinstance(p.get("encodedProfile"), bytes):
-            raise PortalError("Apple sent no provisioning profile")
+            raise PortalError("Apple 未返回描述文件")
         return bytes(p["encodedProfile"])
 
     def add_capability(self, team, app, capability):
@@ -389,7 +389,7 @@ class Portal:
             detail = json.loads(text)["errors"][0]["detail"]
         except (ValueError, KeyError, IndexError, TypeError):
             pass
-        raise PortalError("Apple refused %s (HTTP %d): %s" % (capability, r.status, detail))
+        raise PortalError("Apple 拒绝了 %s（HTTP %d）：%s" % (capability, r.status, detail))
 
 
 def signs_with(key):

@@ -24,37 +24,36 @@ from .sign import bundle, p12
 STEPS = ("network", "pair", "connect", "signin", "download", "sign", "install", "finish")
 PENDING, ACTIVE, WAITING, DONE, FAILED = "pending", "active", "waiting", "done", "failed"
 
-DEVMODE_OFF = "Developer Mode is off."
-NO_DEVICE = "This iPhone isn't paired yet. Pair it in Tools › Pairing."
+DEVMODE_OFF = "开发者模式未打开。"
+NO_DEVICE = "这台 iPhone 还没配对。请在「工具 › 配对」里配对。"
 # Below iOS 27 Settings has no Pair with siboot: a pairing file made on a
 # computer is imported instead (pairing/imported.py), as SideInstaller asks.
-NEEDS_PAIRING_FILE = ("iOS %s can't pair with itself: that needs iOS 27. Import a pairing file made on a computer "
-                      "in Tools › Pairing.")
-IMPORTED_REFUSED = ("This iPhone doesn't take the pairing file you imported (%s): it's for another iPhone, or this "
-                    "one was erased or its computers' trust reset since. Make a new one on a computer and import it.")
-IMPORT_GUIDE = {"title": "Import a pairing file", "action": ["Open Tools › Pairing", "#tools/pairing"], "steps": [
-    "On a computer, open idevice_pair with this iPhone plugged in and unlocked.",
-    "Choose “Remote pairing” (iOS 26.4 and later need it; “Lockdown” works below), click “Create”, then "
-    "“Save to file…”. A jitterbugpair or StikDebug pairing file works below iOS 26.4 too.",
-    "Put the file in Files on this iPhone (AirDrop, iCloud Drive).",
-    "In siboot, open Tools › Pairing and tap Import pairing file."]}
-BUSY = "siboot is busy. Try again when it’s done."
-PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
-                      "after that, Mobile Data Mode (beta) works on mobile data.")
+NEEDS_PAIRING_FILE = "iOS %s 不能与自身配对：那需要 iOS 27。请在「工具 › 配对」里导入在电脑上制作的配对文件。"
+IMPORTED_REFUSED = ("这台 iPhone 不接受你导入的配对文件（%s）：它属于另一台 iPhone，或者这台 iPhone 此后被抹掉、"
+                    "或重置了对电脑的信任。请在电脑上重新制作一个再导入。")
+IMPORT_GUIDE = {"title": "导入配对文件", "action": ["打开「工具 › 配对」", "#tools/pairing"], "steps": [
+    "在电脑上，将这台 iPhone 插上并解锁，然后打开 idevice_pair。",
+    "选择“Remote pairing”（iOS 26.4 及更高版本需要它；更低版本可用“Lockdown”），点“Create”，再点"
+    "“Save to file…”。iOS 26.4 以下也可以用 jitterbugpair 或 StikDebug 的配对文件。",
+    "把文件放到这台 iPhone 的「文件」里（隔空投送、iCloud 云盘）。",
+    "在 siboot 里打开「工具 › 配对」，点「导入配对文件」。"]}
+BUSY = "siboot 正忙。等它完成后再试。"
+PAIRING_NEEDS_WIFI = ("配对需要 Wi-Fi：siboot 通过 Wi-Fi 让「设置」看到它。连上 Wi-Fi 配对一次；"
+                      "之后蜂窝数据模式（beta）就能在蜂窝数据下使用。")
 # Under the Turn on Loopback popup while nothing answers.
-WAITING_LOOPBACK = "Waiting for Loopback…"
+WAITING_LOOPBACK = "正在等待回环…"
 
 
 def route_guide(why):
     """An install's guide for a route check that failed (session.route)."""
     if why == session_mod.MOBILE_DATA_WIREGUARD:
-        return {"title": "Join Wi-Fi", "action": None, "steps": [
-            "Join Wi-Fi: WireGuard stops in Airplane Mode, so Mobile Data Mode can't use it.", "Tap Install again."]}
+        return {"title": "连接 Wi-Fi", "action": None, "steps": [
+            "连接 Wi-Fi：WireGuard 在飞行模式下会停止，蜂窝数据模式用不了它。", "再点一次「安装」。"]}
     if why == session_mod.WIREGUARD_TAKEN:
-        return {"title": "Close the other app", "action": None, "steps": [
-            "Swipe SideStore and SideInstaller away in the App Switcher.", "Tap Install again."]}
-    return {"title": "Turn on Loopback", "action": ["Set up Loopback", "loopback"], "steps": [
-        "Join Wi-Fi.", "Turn on Loopback in WireGuard.", "Tap Install again."]}
+        return {"title": "关闭其他应用", "action": None, "steps": [
+            "在 App 切换器里把 SideStore 和 SideInstaller 上滑关掉。", "再点一次「安装」。"]}
+    return {"title": "打开回环", "action": ["设置回环", "loopback"], "steps": [
+        "连接 Wi-Fi。", "在 WireGuard 里打开回环。", "再点一次「安装」。"]}
 
 
 class Failure(Exception):
@@ -114,7 +113,7 @@ def certificate_only(team, cert):
     try:
         data = p12.pkcs12(cert.der, cert.key, cert.machine_id, "siboot")
     except Exception as e:
-        log("handoff: no .p12 for SideInstaller: %s" % e)
+        log("移交：没有给 SideInstaller 的 .p12：%s" % e)
         return None
     return handoff.SignIn("", "", team, "", 0, data, cert.machine_id, bytes(16), b"", [])
 
@@ -147,8 +146,8 @@ def words(e):
              TimeoutError)
     if isinstance(e, known):
         return str(e) or type(e).__name__
-    log("crashed:\n%s" % "".join(traceback.format_exception(type(e), e, e.__traceback__)))
-    return "siboot failed: %s: %s" % (type(e).__name__, e)
+    log("崩溃：\n%s" % "".join(traceback.format_exception(type(e), e, e.__traceback__)))
+    return "siboot 失败：%s：%s" % (type(e).__name__, e)
 
 
 BOOT = os.urandom(6).hex()
@@ -171,10 +170,10 @@ def display_name(d):
 
 def steps_for(build):
     name = catalog.SHORT[build]
-    titles = {"network": "Connect the VPN", "pair": "Get pairing file", "connect": "Open the device link",
-              "signin": "Sign in to Apple ID", "download": "Use your imported IPA" if build == catalog.CUSTOM
-              else "Download %s" % name, "sign": "Sign the app",
-              "install": "Install it" if build == catalog.CUSTOM else "Install %s" % name, "finish": "Finish setup"}
+    titles = {"network": "连接 VPN", "pair": "获取配对文件", "connect": "打开设备连接",
+              "signin": "登录 Apple ID", "download": "使用你导入的 IPA" if build == catalog.CUSTOM
+              else "下载 %s" % name, "sign": "为应用签名",
+              "install": "安装它" if build == catalog.CUSTOM else "安装 %s" % name, "finish": "完成设置"}
     return [{"key": k, "title": titles[k], "state": PENDING} for k in STEPS]
 
 
@@ -182,17 +181,17 @@ def sign_failure(e):
     """A signing failure, with SideInstaller's guide for it when there's one."""
     m = str(e).lower()
     if "app id" in m and ("all 10" in m or "no app id left" in m):
-        guide = {"title": "Out of App IDs", "action": None, "steps": [
-            "A free Apple ID gets 10 App IDs a week, one per app.", "Wait for one to expire, or use another Apple ID."]}
+        guide = {"title": "App ID 名额用完了", "action": None, "steps": [
+            "免费 Apple ID 每周有 10 个 App ID 名额，每个应用占一个。", "等一个过期，或者换一个 Apple ID。"]}
     elif "1102" in m:
-        guide = {"title": "Apple won't sign for this Apple ID", "action": None, "steps": [
-            "Apple's developer services aren't available to this Apple ID.", "Use another Apple ID."]}
+        guide = {"title": "Apple 不为这个 Apple ID 签名", "action": None, "steps": [
+            "这个 Apple ID 用不了 Apple 的开发者服务。", "换一个 Apple ID。"]}
     elif "2160" in m:
-        guide = {"title": "Verify the Apple ID's email", "action": None, "steps": [
-            "Verify your email at account.apple.com.", "Then install again."]}
+        guide = {"title": "验证 Apple ID 的邮箱", "action": None, "steps": [
+            "在 account.apple.com 验证你的邮箱。", "然后重新安装。"]}
     elif "register this iphone" in m or "8220" in m:
-        guide = {"title": "Apple wouldn't register this iPhone", "action": None, "steps": [
-            "A team can register 100 devices a year.", "Try again later, or use another Apple ID."]}
+        guide = {"title": "Apple 不肯注册这台 iPhone", "action": None, "steps": [
+            "一个团队每年可注册 100 台设备。", "稍后再试，或者换一个 Apple ID。"]}
     else:
         guide = None
     return Failure(str(e), guide)
@@ -413,7 +412,7 @@ class App:
     def note_failure(self, tool, title, error):
         """A tool's failure that came without a task to show it in (SideStore's
         answer while siboot was busy): shown unless a task is running."""
-        log("%s: %s" % (tool, error))
+        log("%s：%s" % (tool, error))
         with self.lock:
             if not (self.i["task"] and self.i["task"]["running"]):
                 self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": False,
@@ -426,7 +425,7 @@ class App:
 
     def check_cancel(self):
         if self.stopped():
-            raise Cancelled("Cancelled.")
+            raise Cancelled("已取消。")
 
     def show(self, text):
         """The run's or task's status line, whatever happened to it."""
@@ -477,28 +476,28 @@ class App:
             self.local.cancel = cancel
             mobile = self.mobile.begin(title, quiet)
             try:
-                log("task: %s" % title)
+                log("任务：%s" % title)
                 result, error = self._call(job)
                 self.mobile.finish(mobile)
                 hold = held.last()
                 if error and hold and hold.at > started:
-                    error = "%s iOS stopped %s for %d s meanwhile. %s" % (error, ashell.app_name(), hold.secs, held.WHY)
+                    error = "%s 期间 iOS 让 %s 停了 %d 秒。%s" % (error, ashell.app_name(), hold.secs, held.WHY)
                 with self.lock:
                     if self.job != number or cancel.is_set():
-                        log("task: ended after its cancel: %s" % title)
+                        log("任务：取消后结束：%s" % title)
                         return
                     if error and mobile.skipped:
-                        log("task: not run on mobile data: %s" % title)
+                        log("任务：未在蜂窝数据下运行：%s" % title)
                         if self.i["task"] and self.i["task"]["title"] == title:
                             self.i["task"] = None
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
                     if error is None:
-                        log("task: done: %s" % (result or ""))
+                        log("任务：完成：%s" % (result or ""))
                         t["result"] = result or ""
                     else:
-                        log("task: failed: %s" % error)
+                        log("任务：失败：%s" % error)
                         t["error"] = error
                     self.i["task"] = t
             finally:
@@ -520,8 +519,8 @@ class App:
         with self.lock:
             t = self.i["task"]
             if t and t["running"]:
-                log("task: cancelled: %s" % t["title"])
-                t.update(running=False, progress=None, error="Cancelled.")
+                log("任务：已取消：%s" % t["title"])
+                t.update(running=False, progress=None, error="已取消。")
                 if self.current is not None:
                     self.current.set()
             if not self.i["run"]["running"]:
@@ -579,18 +578,18 @@ class App:
         loopback answers: it closes by itself once the user turned it on and
         came back. Under it, what it still waits for. Its Cancel raises
         Cancelled(`cancelled`)."""
-        log("device: Loopback isn't on; showing how to turn it on")
+        log("设备：回环未打开；显示打开方法")
         started = time.monotonic()
 
         def poll():
             if session_mod.vpn_up(tries=1, quiet=True):
-                log("device: Loopback answers, after %.0f s (%s)" % (time.monotonic() - started,
-                                                                     session_mod.loopback_kind() or "an app siboot can't tell"))
+                log("设备：回环已响应，用时 %.0f 秒（%s）" % (time.monotonic() - started,
+                                                                     session_mod.loopback_kind() or "siboot 分辨不出的应用"))
                 return True
             why = session_mod.not_up_why()
             return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
 
-        self.hold(dict(kind="loopback", title="Turn on Loopback"), poll, cancelled)
+        self.hold(dict(kind="loopback", title="打开回环"), poll, cancelled)
 
     def ensure_loopback(self):
         """Before a new tunnel, in what the user started: the Turn on
@@ -616,7 +615,7 @@ class App:
                         self.i["device"]["devmode"] = dm
                     return s
                 except Exception:
-                    log("device: the kept tunnel doesn't answer; opening a new one")
+                    log("设备：保留的隧道无响应；正在打开新隧道")
                     s.close()
                     self.session = None
                     kept = True
@@ -668,7 +667,7 @@ class App:
                 self.mobile.dial_ended(False)
                 if attempt == 2 or not self.mobile.on or not self.mobile.can_ask():
                     raise
-                log("Mobile Data Mode: the dial was refused on mobile data; asking for Airplane Mode again")
+                log("蜂窝数据模式：拨号在蜂窝数据下被拒；再次请求打开飞行模式")
                 continue
             except BaseException:
                 self.mobile.dial_ended(False)
@@ -701,8 +700,8 @@ class App:
             except session_mod.OpenError as e:
                 first = first or e
                 if at + 1 < len(ways):
-                    log("device: the %s route didn't open (%s); trying %s" % (way, e, ways[at + 1]))
-        raise first or session_mod.OpenError("this pairing file holds no record siboot can use")
+                    log("设备：%s 路线没打开（%s）；正在尝试 %s" % (way, e, ways[at + 1]))
+        raise first or session_mod.OpenError("这个配对文件里没有 siboot 能用的记录")
 
     def drop_session(self):
         with self.session_lock:
@@ -725,10 +724,10 @@ class App:
             return
         links = netinfo.links()
         if links.known and not links.wifi:
-            log("pairing: not on Wi-Fi (%s)" % links.summary())
-            raise Failure(PAIRING_NEEDS_WIFI, {"title": "Pairing needs Wi-Fi", "action": None, "steps": [
-                "Join Wi-Fi and keep Loopback on.", "Try again. siboot pairs this iPhone once; after that, "
-                "Mobile Data Mode (beta) works on mobile data."]})
+            log("配对：不在 Wi-Fi 上（%s）" % links.summary())
+            raise Failure(PAIRING_NEEDS_WIFI, {"title": "配对需要 Wi-Fi", "action": None, "steps": [
+                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot 只需配对这台 iPhone 一次；之后"
+                "蜂窝数据模式（beta）就能在蜂窝数据下使用。"]})
 
     def pair_now(self):
         """A new pairing: announced to Settings, the code shown when it asks
@@ -738,38 +737,38 @@ class App:
         if not flow.can_self_pair():
             raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
         self.pairing_network()
-        go = self.ask("pairing", "Pair this iPhone", button="Start pairing", steps=[
-            "Tap Start pairing, then open Settings › Privacy & Security › Developer Mode.",
-            "Tap Pair with siboot at the bottom.",
-            "Enter your passcode, then siboot's code.",
-            "Come back to %s." % ashell.app_name()], notes=[
-            "No Developer Mode in Settings? It appears once pairing starts.",
-            "A Picture in Picture keeps siboot running while you're in Settings, and shows the code."]) is True
+        go = self.ask("pairing", "配对这台 iPhone", button="开始配对", steps=[
+            "点「开始配对」，然后打开「设置 › 隐私与安全性 › 开发者模式」。",
+            "点底部的「与 siboot 配对」。",
+            "输入你的密码，然后输入 siboot 的配对码。",
+            "回到 %s。" % ashell.app_name()], notes=[
+            "「设置」里没有「开发者模式」？配对开始后它就会出现。",
+            "画中画会在你停留在「设置」时保持 siboot 运行，并显示配对码。"]) is True
         if not go:
-            raise Cancelled("Pairing cancelled.")
+            raise Cancelled("配对已取消。")
 
         def on_event(kind, value):
             # Called from the announcer's threads: shown, never raised from.
             if kind == "waiting":
                 with self.lock:
                     self.i["pairing"] = {"code": None}
-                self.show("Waiting for Settings")
+                self.show("正在等待「设置」")
             elif kind == "code":
                 code, attempt = value
                 with self.lock:
                     self.i["pairing"] = {"code": code}
-                self.show("Enter the new code in Settings" if attempt > 1 else "Enter the code in Settings")
+                self.show("在「设置」里输入新的配对码" if attempt > 1 else "在「设置」里输入配对码")
             elif kind == "wrong":
                 with self.lock:
                     self.i["pairing"] = {"code": None}
-                self.show("Wrong code. Tap Pair with siboot again for a new one (%d tries left)." % value)
+                self.show("配对码不对。再点一次「与 siboot 配对」获取新码（还剩 %d 次机会）。" % value)
             elif kind == "suspended":
                 # The Picture in Picture was closed (or never played): the page says why Settings showed nothing.
                 with self.lock:
                     if self.i["pairing"] is not None:
                         self.i["pairing"] = dict(self.i["pairing"], stopped=value)
             elif kind == "paired":
-                self.show("Paired with %s" % value)
+                self.show("已与 %s 配对" % value)
 
         try:
             record = flow.run(on_event, getattr(self.local, "cancel", None))
@@ -796,34 +795,34 @@ class App:
                 return self.apple_pair
             saved = gsa.Account.load()
             if saved is not None:
-                self.status("Signing in with the saved sign-in")
+                self.status("正在用保存的登录状态登录")
                 try:
                     self.apple_pair = gsa.resume()
                     return self.apple_pair
                 except Exception as e:
-                    log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
-            answer = self.ask("signin", "Sign in with your Apple ID", "Your password goes only to Apple and is "
-                              "never saved.", email=saved.email if saved else "")
+                    log("Apple：保存的登录状态失效（%s）；正在请求输入密码" % e)
+            answer = self.ask("signin", "用你的 Apple ID 登录", "你的密码只会发送给 Apple，绝不会被保存。",
+                              email=saved.email if saved else "")
             if not isinstance(answer, dict):
-                raise Cancelled("Sign-in cancelled.")
+                raise Cancelled("登录已取消。")
             email = str(answer.get("email") or "").strip().lower()
             password = str(answer.get("password") or "")
             if not email or not password:
-                raise Cancelled("Sign-in cancelled.")
+                raise Cancelled("登录已取消。")
 
             def ask_code(prompt):
-                v = self.ask("code", "Verification code", prompt.message,
+                v = self.ask("code", "验证码", prompt.message,
                              ["%s\t%s" % (value, label) for value, label in prompt.options])
                 return v if isinstance(v, str) else None
 
             try:
                 gs, account = gsa.login(email, password, ask_code, self.status, sources.client())
             except gsa.Cancelled:
-                raise Cancelled("Sign-in cancelled.")
+                raise Cancelled("登录已取消。")
             try:
                 account.save()
             except OSError as e:
-                raise Failure("Signed in, but the sign-in couldn't be kept: %s" % e)
+                raise Failure("已登录，但登录状态没能保存：%s" % e)
             with self.lock:
                 self.i["account"]["email"] = account.email
             self.apple_pair = (gs, account)
@@ -837,16 +836,16 @@ class App:
         saved = saved_team()
         if saved and saved[2] is not None:
             return portal_mod.Team(saved[0], saved[1], "", saved[2])
-        self.status("Reading your developer teams")
+        self.status("正在读取你的开发者团队")
         teams = self.portal(apple).teams()
         if not teams:
-            raise Failure("This Apple ID has no developer team.")
+            raise Failure("这个 Apple ID 没有开发者团队。")
         team = teams[0]
         if len(teams) > 1:
-            labels = ["%s · %s (%s)" % ("Free" if t.free else "Paid", t.name, t.id) for t in teams]
-            pick = self.choose("Which team signs?", "Free teams' apps last 7 days, paid teams' a year.", labels)
+            labels = ["%s · %s (%s)" % ("免费" if t.free else "付费", t.name, t.id) for t in teams]
+            pick = self.choose("用哪个团队签名？", "免费团队的应用有效期 7 天，付费团队的一年。", labels)
             if pick not in labels:
-                raise Cancelled("Cancelled.")
+                raise Cancelled("已取消。")
             team = teams[labels.index(pick)]
         try:
             state.write_private(state.path("team"), "%s\n%s\n%s" % (team.id, team.name, "free" if team.free else "paid"))
@@ -868,7 +867,7 @@ class App:
         try:
             data = p12.pkcs12(cert.der, cert.key, cert.machine_id, "siboot")
         except Exception as e:
-            log("handoff: no .p12 for the sign-in: %s" % e)
+            log("移交：没有给登录状态的 .p12：%s" % e)
             return None
         return handoff.SignIn(account.email, account.adsid, team.id, account.xcode_token,
                               account.xcode_expiry_ms // 1000, data, cert.machine_id, identifier, adi_pb, servers)
@@ -948,21 +947,21 @@ class App:
         dest = os.path.join(d, "Custom.ipa")
         part = os.path.join(d, "Custom.part")
         _, sha = catalog.fetch(url, part, lambda done, total: self.progress(
-            "Downloading %d of %d MB" % (done // 1000000, total // 1000000), done * 100 // max(total, 1)))
+            "正在下载 %d / %d MB" % (done // 1000000, total // 1000000), done * 100 // max(total, 1)))
         if sha256 and sha256.lower() != sha:
             os.remove(part)
-            raise Failure("The download doesn't match its source's checksum.")
+            raise Failure("下载内容与软件源的校验和不一致。")
         if not catalog.is_zip(part):
             os.remove(part)
-            raise Failure("That link isn't an IPA.")
+            raise Failure("那个链接不是 IPA。")
         os.replace(part, dest)
         return self.set_custom(dest)
 
     def custom_from_link(self, url):
         if not url.startswith(("https://", "http://")):
-            raise Failure("Paste the IPA's full https:// link.")
+            raise Failure("请粘贴 IPA 的完整 https:// 链接。")
         custom = self._downloaded_custom(url)
-        return "%s is ready to install." % (custom["name"] or "The IPA")
+        return "%s 已准备好安装。" % (custom["name"] or "这个 IPA")
 
     def keep_custom(self, prepared):
         """A custom IPA once installed, kept under a name of its own: the next
@@ -977,7 +976,7 @@ class App:
             try:
                 os.replace(src, dest)
             except OSError as e:
-                log("install: %s stays at %s (%s)" % (prepared.name, src, e))
+                log("安装：%s 仍留在 %s（%s）" % (prepared.name, src, e))
                 return src
             with self.lock:
                 if self.i["custom"] and self.i["custom"]["path"] == src:
@@ -997,7 +996,7 @@ class App:
         with self.lock:
             custom = self.i["custom"]
         if c["build"] == catalog.CUSTOM and custom is None:
-            raise Failure("Choose an IPA first.")
+            raise Failure("请先选择一个 IPA。")
         started_job = self._start()
         if started_job is None:
             raise Failure(BUSY)
@@ -1009,7 +1008,7 @@ class App:
 
         def run():
             self.local.cancel = cancel
-            mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
+            mobile = self.mobile.begin("安装", cancelled="安装已取消。")
             try:
                 try:
                     done, error, guide = self.install_run(c, custom), None, None
@@ -1020,15 +1019,15 @@ class App:
                 self.mobile.finish(mobile)
                 with self.lock:
                     if self.job != number or cancel.is_set():
-                        log("install: ended after its cancel")
+                        log("安装：取消后结束")
                         return
                     r = self.i["run"]
                     r.update(running=False, progress=None)
                     if error is None:
-                        log("install: done: %s" % done["title"])
+                        log("安装：完成：%s" % done["title"])
                         r["done"] = done
                     else:
-                        log("install: stopped: %s" % error)
+                        log("安装：已停止：%s" % error)
                         # A cancel (a popup closed) isn't a failure: the step is left undone.
                         st = PENDING if error.endswith("cancelled.") else FAILED
                         for s in r["steps"]:
@@ -1046,7 +1045,7 @@ class App:
         with self.lock:
             r = self.i["run"]
             if r["running"]:
-                r.update(running=False, progress=None, error="Install cancelled.")
+                r.update(running=False, progress=None, error="安装已取消。")
                 for s in r["steps"]:
                     if s["state"] in (ACTIVE, WAITING):
                         s["state"] = PENDING
@@ -1054,7 +1053,7 @@ class App:
                     self.current.set()
             self.i["pairing"] = None
         self._close_questions()
-        log("install: cancelled")
+        log("安装：已取消")
 
     def get_build(self, build, c, ios):
         """The IPA of one of SideInstaller's builds: the newest (or the version
@@ -1063,7 +1062,7 @@ class App:
         kept from an earlier install is installed. (path, Release or None)"""
         self.mobile.require_internet("download")
         ios = ios or "27.0"
-        self.status("Finding the newest %s" % catalog.NAMES[build])
+        self.status("正在查找最新版 %s" % catalog.NAMES[build])
         release = c["version"]
         if release is None:
             try:
@@ -1072,15 +1071,15 @@ class App:
                 kept = catalog.kept_path(build, c["channel"])
                 k = catalog.kept(kept)
                 if k:
-                    log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
+                    log("安装：%s；正在安装保留的 %s %s" % (e, catalog.NAMES[build], k.get("version")))
                     return kept, None
-                raise Failure("%s Where GitHub is blocked: turn Loopback off, connect the VPN that reaches "
-                              "GitHub, and tap Install. siboot gets %s first, then asks for Loopback."
+                raise Failure("%s 如果 GitHub 被屏蔽：请关闭 Loopback，连接能访问 GitHub 的 VPN，"
+                              "再轻点「安装」。siboot 会先获取 %s，然后再要求开启 Loopback。"
                               % (e, catalog.SHORT[build]))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.SHORT[build]
         path = catalog.download(build, c["channel"], release, dest, lambda done, total: self.progress(
-            "Downloading %s · %d of %d MB" % (name, done // 1000000, total // 1000000), done * 100 // max(total, 1)))
+            "正在下载 %s · %d / %d MB" % (name, done // 1000000, total // 1000000), done * 100 // max(total, 1)))
         return path, release
 
     def install_run(self, c, custom):
@@ -1092,7 +1091,7 @@ class App:
         # Loopback isn't on, the IPA is got first (step 5, early), then
         # Loopback is asked for.
         self.set_step("network", ACTIVE)
-        self.status("Checking Wi-Fi and Loopback")
+        self.status("正在检查 Wi-Fi 和回环")
         asked, early = False, None
         while True:
             why = self.note_route(session_mod.route())
@@ -1112,10 +1111,10 @@ class App:
                         raise
                     except Exception as e:
                         # Tried again at step 5, once Loopback is on.
-                        log("install: no download before Loopback: %s" % words(e))
+                        log("安装：打开回环前未能下载：%s" % words(e))
                         self.set_step("download", PENDING)
                 self.set_step("network", WAITING)
-                self.wait_for_loopback("Install cancelled.")
+                self.wait_for_loopback("安装已取消。")
                 self.set_step("network", ACTIVE)
                 continue
             raise Failure(why, route_guide(why))
@@ -1132,7 +1131,7 @@ class App:
                 paired_now = True
             self.set_step("pair", DONE)
             self.set_step("connect", ACTIVE)
-            self.status("Opening the device link")
+            self.status("正在打开设备连接")
             # An iPhone paired just now starts its pairing service then: looked for again a few times.
             last = None
             for attempt in range(3 if paired_now else 1):
@@ -1154,10 +1153,10 @@ class App:
                     # Only an iPhone that pairs with itself gets past a refused file.
                     if not flow.can_self_pair():
                         raise Failure(IMPORTED_REFUSED % record.imported, IMPORT_GUIDE)
-                    log("install: the iPhone doesn't take the imported pairing file; pairing it with itself")
+                    log("安装：这台 iPhone 不接受导入的配对文件；正在与自身配对")
                     imported.clear()
                 else:
-                    log("install: the iPhone no longer takes the saved pairing; pairing again")
+                    log("安装：这台 iPhone 不再接受保存的配对；正在重新配对")
                     try:
                         os.remove(flow.record_path())
                     except OSError:
@@ -1168,19 +1167,19 @@ class App:
                 raise Failure(str(last), IMPORT_GUIDE)
             if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
                 raise Failure(str(last))
-            raise Failure("Couldn't reach this iPhone (%s). Check Loopback and try again." % last)
+            raise Failure("连不上这台 iPhone（%s）。请检查回环后再试。" % last)
         with self.lock:
             devmode, ios = self.i["device"]["devmode"], self.i["device"]["ios"]
         if devmode is False:
-            raise Failure(DEVMODE_OFF, {"title": "Turn on Developer Mode", "action": [
-                "Show Developer Mode in Settings", "devmode_show"], "steps": [
-                "Turn on Settings › Privacy & Security › Developer Mode.",
-                "The iPhone restarts. Unlock it and tap Turn On.",
-                "Type siboot in %s and install again." % ashell.app_name()]})
+            raise Failure(DEVMODE_OFF, {"title": "打开开发者模式", "action": [
+                "在「设置」中显示开发者模式", "devmode_show"], "steps": [
+                "打开「设置 › 隐私与安全性 › 开发者模式」。",
+                "iPhone 会重启。解锁后点「打开」。",
+                "在 %s 里输入 siboot，然后重新安装。" % ashell.app_name()]})
         need = catalog.minimum_ios(build)
         have = catalog.version_numbers(ios)
         if need and have and have[0] < need:
-            raise Failure("%s needs iOS %d or later." % (catalog.NAMES[build], need))
+            raise Failure("%s 需要 iOS %d 或更高版本。" % (catalog.NAMES[build], need))
         self.set_step("connect", DONE)
 
         # 4 · Sign in to Apple ID.
@@ -1214,10 +1213,10 @@ class App:
             if cost:
                 new, left, nxt = cost
                 self.set_step("sign", WAITING)
-                when = " Another frees up on %s." % day(nxt) if nxt else ""
-                if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (
-                        custom["name"], new, left, when), "Install"):
-                    raise Cancelled("Install cancelled.")
+                when = " 另一个名额将于 %s 释放。" % day(nxt) if nxt else ""
+                if not self.confirm("使用一个 App ID 名额？", "%s 会用掉你本周剩余 %d 个 App ID 名额中的 %d 个。%s" % (
+                        custom["name"], new, left, when), "安装"):
+                    raise Cancelled("安装已取消。")
                 self.set_step("sign", ACTIVE)
         try:
             prepared = install.sign(ctx, sh, ipa, known, record)
@@ -1230,14 +1229,14 @@ class App:
         self.check_cancel()
         try:
             install.install(session, prepared, lambda stage, pct: self.progress(
-                "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
+                "%s %d%%" % ("正在上传" if stage == "正在上传" else "正在安装", pct), pct))
         except install.InstallError as e:
             raise Failure(str(e))
         self.set_step("install", DONE)
 
         # 8 · Finish setup.
         self.set_step("finish", ACTIVE)
-        self.status("Handing over the pairing")
+        self.status("正在移交配对文件")
         notes = []
         if prepared.build and record is not None:
             if prepared.build == catalog.SIDEINSTALLER:
@@ -1254,11 +1253,11 @@ class App:
                                            sign_in).notes
             except Exception as e:
                 if prepared.build in (catalog.SIDESTORE, catalog.LIVECONTAINER):
-                    raise Failure("%s is installed, but couldn't be given the pairing file (%s). Write it from "
-                                  "Tools › Pairing." % (prepared.name, e))
-                notes.append("Couldn't give %s the pairing file (%s)." % (prepared.name, e))
+                    raise Failure("%s 已安装，但没能把配对文件交给它（%s）。请从「工具 › 配对」写入。"
+                                  % (prepared.name, e))
+                notes.append("没能把配对文件给 %s（%s）。" % (prepared.name, e))
         if prepared.watch_apps:
-            notes.append("Its Apple Watch app was left out: a sideloaded app can't put one on the Watch.")
+            notes.append("它的 Apple Watch 应用被略过了：侧载应用没法把应用装到 Watch 上。")
         if build == catalog.CUSTOM:
             ipa = self.keep_custom(prepared)
         first = all(e.team != team.id for e in install.installed())
@@ -1270,15 +1269,15 @@ class App:
             self.i["apps"] = self.i["targets"] = self.i["jit_apps"] = None
         self.set_step("finish", DONE)
         if release is not None:
-            log("install: %s %s installed as %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
+            log("安装：%s %s 已安装为 %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
         lc_certificate = None
         if prepared.build == catalog.LIVECONTAINER or prepared.original_id == "com.kdt.livecontainer":
             try:
                 lc_certificate = livecontainer_certificate_url(
                     p12.pkcs12(sh.cert.der, sh.cert.key, sh.cert.machine_id, "siboot"), sh.cert.machine_id)
             except Exception as e:
-                log("install: no certificate link for LiveContainer: %s" % e)
-        return {"title": "%s is installed" % prepared.name, "notes": notes, "trust": first,
+                log("安装：没有给 LiveContainer 的证书链接：%s" % e)
+        return {"title": "%s 已安装" % prepared.name, "notes": notes, "trust": first,
                 "open": catalog.URL_SCHEMES.get(prepared.build) if prepared.build else None,
                 "lc_certificate": lc_certificate}
 
@@ -1290,12 +1289,12 @@ class App:
         (`by_siboot`), which can all be refreshed: a new profile needs no IPA,
         and signing again uses the one siboot kept."""
         s = self.device_for_tool()
-        self.status("Reading the iPhone's apps and profiles")
+        self.status("正在读取 iPhone 上的应用和描述文件")
         apps = services.installed_apps(s)
         try:
             profiles = [bundle.profile_plist(p) for p in services.profiles(s)]
         except Exception as e:
-            log("apps: no profiles (%s)" % e)
+            log("应用：没有描述文件（%s）" % e)
             profiles = []
         kept = install.installed()
         listed = []
@@ -1327,8 +1326,8 @@ class App:
         from the IPA it was installed from."""
         entries = [e for e in install.installed() if only is None or e.bundle_id == only]
         if not entries:
-            raise Failure("siboot didn't install this app, so it has no IPA to sign it again from." if only else
-                          "siboot hasn't installed an app yet: there's nothing to refresh.")
+            raise Failure("这个应用不是 siboot 安装的，它没有可用来重新签名的 IPA。" if only else
+                          "siboot 还没安装过应用：没有可续签的。")
         session = self.device_for_tool()
         self.mobile.require_internet("refresh")
         apple = self.apple()
@@ -1343,17 +1342,17 @@ class App:
         record = flow.load_record()
         for entry in entries:
             if on_device and entry.bundle_id not in on_device:
-                log("refresh: %s is gone from the iPhone; forgetting it" % entry.bundle_id)
+                log("续签：%s 已不在这台 iPhone 上；正在忘记它" % entry.bundle_id)
                 install.save([e for e in install.installed() if e.bundle_id != entry.bundle_id])
                 continue
-            self.status("Refreshing %s" % entry.name)
+            self.status("正在续签 %s" % entry.name)
             try:
                 try:
                     expires = install.refresh_profile(ctx, session, sh, entry)
                 except install.InstallError as why:
-                    log("refresh: %s needs signing again: %s" % (entry.name, why))
+                    log("续签：%s 需要重新签名：%s" % (entry.name, why))
                     if not os.path.isfile(entry.ipa):
-                        raise Failure("%s: its IPA is gone; install it again from the Install tab" % entry.name)
+                        raise Failure("%s：它的 IPA 不见了；请在「安装」标签页重新安装" % entry.name)
                     prepared = install.sign(ctx, sh, entry.ipa, catalog.from_key(entry.build), record)
                     install.install(session, prepared, lambda stage, pct: self.progress("%s %d%%" % (stage, pct), pct))
                     entry.cert_serial = prepared.cert_serial
@@ -1364,7 +1363,7 @@ class App:
             except Cancelled:
                 raise
             except Exception as e:
-                failed.append("%s: %s" % (entry.name, e))
+                failed.append("%s：%s" % (entry.name, e))
         # Read again, so the list shows the new days.
         try:
             self.load_apps()
@@ -1372,23 +1371,23 @@ class App:
             with self.lock:
                 self.i["apps"] = None
         if not failed:
-            return "Refreshed %s." % (", ".join(done) if done else "nothing")
-        raise Failure("Refreshed %d of %d. %s" % (len(done), len(done) + len(failed), " ".join(failed)))
+            return "已续签：%s。" % (", ".join(done) if done else "无")
+        raise Failure("已续签 %d / %d。%s" % (len(done), len(done) + len(failed), " ".join(failed)))
 
     def delete_app(self, bundle_id):
         s = self.device_for_tool()
-        self.status("Deleting the app")
+        self.status("正在删除应用")
         services.uninstall(s, bundle_id)
         install.save([e for e in install.installed() if e.bundle_id != bundle_id])
         with self.lock:
             self.i["apps"] = None
-        return "Deleted."
+        return "已删除。"
 
     def load_certs(self):
         """Tools › Certificates."""
         apple = self.apple()
         team = self.team(apple)
-        self.status("Reading the certificates")
+        self.status("正在读取证书")
         listed = [c.json() for c in self.portal(apple).certificate_list(team.id)]
         with self.lock:
             self.i["certs"] = listed
@@ -1408,23 +1407,22 @@ class App:
         team = self.team(apple)
         if key is None:
             key = self.sidestore_key(data, {password, ""}, apple, team, refused)
-        self.status("Checking the certificate")
+        self.status("正在检查证书")
         cert = self.portal(apple).certificate_with_key(team.id, key)
         if cert is None:
-            raise Failure("That certificate isn't on this Apple ID. It may be revoked, or SideStore may use another "
-                          "Apple ID.")
+            raise Failure("那个证书不在这个 Apple ID 下。它可能已被撤销，或者 SideStore 用的是另一个 Apple ID。")
         if portal_mod.signs_with(key):
-            return "siboot already uses “%s”." % cert.name
-        if not self.confirm("Use SideStore's certificate?", "siboot will sign with “%s” (…%s). Nothing is revoked."
-                            % (cert.name, cert.serial[-6:]), "Use it"):
-            raise Failure("Nothing changed.")
+            return "siboot 已经在用“%s”了。" % cert.name
+        if not self.confirm("使用 SideStore 的证书？", "siboot 将用“%s”（…%s）签名。不会撤销任何证书。"
+                            % (cert.name, cert.serial[-6:]), "使用它"):
+            raise Failure("没有做任何更改。")
         portal_mod.use_key(key)
-        log("certs: signing with %s (%s) from now on" % (cert.name, cert.serial))
+        log("证书：从现在起用 %s（%s）签名" % (cert.name, cert.serial))
         try:
             self.load_certs()
         except Exception:
             pass
-        return "siboot now signs with “%s”." % cert.name
+        return "siboot 现在用“%s”签名。" % cert.name
 
     def sidestore_key(self, data, tried, apple, team, refused):
         """The key in SideStore's .p12 when neither the password SideStore
@@ -1434,7 +1432,7 @@ class App:
         machine identifier or serial number. So each of the team's
         certificates' is tried, as SideStore does with its own archive
         (SideInstaller #130). The passwords never reach the log."""
-        self.status("Opening SideStore's certificate")
+        self.status("正在打开 SideStore 的证书")
         more = []
         for c in self.portal(apple).certificates(team.id):
             for k in ("machineId", "serialNumber", "serialNum"):
@@ -1445,19 +1443,19 @@ class App:
         try:
             _, key, _ = p12.open_p12_trying(data, more)
         except p12.WrongPassword:
-            log("certs: SideStore's .p12 opened with none of %d passwords (%s)" % (len(tried), refused))
-            raise Failure("SideStore's certificate didn't open: neither the password SideStore sent, nor the "
-                          "empty one, nor any of this Apple ID's certificate IDs is its password.")
-        log("certs: SideStore's .p12 opened with one of the team's certificate IDs")
+            log("证书：SideStore 的 .p12 用 %d 个密码都没打开（%s）" % (len(tried), refused))
+            raise Failure("SideStore 的证书打不开：SideStore 发来的密码、空密码、以及这个 Apple ID 的各个证书 ID，"
+                          "都不是它的密码。")
+        log("证书：SideStore 的 .p12 用团队的某个证书 ID 打开了")
         return key
 
     def revoke(self, serial):
         apple = self.apple()
         team = self.team(apple)
-        self.status("Revoking")
+        self.status("正在撤销")
         self.portal(apple).revoke(team.id, serial)
         self.load_certs()
-        return "Revoked."
+        return "已撤销。"
 
     def export_certificate(self, password):
         """The certificate siboot signs with, as a .p12 for another signer."""
@@ -1465,7 +1463,7 @@ class App:
         team = self.team(apple)
         cert = self.portal(apple).own_certificate(team.id)
         if cert is None:
-            raise Failure("siboot has no certificate on this Apple ID yet: install an app first, which makes it.")
+            raise Failure("siboot 在这个 Apple ID 下还没有证书：先安装一个应用，就会生成证书。")
         data = p12.pkcs12(cert.der, cert.key, password, "siboot")
         return {"name": "siboot %s.p12" % team.id, "data": base64.b64encode(data).decode(),
                 "type": "application/x-pkcs12"}
@@ -1473,7 +1471,7 @@ class App:
     def load_targets(self):
         """Tools › Pairing: the installed apps that read a pairing file."""
         s = self.device_for_tool()
-        self.status("Scanning the apps")
+        self.status("正在扫描应用")
         listed = [{"target": t.name, "bundle_id": bid, "name": shown}
                   for t, bid, shown in handoff.match_targets(services.installed_apps(s))]
         with self.lock:
@@ -1489,15 +1487,15 @@ class App:
         for target, bid, shown in handoff.match_targets(services.installed_apps(s)):
             if only is not None and bid != only:
                 continue
-            self.status("Writing the pairing into %s" % shown)
+            self.status("正在把配对文件写入 %s" % shown)
             try:
                 handoff.write_into(s, target, bid, record)
             except Exception as e:
-                raise Failure("%s: %s" % (shown, words(e)))
+                raise Failure("%s：%s" % (shown, words(e)))
             written.append(shown)
         if not written:
-            raise Failure("None of your apps uses a pairing file.")
-        return "Written to %s. Reopen it to use it." % ", ".join(written)
+            raise Failure("你的应用里没有使用配对文件的。")
+        return "已写入 %s。重新打开它即可使用。" % ", ".join(written)
 
     def export_pairing(self):
         """The pairing file as apps get it: siboot's own RemotePairing record,
@@ -1525,11 +1523,11 @@ class App:
         try:
             raw = base64.b64decode(data or "", validate=True)
         except (ValueError, TypeError):
-            raise Failure("The file wasn't received whole.")
+            raise Failure("文件没有完整接收。")
         try:
             k = flow.import_file(raw, filename)
         except ValueError as e:
-            log("pairing: %s isn't a pairing file (%d bytes)" % (os.path.basename(filename or ""), len(raw)))
+            log("配对：%s 不是配对文件（%d 字节）" % (os.path.basename(filename or ""), len(raw)))
             raise Failure(str(e))
         record = flow.load_record()
         self.drop_session()
@@ -1539,14 +1537,14 @@ class App:
             self.i["device"] = dict(unpaired_device(), paired=True, udid=k.udid, imported=record.imported,
                                     **{n: was.get(n) for n in ("vpn", "via", "mobile")})
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
-        log("pairing: imported %s (%d bytes, %s record%s%s)" % (
+        log("配对：已导入 %s（%d 字节，%s 记录%s%s）" % (
             record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
-            ", UDID %s" % k.udid if k.udid else ""))
-        said = "Imported %s. siboot connects with it from now on." % record.imported
+            "，UDID %s" % k.udid if k.udid else ""))
+        said = "已导入 %s。siboot 从现在起用它连接。" % record.imported
         if not k.remote and ashell.ios_version() is not None and not flow.lockdown_works():
             # Nothing stops the import: the connection says it again, with the way out.
-            said += (" It holds only a lockdown record, which iOS %s refuses through Loopback: make a remote "
-                     "pairing file instead (idevice_pair › Remote pairing)." % ashell.ios_text())
+            said += (" 它只有 lockdown 记录，iOS %s 会拒绝通过回环使用它：请改做远程配对文件"
+                     "（idevice_pair › Remote pairing）。" % ashell.ios_text())
         return said
 
     def pair_again(self):
@@ -1555,13 +1553,13 @@ class App:
         self.pairing_network()
         self.check_route()
         record = self.pair_now()
-        return "Paired with %s." % record.peer.name
+        return "已与 %s 配对。" % record.peer.name
 
     def load_app_ids(self):
         """Tools › Entitlements: the team's App IDs."""
         apple = self.apple()
         team = self.team(apple)
-        self.status("Reading the App IDs")
+        self.status("正在读取 App ID")
         listed = [{"id": a.id, "identifier": a.identifier, "name": a.name, "expires": a.expires}
                   for a in self.portal(apple).app_ids(team.id)]
         with self.lock:
@@ -1574,17 +1572,17 @@ class App:
         p = self.portal(apple)
         app = next((a for a in p.app_ids(team.id) if a.id == app_id), None)
         if app is None:
-            raise Failure("That App ID is gone.")
+            raise Failure("那个 App ID 已不存在。")
         ok, refused = [], []
         for cap in capabilities:
-            self.status("Asking Apple for %s" % cap)
+            self.status("正在向 Apple 申请 %s" % cap)
             try:
                 p.add_capability(team.id, app, cap)
                 ok.append(cap)
             except portal_mod.PortalError as e:
                 refused.append(str(e))
-        msg = "" if not ok else ("%s on for %s. The app gets it once it's signed and installed again (My apps › "
-                                 "Refresh, or install it again)." % (", ".join(ok), app.identifier))
+        msg = "" if not ok else ("已为 %s 开启 %s。应用重新签名并安装后即可获得（「我的应用 › 续签」，"
+                                 "或重新安装它）。" % (app.identifier, ", ".join(ok)))
         if refused:
             msg = (msg + " " + " ".join(refused)).strip()
         if not ok:
@@ -1595,7 +1593,7 @@ class App:
         """Tools › JIT: the apps that can be debugged (get-task-allow), with
         the script Auto picks for each."""
         s = self.device_for_tool()
-        self.status("Reading the apps")
+        self.status("正在读取应用")
         listed = sorted(({"bundle_id": _text(a, "CFBundleIdentifier"), "name": display_name(a),
                           "jit_auto": jit.choose(display_name(a), _text(a, "CFBundleIdentifier"),
                                                  jit_requests_of(_text(a, "CFBundleIdentifier")), self.facts)}
@@ -1617,13 +1615,13 @@ class App:
         e = next((x for x in install.installed() if x.bundle_id == bundle_id), None)
         if e is not None and not e.jit_read and not chosen and os.path.isfile(e.ipa):
             # What Auto goes by when StikDebug's lists don't name the app: its code, read once.
-            self.status("Reading %s" % name)
+            self.status("正在读取 %s" % name)
             try:
                 found = sorted(bundle.jit_requests(e.ipa))
             except bundle.BundleError as err:
-                log("jit: %s's code not read: %s" % (name, err))
+                log("JIT：没能读取 %s 的代码：%s" % (name, err))
             else:
-                log("jit: %s asks for JIT as %s" % (name, " and ".join(found) or "no script"))
+                log("JIT：%s 以 %s 方式请求 JIT" % (name, " 和 ".join(found) or "无脚本"))
                 saved = install.installed()
                 for x in saved:
                     if x.bundle_id == bundle_id:
@@ -1647,10 +1645,10 @@ class App:
                     size = jit.ddi_download_size(sources.client(), s)
                 except Exception:
                     size = 0
-                mb = " (%d MB)" % (size // 1000000) if size > 0 else ""
-                if not self.confirm("Download the Developer Disk Image?", "JIT needs it on this iPhone. siboot "
-                                    "downloads it once%s." % mb, "Download"):
-                    raise Cancelled("JIT cancelled.")
+                mb = "（%d MB）" % (size // 1000000) if size > 0 else ""
+                if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在这台 iPhone 上。siboot "
+                                    "只下载一次%s。" % mb, "下载"):
+                    raise Cancelled("JIT 已取消。")
             # Downloaded or not, Apple signs it for this iPhone.
             self.mobile.require_internet("disk image")
         if jit.ensure_ddi(s, sources.client(), self.status):
@@ -1666,7 +1664,7 @@ class App:
             (e.bundle_id for e in install.installed() if e.build == catalog.LIVECONTAINER
              or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
         if lc is None:
-            raise Failure("LiveContainer isn't on this iPhone: install it from the Install tab first.")
+            raise Failure("这台 iPhone 上没有 LiveContainer：请先在「安装」标签页安装它。")
         return lc
 
     def load_lc_apps(self):
@@ -1674,7 +1672,7 @@ class App:
         own Documents (lcapps.py), kept for `siboot openjit lc`."""
         s = self.device_for_tool()
         lc = self.lc_id(s)
-        self.status("Reading LiveContainer")
+        self.status("正在读取 LiveContainer")
         afc = services.app_container(s, lc, False)
         try:
             apps = lcapps.read(afc)
@@ -1684,7 +1682,7 @@ class App:
         with self.lock:
             self.i["lc_apps"] = apps
             self.i["jit_txm"] = jit.has_txm(self.facts or {})
-        log("livecontainer: %d app(s) in %s" % (len(apps), lc))
+        log("LiveContainer：%s 里有 %d 个应用" % (len(apps), lc))
         return ""
 
     def enable_jit_lc(self, bundle_id, script=None):
@@ -1697,7 +1695,7 @@ class App:
         s = self.jit_device()
         lc = self.lc_id(s)
         before = (lcapps.saved() or {"apps": []})["apps"]
-        self.status("Reading LiveContainer")
+        self.status("正在读取 LiveContainer")
         afc = services.app_container(s, lc, False)
         try:
             a = lcapps.find(afc, bundle_id, before)
@@ -1706,7 +1704,7 @@ class App:
         finally:
             afc.close()
         if a is None:
-            raise Failure("LiveContainer doesn't have %s, or hides or locks it." % bundle_id.strip())
+            raise Failure("LiveContainer 里没有 %s，或者它被隐藏/锁定了。" % bundle_id.strip())
         chosen = script or state.settings()["jit_scripts"].get(lcapps.PREFIX + a["bundle_id"]) or None
         script = jit.choose(a["name"], lc, [], self.facts, chosen)
         record = flow.load_record()
@@ -1722,11 +1720,11 @@ class App:
             try:
                 s.discover()
                 if jit.DEBUG_PROXY in s.services:
-                    log("jit: RSD asked again through the open tunnel")
+                    log("JIT：已通过打开的隧道重新询问 RSD")
                     return s
-                log("jit: RSD asked again lists no debugserver; opening a new tunnel")
+                log("JIT：重新询问 RSD 没有列出 debugserver；正在打开新隧道")
             except session_mod.OpenError as e:
-                log("jit: RSD asked again through the open tunnel: %s; opening a new tunnel" % e)
+                log("JIT：通过打开的隧道重新询问 RSD：%s；正在打开新隧道" % e)
         self.drop_session()
         return self.device_for_tool()
 
@@ -1740,7 +1738,7 @@ class App:
             try:
                 listed, kept = sources.refresh()
             except Exception as e:
-                log("sources: the refresh failed: %s" % e)
+                log("软件源：刷新失败：%s" % e)
                 listed, kept = self.i["catalog"], sources.sources()
             with self.lock:
                 self.i["catalog"], self.i["sources"], self.i["refreshing"] = listed, kept, False
@@ -1750,10 +1748,10 @@ class App:
     def add_source(self, url):
         url = url.strip().rstrip("/")
         if not url.startswith(("https://", "http://")):
-            raise Failure("Paste the source's full https:// link.")
+            raise Failure("请粘贴软件源的完整 https:// 链接。")
         listed = sources.sources()
         if any(s["url"] == url for s in listed):
-            raise Failure("You already have that source.")
+            raise Failure("你已经有这个软件源了。")
         listed.append({"url": url, "name": catalog.host_of(url), "error": ""})
         sources.save_sources(listed)
         with self.lock:
@@ -1772,12 +1770,12 @@ class App:
         with self.lock:
             app = next((a for a in self.i["catalog"] if a["key"] == key), None)
             if app is None:
-                raise Failure("That app is no longer listed.")
+                raise Failure("那个应用已不在列表中。")
             if not 0 <= index < len(app["versions"]):
-                raise Failure("That version is no longer listed.")
+                raise Failure("那个版本已不在列表中。")
             v = dict(app["versions"][index])
         self._downloaded_custom(v["url"], v.get("sha256") or "")
-        return "%s %s is ready to install." % (app["name"], v["version"])
+        return "%s %s 已准备好安装。" % (app["name"], v["version"])
 
     # ------------------------------------------------------------ Settings
 
@@ -1814,17 +1812,17 @@ class App:
     def developer_mode(self, turn_on):
         s = self.device_for_tool()
         if services.developer_mode(s) is True:
-            return "Developer Mode is already on."
+            return "开发者模式已经打开了。"
         try:
             services.developer_mode_request(s, services.TURN_ON_DEVELOPER_MODE if turn_on
                                             else services.SHOW_DEVELOPER_MODE)
         except services.ServiceError as e:
             if turn_on:
-                raise Failure("iOS only allows this without a passcode (%s). Show it in Settings instead." % e)
+                raise Failure("iOS 只允许在没有密码时这样做（%s）。请改为在「设置」中显示它。" % e)
             raise
         if turn_on:
-            return "The iPhone is restarting. Unlock it and tap Turn On."
-        return "Developer Mode is now in Settings › Privacy & Security."
+            return "iPhone 正在重启。解锁后点「打开」。"
+        return "开发者模式现在位于「设置 › 隐私与安全性」。"
 
     def update_siboot(self):
         """About › Check for updates: the published build in place of this
@@ -1833,19 +1831,19 @@ class App:
         from . import update
         version = update.run(self.status)
         if version is None:
-            return "siboot %s is the newest." % VERSION
+            return "siboot %s 已是最新版。" % VERSION
 
         def restart():
             time.sleep(1.5)     # time for the page to see the task's end
-            log("update: %s is in place; starting it" % version)
+            log("更新：%s 已就位；正在启动它" % version)
             if self.on_updated:
                 self.on_updated()
 
         threading.Thread(target=restart, daemon=True).start()
-        return "Updated to %s. siboot starts again; this page reloads by itself." % version
+        return "已更新到 %s。siboot 将重新启动；此页面会自动重新加载。" % version
 
     def open_app(self, url):
         """Hands an app's URL to iOS (a-Shell's `openurl`): whether it opened."""
         opened = ashell.open_url(url, lambda: self.hidden_at)
-        log("open: %s %s" % (url.split("?")[0], "opened" if opened else "not opened"))
+        log("打开：%s %s" % (url.split("?")[0], "已打开" if opened else "未打开"))
         return opened

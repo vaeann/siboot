@@ -11,7 +11,7 @@ from .. import crypto
 from ..pairing import tlv8
 
 # In a VerifyError when nothing answered at all (session.py tells it apart).
-NO_ANSWER = "is the loopback on?"
+NO_ANSWER = "Loopback 开了吗？"
 
 WIRE_VERSION = 19
 
@@ -20,7 +20,7 @@ class NotPaired(Exception):
     """The device no longer knows this host: pair again."""
 
     def __str__(self):
-        return "this device no longer accepts siboot's pairing; pair again"
+        return "这台设备不再接受 siboot 的配对，请重新配对"
 
 
 class VerifyError(Exception):
@@ -53,7 +53,7 @@ def read_exact(sock, n):
     while len(buf) < n:
         chunk = sock.recv(n - len(buf))
         if not chunk:
-            raise VerifyError("the device closed the connection")
+            raise VerifyError("设备关闭了连接")
         buf += chunk
     return bytes(buf)
 
@@ -96,7 +96,7 @@ class Control:
         try:
             head = read_exact(self.sock, 11)
             if head[:9] != b"RPPairing":
-                raise VerifyError("the device did not answer with RPPairing framing")
+                raise VerifyError("设备的回复不是 RPPairing 帧格式")
             return json.loads(read_exact(self.sock, int.from_bytes(head[9:], "big")))
         except (OSError, ValueError) as e:
             raise VerifyError(str(e)) from e
@@ -109,7 +109,7 @@ class Control:
         reply = self._recv()
         data = _at(reply, "message", "plain", "_0", "event", "_0", "pairingData", "_0", "data")
         if not isinstance(data, str):
-            raise VerifyError("no pair-verify data in %s" % json.dumps(reply)[:300])
+            raise VerifyError("%s 里没有 pair-verify 数据" % json.dumps(reply)[:300])
         try:
             return tlv8.decode(base64.b64decode(data))
         except Exception as e:
@@ -121,11 +121,11 @@ class Control:
         try:
             sock = socket.create_connection((host, port), timeout=8)
         except socket.timeout:
-            raise VerifyError("%s:%d did not answer (%s)" % (host, port, NO_ANSWER))
+            raise VerifyError("%s:%d 没有回复（%s）" % (host, port, NO_ANSWER))
         except ConnectionRefusedError:
-            raise Refused("%s:%d refused" % (host, port))
+            raise Refused("%s:%d 拒绝了连接" % (host, port))
         except OSError as e:
-            raise VerifyError("%s:%d: %s (%s)" % (host, port, e.strerror or e, NO_ANSWER))
+            raise VerifyError("%s:%d：%s（%s）" % (host, port, e.strerror or e, NO_ANSWER))
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(30)
         c = cls(sock)
@@ -147,7 +147,7 @@ class Control:
             raise NotPaired()
         device = m2.get(tlv8.PUBLIC_KEY)
         if not device or len(device) != 32:
-            raise VerifyError("pair-verify M2 without a 32-byte key")
+            raise VerifyError("pair-verify 的 M2 里没有 32 字节密钥")
         self.psk = crypto.x25519_shared(private, device)
         key = crypto.hkdf_sha512(self.psk, b"Pair-Verify-Encrypt-Salt", b"Pair-Verify-Encrypt-Info")
         identifier = record.host.identifier.encode()
@@ -168,7 +168,7 @@ class Control:
 
     def _encrypted(self, request):
         if self.client is None:
-            raise VerifyError("not verified")
+            raise VerifyError("尚未验证")
         nonce = self.encrypted_sequence.to_bytes(8, "little") + b"\0" * 4
         sealed = crypto.chacha_seal(self.client, nonce, json.dumps(request, separators=(",", ":"),
                                                                    sort_keys=True).encode())
@@ -176,16 +176,16 @@ class Control:
         reply = self._recv()
         data = _at(reply, "message", "streamEncrypted", "_0")
         if not isinstance(data, str):
-            raise VerifyError("no encrypted reply: %s" % json.dumps(reply)[:300])
+            raise VerifyError("没有加密回复：%s" % json.dumps(reply)[:300])
         try:
             opened = crypto.chacha_open(self.server, nonce, base64.b64decode(data))
         except ValueError:
-            raise VerifyError("cannot decrypt the device's reply")
+            raise VerifyError("无法解密设备的回复")
         self.encrypted_sequence += 1
         value = json.loads(opened)
         answer = _at(value, "response", "_1")
         if answer is None:
-            raise VerifyError("the device refused the request: %s" % json.dumps(value)[:300])
+            raise VerifyError("设备拒绝了请求：%s" % json.dumps(value)[:300])
         return answer
 
     def create_tcp_listener(self):
@@ -198,4 +198,4 @@ class Control:
                 return port
         except (TypeError, ValueError):
             pass
-        raise VerifyError("no tunnel port in %s" % json.dumps(reply)[:300])
+        raise VerifyError("%s 里没有隧道端口" % json.dumps(reply)[:300])

@@ -28,8 +28,8 @@ MOST = 1 << 20
 LOCKDOWN_KEYS = ("HostCertificate", "HostPrivateKey", "DeviceCertificate")
 # What opening a lockdown session needs besides the certificates.
 SESSION_KEYS = ("HostID", "SystemBUID")
-NOT_A_PAIRING_FILE = ("%s isn't a pairing file. Pick the file a computer made: a .mobiledevicepairing or .plist "
-                      "holding this iPhone's pairing (jitterbugpair, idevice_pair, pymobiledevice3).")
+NOT_A_PAIRING_FILE = ("%s 不是配对文件。请选择电脑制作的文件：包含这台 iPhone 配对信息的 "
+                      ".mobiledevicepairing 或 .plist（jitterbugpair、idevice_pair、pymobiledevice3）。")
 
 
 class Kind:
@@ -45,7 +45,7 @@ class Kind:
 
     def records(self):
         """For the log and the page: "RemotePairing", "lockdown", or both."""
-        return " and ".join(n for n, on in (("RemotePairing", self.remote), ("lockdown", self.lockdown)) if on)
+        return " 和 ".join(n for n, on in (("RemotePairing", self.remote), ("lockdown", self.lockdown)) if on)
 
 
 def _present(d, k):
@@ -91,13 +91,13 @@ def name():
     """The imported file's name, or None when siboot's pairing isn't one."""
     if not os.path.isfile(path()):
         return None
-    return state.read_text("imported-name").strip() or "pairing file"
+    return state.read_text("imported-name").strip() or "配对文件"
 
 
 def save(data, filename):
     """Keeps `data` as the pairing siboot connects with; its Kind. Raises
     ValueError (the page's message) when it isn't a pairing file."""
-    filename = os.path.basename(filename or "").strip() or "pairing file"
+    filename = os.path.basename(filename or "").strip() or "配对文件"
     k = kind_of(data)
     if not k.usable:
         raise ValueError(NOT_A_PAIRING_FILE % filename)

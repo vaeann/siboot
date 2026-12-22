@@ -29,9 +29,9 @@ ENCRYPTED_DATA = "1.2.840.113549.1.7.6"
 KEY_BAG = "1.2.840.113549.1.12.10.1.1"
 SHROUDED_KEY_BAG = "1.2.840.113549.1.12.10.1.2"
 CERT_BAG = "1.2.840.113549.1.12.10.1.3"
-OLD_ENCRYPTION = ("This .p12 uses an older encryption siboot cannot open. Export the certificate from siboot "
-                  "(Options › Apple ID › Certificates › Export) and import that file.")
-NOT_P12 = "not a .p12 file siboot can read"
+OLD_ENCRYPTION = ("此 .p12 使用 siboot 无法打开的旧版加密。请从 siboot 导出证书"
+                  "（选项 › Apple ID › 证书 › 导出），再导入导出的文件。")
+NOT_P12 = "不是 siboot 能读取的 .p12 文件"
 
 
 class P12Error(Exception):
@@ -41,7 +41,7 @@ class P12Error(Exception):
 class WrongPassword(P12Error):
     """The archive's MAC (or its padding, without one) refuses the password."""
 
-    def __init__(self, message="Wrong password."):
+    def __init__(self, message="密码错误。"):
         super().__init__(message)
 
 
@@ -235,7 +235,7 @@ def _secret(pfx, auth_safe, password):
         key = _kdf(secret, mac[1].content, 3, iterations, hashlib.new(hash_name).digest_size, hash_name, v)
         if hmac.compare_digest(hmac.new(key, auth_safe, hash_name).digest(), expected):
             return secret
-    raise WrongPassword("Wrong password: the .p12's MAC doesn't match it.")
+    raise WrongPassword("密码错误：与 .p12 的 MAC 不匹配。")
 
 
 def _data_content(info):
@@ -311,16 +311,16 @@ def _open(p12, password):
                     raise P12Error(NOT_P12)
                 keys.append(_decrypt(shrouded[0], shrouded[1].content, password, secret))
     if not keys:
-        raise P12Error("The .p12 holds no private key.")
+        raise P12Error("此 .p12 中没有私钥。")
     try:
         key = crypto.rsa_from_der(keys[0])
         public = crypto.rsa_public_pkcs1(key)
     except Exception:
-        raise WrongPassword("Wrong password, or not an RSA key.")
+        raise WrongPassword("密码错误，或不是 RSA 密钥。")
     for c in certs:
         try:
             if public in der.cert_info(c).spki:
                 return c, key
         except ValueError:
             pass
-    raise P12Error("The .p12 holds no certificate for its key.")
+    raise P12Error("此 .p12 中没有与私钥对应的证书。")

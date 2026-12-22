@@ -48,7 +48,7 @@ SIDESTORE, SIDESTORE_LC, LIVECONTAINER, ALTSTORE, STIKSTORE = (
     "sidestore", "sidestore-lc", "livecontainer", "altstore", "stikstore")
 
 # What the user answers to stop rather than revoke a certificate.
-KEEP_IT = "Don't revoke anything"
+KEEP_IT = "不撤销任何证书"
 
 
 class InstallError(Exception):
@@ -99,20 +99,19 @@ def certificate(ctx):
         if e.code != portal_mod.CERTS_FULL:
             raise InstallError(str(e))
     certs = ctx.portal.certificate_list(team)
-    labels = ["Revoke %s%s (…%s)" % (c.name, ", until %s" % date(c.expires) if c.expires else "", c.serial[-6:])
+    labels = ["撤销 %s%s（…%s）" % (c.name, "，有效期至 %s" % date(c.expires) if c.expires else "", c.serial[-6:])
               for c in certs]
-    message = ("Revoke one so siboot can make its own? Apps signed with it stop opening until they're signed "
-               "again.")
+    message = "撤销一张证书，好让 siboot 新建自己的证书？用它签名的应用在重新签名之前将无法打开。"
     if certs.apple_development:
-        message += (" Not listed: %s, the kind Xcode makes, which Apple doesn't let siboot revoke." %
-                    ("an Apple Development certificate" if certs.apple_development == 1 else
-                     "%d Apple Development certificates" % certs.apple_development))
-    pick = ctx.ask("No room for another certificate", message, labels + [KEEP_IT])
+        message += (" 未列出：%s，这是 Xcode 生成的那种证书，Apple 不允许 siboot 撤销。" %
+                    ("一张 Apple Development 证书" if certs.apple_development == 1 else
+                     "%d 张 Apple Development 证书" % certs.apple_development))
+    pick = ctx.ask("无法再新建证书", message, labels + [KEEP_IT])
     if pick not in labels:
-        raise InstallError("Stopped. Nothing was revoked.")
+        raise InstallError("已停止。没有撤销任何证书。")
     c = certs[labels.index(pick)]
-    ctx.status("Revoking the certificate")
-    log("install: revoking certificate %s (%s)" % (c.serial, c.name))
+    ctx.status("正在撤销证书")
+    log("install: 正在撤销证书 %s（%s）" % (c.serial, c.name))
     ctx.portal.revoke(team, c.serial)
     return ctx.portal.certificate(team)
 
@@ -120,7 +119,7 @@ def certificate(ctx):
 def shared(ctx):
     """The certificate, this iPhone registered with the team, and the team's
     App IDs, at the same time."""
-    ctx.status("Registering this iPhone and getting the certificate")
+    ctx.status("正在注册这台 iPhone 并获取证书")
     team = ctx.team.id
     with ThreadPoolExecutor(3) as pool:
         cert = pool.submit(certificate, ctx)
@@ -129,7 +128,7 @@ def shared(ctx):
         try:
             device.result()
         except portal_mod.PortalError as e:
-            raise InstallError("Apple wouldn't register this iPhone (%s)." % e)
+            raise InstallError("Apple 未能注册这台 iPhone（%s）。" % e)
         return Shared(cert.result(), app_ids.result())
 
 
@@ -185,7 +184,7 @@ def chain(leaf):
                 out.append(r)
                 break
         return out
-    raise InstallError("the certificate Apple issued chains to an Apple CA siboot doesn't know")
+    raise InstallError("Apple 签发的证书链向一个 siboot 不认识的 Apple CA")
 
 
 def seal_pairing(pairing, machine_id):
@@ -217,22 +216,22 @@ def sign(ctx, sh, ipa_path, build, record):
     """Signs the IPA at `ipa_path` for this iPhone. `record` is the pairing,
     which AltStore 2.3 takes sealed in its bundle."""
     team = ctx.team.id
-    ctx.status("Reading the app")
+    ctx.status("正在读取应用")
     shown = [-1]
 
     def reading(done, total):
         pct = done * 100 // max(total, 1)
         if pct != shown[0]:
             shown[0] = pct
-            ctx.progress("Reading the app", pct)
+            ctx.progress("正在读取应用", pct)
 
     ipa = bundle.Ipa(ipa_path, reading)
     main = ipa.main_app()
     bundles = ipa.bundles()
     if ipa.watch_apps:
-        log("install: %s's Apple Watch app left out (%s)" % (main.name, ", ".join(ipa.watch_apps)))
+        log("install: 已略过 %s 的 Apple Watch 应用（%s）" % (main.name, ", ".join(ipa.watch_apps)))
     if ipa.leftovers:
-        log("install: %d file(s) macOS added to the IPA left out (__MACOSX, ._ files)" % ipa.leftovers)
+        log("install: 已略过 macOS 加进 IPA 的 %d 个文件（__MACOSX、._ 文件）" % ipa.leftovers)
     special = special_of(main, bundles)
     build = build or catalog.recognize(main.id, special == SIDESTORE_LC)
     madeira = build == catalog.MADEIRA
@@ -249,52 +248,52 @@ def sign(ctx, sh, ipa_path, build, record):
     if app_id is None:
         if ctx.team.free and len(sh.app_ids) >= portal_mod.FREE_APP_IDS:
             nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
-            raise InstallError("This Apple Account has used all %d App IDs for this week.%s" % (
-                portal_mod.FREE_APP_IDS, " Another frees up on %s." % date(nxt) if nxt else ""))
-        ctx.status("Registering an App ID for %s" % main.name)
+            raise InstallError("这个 Apple 账户本周的 %d 个 App ID 已全部用完。%s" % (
+                portal_mod.FREE_APP_IDS, " 另一个将于 %s 释放。" % date(nxt) if nxt else ""))
+        ctx.status("正在为 %s 注册 App ID" % main.name)
         try:
             app_id = ctx.portal.add_app_id(team, main_new, main.name)
         except portal_mod.PortalError as e:
             if e.code in (9120, 9401) or "maximum" in e.message.lower():
-                raise InstallError("Apple has no App ID left for %s this week (%s). Wait for one to expire."
+                raise InstallError("Apple 本周已没有可给 %s 的 App ID（%s）。请等一个 App ID 过期。"
                                    % (main.name, e))
-            raise InstallError("Apple refused the App ID %s (%s)." % (main_new, e))
-        log("install: new App ID %s" % app_id.identifier)
+            raise InstallError("Apple 拒绝了 App ID %s（%s）。" % (main_new, e))
+        log("install: 新建 App ID %s" % app_id.identifier)
         sh.app_ids.append(app_id)
 
     # Increased Memory Limit, then the app group, then the profile.
     if memory != OFF:
-        ctx.status("Turning on Increased Memory Limit")
+        ctx.status("正在开启增加内存上限")
         try:
             ctx.portal.add_capability(team, app_id, INCREASED_MEMORY)
-            log("install: Increased Memory Limit on %s" % app_id.identifier)
+            log("install: 已为 %s 开启增加内存上限" % app_id.identifier)
         except portal_mod.PortalError as e:
             if memory == REQUIRED:
-                raise InstallError("Apple refused Increased Memory Limit, which %s needs (%s)." % (main.name, e))
-            log("install: Increased Memory Limit left out: %s" % e)
+                raise InstallError("Apple 拒绝开启增加内存上限，而 %s 需要它（%s）。" % (main.name, e))
+            log("install: 未开启增加内存上限：%s" % e)
     group = None if madeira else (
         "group.com.SideStore.SideStore.%s" % team if special == SIDESTORE_LC else "group.%s" % main_new)
     grouped = False
     if group:
-        ctx.status("Setting up the app group")
+        ctx.status("正在设置应用组")
         try:
             group_id = ctx.portal.group_id(team, group)
             if group_id:
                 grouped = ctx.portal.assign_group(team, app_id, group_id)
             else:
-                log("install: the team refuses app groups")
+                log("install: 团队不允许使用应用组")
         except portal_mod.PortalError as e:
-            log("install: app group %s: %s" % (group, e))
-    ctx.status("Getting the profile for %s" % main.name)
+            log("install: 应用组 %s：%s" % (group, e))
+    ctx.status("正在获取 %s 的描述文件" % main.name)
     try:
         profile = ctx.portal.profile(team, app_id)
     except portal_mod.PortalError as e:
-        raise InstallError("Apple wouldn't issue a provisioning profile for %s (%s)." % (main.name, e))
+        raise InstallError("Apple 未能为 %s 签发描述文件（%s）。" % (main.name, e))
     p = bundle.profile_plist(profile)
     expires = _unix(p.get("ExpirationDate"))
     entitlements = p.get("Entitlements")
     if not isinstance(entitlements, dict):
-        raise InstallError("Apple's provisioning profile has no entitlements")
+        raise InstallError("Apple 的描述文件里没有权限信息")
     entitlements = dict(entitlements)
     increased_memory = entitlements.get(INCREASED_MEMORY_ENTITLEMENT) is True
     entitlements["application-identifier"] = "%s.%s" % (team, main_new)
@@ -338,15 +337,15 @@ def sign(ctx, sh, ipa_path, build, record):
     common_name = der.name_value(leaf_info.subject, "2.5.4.3") or ""
     plan = bundle.Plan(codesign.Identity(cert.der, chain(cert.der), cert.key, team, common_name),
                        planned, info_edits, add_files)
-    ctx.status("Signing")
+    ctx.status("正在签名")
     started = time.monotonic()
     out = signed_path()
     packing = bundle.sign(ipa, plan, out,
-                          lambda n, t: ctx.progress("Signing %d of %d" % (n, t), n * 100 // max(t, 1)))
-    ctx.status("Packing the app")
+                          lambda n, t: ctx.progress("正在签名第 %d 个，共 %d 个" % (n, t), n * 100 // max(t, 1)))
+    ctx.status("正在打包应用")
     size = ipa.write(packing)
-    log("install: signed and packed in %.1f s (%.1f MB%s)" % (time.monotonic() - started, size / 1e6,
-                                                             ", Increased Memory Limit" if increased_memory else ""))
+    log("install: 签名并打包用时 %.1f 秒（%.1f MB%s）" % (time.monotonic() - started, size / 1e6,
+                                                             "，含增加内存上限" if increased_memory else ""))
     framework = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
     return Prepared(ipa=out, source=ipa_path, bundle_id=main_new, original_id=main.id, name=main.name,
                     version=main.version, build=build, expires=expires, cert_serial=cert.serial,
@@ -368,10 +367,10 @@ def install(session, prepared, status):
     except (services.ServiceError, OSError, Exception) as e:
         m = str(e).lower()
         if "maximum number of installed apps" in m or "maximum number of apps for free" in m:
-            raise InstallError("A free Apple Account can have 3 apps at once. Delete one, then try again.")
+            raise InstallError("免费 Apple 账户同时最多只能有 3 个应用。请删掉一个再重试。")
         if "applicationverificationfailed" in m:
-            raise InstallError("iOS refused the app's signature (%s). Try again." % e)
-        raise InstallError("iOS wouldn't install the app (%s)." % e)
+            raise InstallError("iOS 拒绝了这个应用的签名（%s）。请重试。" % e)
+        raise InstallError("iOS 未能安装这个应用（%s）。" % e)
     finally:
         try:
             os.remove(prepared.ipa)
@@ -440,17 +439,17 @@ def refresh_profile(ctx, session, sh, entry):
     ID, which misagent installs; nothing is signed or uploaded. The profile's
     expiry; InstallError says why it needs signing again."""
     if entry.cert_serial != sh.cert.serial:
-        raise InstallError("it's signed with another certificate")
+        raise InstallError("它是用另一张证书签名的")
     app_id = next((a for a in sh.app_ids if a.identifier == entry.bundle_id), None)
     if app_id is None:
-        raise InstallError("its App ID expired")
+        raise InstallError("它的 App ID 已过期")
     try:
         profile = ctx.portal.profile(ctx.team.id, app_id)
     except portal_mod.PortalError as e:
         raise InstallError(str(e))
     p = bundle.profile_plist(profile)
     if not any(c == sh.cert.der for c in p.get("DeveloperCertificates") or []):
-        raise InstallError("the new profile doesn't list its certificate")
+        raise InstallError("新描述文件里没有列出它的证书")
     try:
         services.install_profile(session, profile)
     except services.ServiceError as e:

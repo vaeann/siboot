@@ -39,27 +39,24 @@ PAIRING_PORT = 49152
 # The apps that loop 10.7.0.1 back to this iPhone.
 WIREGUARD, LOCALDEVVPN = "WireGuard", "LocalDevVPN"
 
-NO_VPN = "Loopback isn't on. Turn it on in WireGuard, then try again."
-NO_ROUTE = "No connection to the device. Join Wi-Fi and turn on Loopback in WireGuard."
-WIREGUARD_TAKEN = ("WireGuard is on, but another app answers it (SideStore or SideInstaller), so siboot can't. Close "
-                   "that app: swipe it away in the App Switcher. Then try again.")
-MOBILE_DATA = ("This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections through the "
-               "loopback then. Join Wi-Fi, or try Mobile Data Mode (beta) from siboot's page.")
-MOBILE_DATA_WIREGUARD = ("This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections through "
-                         "the loopback then. Join Wi-Fi: WireGuard stops in Airplane Mode, so Mobile Data Mode "
-                         "can't use it.")
-REFUSED_ON_MOBILE_DATA = ("This iPhone is on mobile data, and iOS keeps its pairing port closed then, so %s:%d "
-                          "refused the connection. Turn on Airplane Mode, keep Loopback on, then try again.")
-NO_ANSWER = "The device stopped answering. Turn Loopback off and on, then try again."
-NOT_FOUND = "The device's pairing service doesn't answer. Restart the device, then try again."
-MOVED = "The device's pairing service moved. Try again."
-SEARCHING = "Looking for the device's pairing service (%d%%)."
-LOCKDOWN_CLOSED = ("This iPhone hung up on the connection as soon as it opened. From iOS 26.4 on it does that to "
-                   "lockdown pairing files, like this one, when they come through Loopback, so a new one of the same "
-                   "kind won't help. A remote pairing file works: on a computer, open idevice_pair, choose "
-                   "“Remote pairing”, click “Create”, then “Save to file…”, and import "
-                   "that file in siboot.")
-LOCKDOWN_REFUSED = "lockdownd refused the connection: %s"
+NO_VPN = "Loopback 未开启。请在 WireGuard 中开启它，然后重试。"
+NO_ROUTE = "无法连接设备。请连接 Wi-Fi，并在 WireGuard 中开启 Loopback。"
+WIREGUARD_TAKEN = ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，siboot 因此无法应答。"
+                   "请关闭那个应用：在 App 切换器中将它划掉。然后重试。")
+MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
+               "请连接 Wi-Fi，或在 siboot 页面尝试蜂窝数据模式（beta）。")
+MOBILE_DATA_WIREGUARD = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
+                         "请连接 Wi-Fi：WireGuard 在飞行模式下会停止，蜂窝数据模式用不了它。")
+REFUSED_ON_MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
+                          "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。")
+NO_ANSWER = "设备停止应答了。请将 Loopback 关闭再开启，然后重试。"
+NOT_FOUND = "设备的配对服务没有应答。请重启设备，然后重试。"
+MOVED = "设备的配对服务换位置了。请重试。"
+SEARCHING = "正在查找设备的配对服务（%d%%）。"
+LOCKDOWN_CLOSED = ("这台 iPhone 在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
+                   "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
+                   "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot 中导入那个文件。")
+LOCKDOWN_REFUSED = "lockdownd 拒绝了连接：%s"
 
 
 class OpenError(Exception):
@@ -78,7 +75,7 @@ class RefusedOnMobileData(NoRoute):
 
 class NotPaired(OpenError):
     def __str__(self):
-        return "this device no longer accepts siboot's pairing; pair again"
+        return "这台设备不再接受 siboot 的配对，请重新配对"
 
 
 class LockdownClosed(OpenError):
@@ -493,7 +490,7 @@ class Tunnel:
 
     def _open_lockdown(self, record, where):
         if record.lockdown is None:
-            raise OpenError("this pairing has no lockdown record")
+            raise OpenError("这份配对没有 lockdown 记录")
         try:
             stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown)
         except lockdown.NotPaired as e:
@@ -512,7 +509,7 @@ class Tunnel:
         except socket.timeout:
             raise NoRoute(NO_ROUTE)
         except (lockdown.LockdownError, OSError) as e:
-            raise OpenError("lockdown: %s" % e)
+            raise OpenError("lockdown：%s" % e)
         self.sock = stream.sock
         log("device: CoreDeviceProxy up through lockdownd (%s)" % ("TLS" if isinstance(stream, lockdown.TlsStream)
                                                                     else "plain"))
@@ -520,7 +517,7 @@ class Tunnel:
 
     def _open_rppairing(self, record, where):
         if record.host is None:
-            raise OpenError("this pairing has no RemotePairing record")
+            raise OpenError("这份配对没有 RemotePairing 记录")
         host, pairing_port = where
         try:
             self.control = rppairing.Control.open(host, pairing_port, record)
@@ -541,13 +538,13 @@ class Tunnel:
             if rppairing.NO_ANSWER in str(e):
                 log("device: %s" % e)
                 raise NoRoute(NO_ROUTE)
-            raise OpenError("pair-verify: %s" % e)
+            raise OpenError("pair-verify：%s" % e)
         log("device: pair-verify ok")
         try:
             port = self.control.create_tcp_listener()
         except rppairing.VerifyError as e:
             self.control.close()
-            raise OpenError("tunnel listener: %s" % e)
+            raise OpenError("隧道监听：%s" % e)
         try:
             self.sock = socket.create_connection((host, port), timeout=15)
             self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -555,7 +552,7 @@ class Tunnel:
             reader, writer = tls_psk.connect(self.sock, self.control.psk)
         except (OSError, tls_psk.TlsError) as e:
             self.control.close()
-            raise OpenError("tunnel port %d: %s" % (port, e))
+            raise OpenError("隧道端口 %d：%s" % (port, e))
         log("device: TLS-PSK tunnel up on port %d" % port)
         return reader, writer
 
@@ -569,14 +566,14 @@ class Tunnel:
                 got += reader.read()
                 if len(got) >= 10:
                     if got[:8] != b"CDTunnel":
-                        raise OpenError("CDTunnel answer without its magic")
+                        raise OpenError("CDTunnel 回复缺少其标识")
                     n = int.from_bytes(got[8:10], "big")
                     if len(got) >= 10 + n:
                         info, rest = json.loads(got[10:10 + n]), got[10 + n:]
                         break
         except (tls_psk.TlsError, ValueError) as e:
             self.close()
-            raise OpenError("CDTunnel: %s" % e)
+            raise OpenError("CDTunnel：%s" % e)
 
         def addr(v):
             try:
@@ -592,7 +589,7 @@ class Tunnel:
             rsd_port = None
         if not client or not server or not rsd_port:
             self.close()
-            raise OpenError("incomplete CDTunnel answer: %s" % json.dumps(info)[:300])
+            raise OpenError("CDTunnel 回复不完整：%s" % json.dumps(info)[:300])
         mtu = (info.get("clientParameters") or {}).get("mtu") or 1280
         log("device: tunnel %s -> %s, RSD port %d, MTU %d" % (socket.inet_ntop(socket.AF_INET6, client),
                                                               socket.inet_ntop(socket.AF_INET6, server),
@@ -682,7 +679,7 @@ class Session:
             finally:
                 rsd.close()
         except (TcpError, xpc.XpcError, TimeoutError) as e:
-            raise OpenError("RSD: %s" % e)
+            raise OpenError("RSD：%s" % e)
         log("device: RSD lists %d services" % len(self.services))
 
     def close(self):
@@ -692,7 +689,7 @@ class Session:
         for name in names:
             if name in self.services:
                 return self.services[name]
-        raise OpenError("the device does not offer %s (Developer Mode off?)" % names[0])
+        raise OpenError("设备不提供 %s（开发者模式未开启？）" % names[0])
 
     def connect(self, names):
         try:

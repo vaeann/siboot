@@ -34,12 +34,12 @@ class ServiceConn:
             s.send({"Label": "siboot", "ProtocolVersion": "2", "Request": "RSDCheckin"})
             first = s.recv()
             if first.get("Request") != "RSDCheckin":
-                raise ServiceError("unexpected RSDCheckin answer: %r" % first)
+                raise ServiceError("意外的 RSDCheckin 回复：%r" % first)
             second = s.recv()
             if "Error" in second:
-                raise ServiceError("the device refused %s: %r" % (names[0], second["Error"]))
+                raise ServiceError("设备拒绝了 %s：%r" % (names[0], second["Error"]))
             if second.get("Request") != "StartService":
-                raise ServiceError("unexpected StartService answer: %r" % second)
+                raise ServiceError("意外的 StartService 回复：%r" % second)
         except BaseException:
             s.close()
             raise
@@ -55,13 +55,13 @@ class ServiceConn:
     def recv(self, timeout=60):
         n = struct.unpack(">I", self.conn.read_exact(4, timeout))[0]
         if n == 0 or n > 64 << 20:
-            raise ServiceError("bad plist length %d" % n)
+            raise ServiceError("plist 长度不对：%d" % n)
         try:
             d = plistlib.loads(self.conn.read_exact(n, timeout))
         except plistlib.InvalidFileException as e:
             raise ServiceError(str(e)) from e
         if not isinstance(d, dict):
-            raise ServiceError("service answered with a non-dictionary")
+            raise ServiceError("服务的回复不是字典")
         return d
 
     def request(self, value):
@@ -115,7 +115,7 @@ def device_values(session):
     finally:
         s.close()
     if "Error" in reply:
-        raise ServiceError("lockdownd refused GetValue: %r" % reply["Error"])
+        raise ServiceError("lockdownd 拒绝了 GetValue：%r" % reply["Error"])
     v = reply.get("Value")
     return v if isinstance(v, dict) else {}
 
@@ -146,19 +146,19 @@ class Afc:
         self.packet += 1
         head = self.s.conn.read_exact(40)
         if head[:8] != AFC_MAGIC:
-            raise ServiceError("bad AFC reply")
+            raise ServiceError("AFC 回复不对")
         entire, _, _, rop = struct.unpack_from("<QQQQ", head, 8)
         if not 40 <= entire <= 64 << 20:
-            raise ServiceError("bad AFC length %d" % entire)
+            raise ServiceError("AFC 长度不对：%d" % entire)
         body = self.s.conn.read_exact(entire - 40) if entire > 40 else b""
         if rop == OP_STATUS:
             code = struct.unpack_from("<Q", body)[0] if len(body) >= 8 else 0
             if code:
-                raise ServiceError("AFC error %d (operation 0x%X)" % (code, op))
+                raise ServiceError("AFC 错误 %d（操作 0x%X）" % (code, op))
             return b""
         if rop in (OP_DATA, OP_OPEN_RESULT):
             return body
-        raise ServiceError("unexpected AFC reply 0x%X" % rop)
+        raise ServiceError("意外的 AFC 回复 0x%X" % rop)
 
     @staticmethod
     def _path(p):
@@ -178,7 +178,7 @@ class Afc:
     def _fopen(self, path, mode):
         body = self._op(OP_OPEN, struct.pack("<Q", mode) + self._path(path))
         if len(body) < 8:
-            raise ServiceError("AFC open without handle")
+            raise ServiceError("AFC 打开后没有句柄")
         return struct.unpack_from("<Q", body)[0]
 
     def _fclose(self, handle):
@@ -238,7 +238,7 @@ def install(session, ipa, progress):
         except ServiceError:
             pass
         with open(ipa, "rb") as f:
-            afc.write_file(remote, f, size, lambda done, total: progress("Uploading", done * 100 // max(total, 1)))
+            afc.write_file(remote, f, size, lambda done, total: progress("正在上传", done * 100 // max(total, 1)))
     finally:
         afc.close()
     secs = max(time.monotonic() - started, 0.001)
@@ -250,7 +250,7 @@ def install(session, ipa, progress):
             while True:
                 reply = s.recv(timeout=300)
                 if "Error" in reply:
-                    raise ServiceError("install failed: %s %s" % (reply.get("Error") or "error",
+                    raise ServiceError("安装失败：%s %s" % (reply.get("Error") or "错误",
                                                                    reply.get("ErrorDescription") or ""))
                 status = reply.get("Status") or ""
                 if status == "Complete":
@@ -277,7 +277,7 @@ def uninstall(session, bundle_id):
         while True:
             reply = s.recv(timeout=120)
             if "Error" in reply:
-                raise ServiceError("uninstall failed: %r" % reply["Error"])
+                raise ServiceError("卸载失败：%r" % reply["Error"])
             if reply.get("Status") == "Complete":
                 return
     finally:
@@ -295,7 +295,7 @@ def install_profile(session, profile):
         s.close()
     status = reply.get("Status")
     if status != 0:
-        raise ServiceError("the iPhone refused the profile (status %r)" % (status,))
+        raise ServiceError("iPhone 拒绝了描述文件（状态 %r）" % (status,))
 
 
 def profiles(session):
@@ -308,7 +308,7 @@ def profiles(session):
         s.close()
     status = reply.get("Status")
     if isinstance(status, int) and status != 0:
-        raise ServiceError("the iPhone didn't list its profiles (status %d)" % status)
+        raise ServiceError("iPhone 没有列出它的描述文件（状态 %d）" % status)
     payload = reply.get("Payload")
     return [bytes(p) for p in payload if isinstance(p, bytes)] if isinstance(payload, list) else []
 
@@ -328,7 +328,7 @@ def installed_apps(session):
             if isinstance(listed, list):
                 apps += [a for a in listed if isinstance(a, dict)]
             if "Error" in reply:
-                raise ServiceError("listing apps failed: %r" % reply["Error"])
+                raise ServiceError("列出应用失败：%r" % reply["Error"])
             if reply.get("Status") == "Complete":
                 return apps
     finally:
@@ -351,7 +351,7 @@ def developer_mode_request(session, action):
     finally:
         s.close()
     if "success" not in reply:
-        raise ServiceError("AMFI refused: %r" % (reply.get("Error") or reply.get("error") or reply))
+        raise ServiceError("AMFI 拒绝了：%r" % (reply.get("Error") or reply.get("错误") or reply))
 
 
 # --- house_arrest ------------------------------------------------------------------
@@ -363,7 +363,7 @@ def app_container(session, bundle_id, documents_only):
         reply = s.request({"Command": "VendDocuments" if documents_only else "VendContainer",
                            "Identifier": bundle_id})
         if "Error" in reply:
-            raise ServiceError("cannot open the container of %s: %r" % (bundle_id, reply["Error"]))
+            raise ServiceError("无法打开 %s 的容器：%r" % (bundle_id, reply["Error"]))
     except BaseException:
         s.close()
         raise

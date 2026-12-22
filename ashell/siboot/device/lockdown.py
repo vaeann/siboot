@@ -65,7 +65,7 @@ def pem(v):
     if isinstance(v, str):
         v = v.encode()
     if not isinstance(v, bytes) or not v:
-        raise LockdownError("the pairing file's lockdown record is incomplete")
+        raise LockdownError("配对文件的 lockdown 记录不完整")
     return v.strip() + b"\n"
 
 
@@ -91,7 +91,7 @@ def context(record):
         try:
             ctx.load_cert_chain(path)
         except ssl.SSLError as e:
-            raise LockdownError("the pairing file's host certificate can't be used (%s)" % e) from e
+            raise LockdownError("配对文件的主机证书无法使用（%s）" % e) from e
     finally:
         try:
             os.remove(path)
@@ -112,7 +112,7 @@ class Conn:
         try:
             s = socket.create_connection((host, port), timeout=timeout)
         except (ConnectionRefusedError, ConnectionResetError) as e:
-            raise Refused("%s:%d refused the connection" % (host, port)) from e
+            raise Refused("%s:%d 拒绝了连接" % (host, port)) from e
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return cls(s)
 
@@ -120,7 +120,7 @@ class Conn:
         try:
             self.sock = ctx.wrap_socket(self.sock, server_side=False)
         except (ssl.SSLError, OSError) as e:
-            raise LockdownError("TLS with lockdownd: %s" % e) from e
+            raise LockdownError("与 lockdownd 的 TLS 连接：%s" % e) from e
 
     def send(self, value):
         body = plistlib.dumps(value, fmt=plistlib.FMT_XML)
@@ -131,20 +131,20 @@ class Conn:
         while len(buf) < n:
             chunk = self.sock.recv(n - len(buf))
             if not chunk:
-                raise EOFError("the connection closed")
+                raise EOFError("连接已关闭")
             buf += chunk
         return bytes(buf)
 
     def recv(self):
         n = struct.unpack(">I", self._exact(4))[0]
         if n == 0 or n > 16 << 20:
-            raise LockdownError("bad plist length %d" % n)
+            raise LockdownError("plist 长度不对：%d" % n)
         try:
             d = plistlib.loads(self._exact(n))
         except plistlib.InvalidFileException as e:
             raise LockdownError(str(e)) from e
         if not isinstance(d, dict):
-            raise LockdownError("lockdownd answered with a non-dictionary")
+            raise LockdownError("lockdownd 的回复不是字典")
         return d
 
     def request(self, value):
@@ -181,9 +181,9 @@ class Client:
             except (EOFError, ConnectionError) as e:
                 raise HungUp("lockdownd hung up at the first request (%s)" % e) from e
             except socket.timeout as e:
-                raise LockdownError("lockdownd didn't answer") from e
+                raise LockdownError("lockdownd 没有回复") from e
             if kind.get("Type") != "com.apple.mobile.lockdown":
-                raise LockdownError("%s:%d isn't lockdownd (%r)" % (host, port, kind.get("Type")))
+                raise LockdownError("%s:%d 不是 lockdownd（%r）" % (host, port, kind.get("Type")))
             try:
                 reply = conn.request({"Label": LABEL, "Request": "StartSession", "HostID": record.get("HostID"),
                                       "SystemBUID": record.get("SystemBUID")})
@@ -191,14 +191,14 @@ class Client:
                 raise HungUp("lockdownd hung up at StartSession (%s)" % e) from e
             error = reply.get("Error")
             if error == "InvalidHostID":
-                raise NotPaired("this iPhone doesn't know the pairing file (InvalidHostID)")
+                raise NotPaired("这台 iPhone 不认识这个配对文件（InvalidHostID）")
             if error:
-                raise LockdownError("lockdownd refused the session: %s" % error)
+                raise LockdownError("lockdownd 拒绝了会话：%s" % error)
             if reply.get("EnableSessionSSL") is True:
                 conn.tls(ctx)
         except (OSError, EOFError) as e:
             conn.close()
-            raise LockdownError("lockdownd: %s" % (e or type(e).__name__)) from e
+            raise LockdownError("lockdownd：%s" % (e or type(e).__name__)) from e
         except BaseException:
             conn.close()
             raise
@@ -209,12 +209,12 @@ class Client:
         try:
             reply = self.conn.request({"Label": LABEL, "Request": "StartService", "Service": name})
         except (OSError, EOFError) as e:
-            raise LockdownError("lockdownd, starting %s: %s" % (name, e)) from e
+            raise LockdownError("lockdownd，启动 %s 时：%s" % (name, e)) from e
         if reply.get("Error"):
-            raise LockdownError("lockdownd didn't start %s: %s" % (name, reply["Error"]))
+            raise LockdownError("lockdownd 没有启动 %s：%s" % (name, reply["Error"]))
         port = reply.get("Port")
         if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
-            raise LockdownError("lockdownd started %s without a port" % name)
+            raise LockdownError("lockdownd 启动了 %s，但没有给出端口" % name)
         return port, reply.get("EnableServiceSSL") is True
 
     def dial_service(self, name, timeout=15):
@@ -224,7 +224,7 @@ class Client:
         try:
             sock = socket.create_connection((self.host, port), timeout=timeout)
         except OSError as e:
-            raise LockdownError("%s on port %d: %s" % (name, port, e)) from e
+            raise LockdownError("%s（端口 %d）：%s" % (name, port, e)) from e
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         return sock, tls
 
@@ -260,9 +260,9 @@ class TlsStream:
         try:
             data = self.sock.recv(65536)
         except OSError as e:
-            raise TlsError(str(e) or "the connection closed") from e
+            raise TlsError(str(e) or "连接已关闭") from e
         if not data:
-            raise TlsError("the connection closed")
+            raise TlsError("连接已关闭")
         self.incoming.write(data)
 
     def _flush(self):
@@ -315,9 +315,9 @@ class PlainStream:
         try:
             data = self.sock.recv(65536)
         except OSError as e:
-            raise TlsError(str(e) or "the connection closed") from e
+            raise TlsError(str(e) or "连接已关闭") from e
         if not data:
-            raise TlsError("the connection closed")
+            raise TlsError("连接已关闭")
         return data
 
     def write(self, data):
@@ -435,8 +435,8 @@ def core_device_proxy(host, port, record):
                 stream = TlsStream(sock, client.ctx) if tls else PlainStream(sock)
             except TlsError as e:
                 sock.close()
-                raise LockdownError("CoreDeviceProxy closed the connection (%s): nobody answered lockdownd's "
-                                    "heartbeat, or another app with this pairing file took it" % e) from e
+                raise LockdownError("CoreDeviceProxy 关闭了连接（%s）：没有应用回复 lockdownd 的心跳，"
+                                    "或另一个使用此配对文件的应用接管了它" % e) from e
             sock.settimeout(None)
         except BaseException:
             release(beat)
