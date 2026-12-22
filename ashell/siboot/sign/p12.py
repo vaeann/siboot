@@ -29,9 +29,9 @@ ENCRYPTED_DATA = "1.2.840.113549.1.7.6"
 KEY_BAG = "1.2.840.113549.1.12.10.1.1"
 SHROUDED_KEY_BAG = "1.2.840.113549.1.12.10.1.2"
 CERT_BAG = "1.2.840.113549.1.12.10.1.3"
-OLD_ENCRYPTION = ("此 .p12 使用 siboot 无法打开的旧版加密。请从 siboot 导出证书"
+OLD_ENCRYPTION = ("此 .p12 使用 siboot V 无法打开的旧版加密。请从 siboot V 导出证书"
                   "（选项 › Apple ID › 证书 › 导出），再导入导出的文件。")
-NOT_P12 = "不是 siboot 能读取的 .p12 文件"
+NOT_P12 = "不是 siboot V 能读取的 .p12 文件"
 
 
 class P12Error(Exception):

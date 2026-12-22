@@ -1,14 +1,15 @@
 """What the Install tab installs, as SideInstaller has it
 (`SideStoreDownloader.swift`): SideInstaller itself, SideStore,
-LiveContainer + SideStore, Madeira and AltStore, each from where
+LiveContainer + SideStore, LiveContainer on its own, Madeira and
+AltStore, each from where
 SideInstaller gets it, and an IPA of the user's (Custom).
 
-* SideInstaller, SideStore and LiveContainer + SideStore: their GitHub
+* SideInstaller, SideStore and both LiveContainers: their GitHub
   releases' direct download links, the stable one read off the redirect
   GitHub answers `releases/latest/download/…` with (no API, which is
-  rate-limited), the nightly from the fixed `nightly` tag. LiveContainer's
-  repository was gone from GitHub for a while (October 2026): while it is,
-  its last nightly comes from a copy, taken only by its SHA-256.
+  rate-limited), the nightly from the fixed `nightly` tag. SideStore and
+  LiveContainer come from vaeann's repositories (her builds); SideInstaller
+  from FrizzleM's official one.
 * Madeira: its releases from 0.2.0 on (the first with the self-refresh
   SideInstaller hands its sign-in to) are its stable channel; its nightly is
   the newest CI build of `main`, fetched through nightly.link and taken only
@@ -35,40 +36,37 @@ class CatalogError(RuntimeError):
     pass
 
 
-SIDEINSTALLER, SIDESTORE, LIVECONTAINER, MADEIRA, ALTSTORE, CUSTOM = (
-    "sideinstaller", "sidestore", "livecontainer", "madeira", "altstore", "custom")
-ALL = (SIDEINSTALLER, SIDESTORE, LIVECONTAINER, MADEIRA, ALTSTORE, CUSTOM)
+SIDEINSTALLER, SIDESTORE, LIVECONTAINER, LIVECONTAINER_ONLY, MADEIRA, ALTSTORE, CUSTOM = (
+    "sideinstaller", "sidestore", "livecontainer", "livecontainer-only", "madeira", "altstore", "custom")
+# The picker's order. LIVECONTAINER is LiveContainer with SideStore built
+# in; LIVECONTAINER_ONLY is LiveContainer alone (same bundle identifier, so
+# the two replace each other on the iPhone).
+ALL = (SIDEINSTALLER, LIVECONTAINER, LIVECONTAINER_ONLY, SIDESTORE, MADEIRA, ALTSTORE, CUSTOM)
 STABLE, NIGHTLY = "stable", "nightly"
 
 # Its full name, and what the Install button and the steps call it.
 NAMES = {SIDEINSTALLER: "SideInstaller", SIDESTORE: "SideStore", LIVECONTAINER: "LiveContainer + SideStore",
-         MADEIRA: "Madeira", ALTSTORE: "AltStore", CUSTOM: "自定义 .ipa"}
+         LIVECONTAINER_ONLY: "LiveContainer", MADEIRA: "Madeira", ALTSTORE: "AltStore", CUSTOM: "自定义 .ipa"}
 SHORT = dict(NAMES, **{LIVECONTAINER: "SS + LiveContainer"})
 # GitHub "owner/repo" each comes from, and the release asset for the builds
 # that name it the same every time.
 MADEIRA_REPO = "willfaust/Madeira"
-REPOS = {SIDEINSTALLER: "FrizzleM/SideInstaller", SIDESTORE: "SideStore/SideStore",
-         LIVECONTAINER: "LiveContainer/LiveContainer", MADEIRA: MADEIRA_REPO}
+REPOS = {SIDEINSTALLER: "FrizzleM/SideInstaller", SIDESTORE: "vaeann/SideStore",
+         LIVECONTAINER: "vaeann/LiveContainer", LIVECONTAINER_ONLY: "vaeann/LiveContainer",
+         MADEIRA: MADEIRA_REPO}
 ASSETS = {SIDEINSTALLER: "SideInstaller.ipa", SIDESTORE: "SideStore.ipa",
-          LIVECONTAINER: "LiveContainer+SideStore.ipa"}
+          LIVECONTAINER: "LiveContainer+SideStore.ipa", LIVECONTAINER_ONLY: "LiveContainer.ipa"}
 # The bundle identifier each is published under, before signing appends the
 # team; the URL scheme that opens it, for the finished install's button.
 BUNDLE_IDS = {SIDEINSTALLER: "com.frizzlem.sideinstaller", SIDESTORE: "com.SideStore.SideStore",
-              LIVECONTAINER: "com.kdt.livecontainer", MADEIRA: "com.willfaust.madeora",
-              ALTSTORE: "com.rileytestut.AltStore"}
+              LIVECONTAINER: "com.kdt.livecontainer", LIVECONTAINER_ONLY: "com.kdt.livecontainer",
+              MADEIRA: "com.willfaust.madeora", ALTSTORE: "com.rileytestut.AltStore"}
 URL_SCHEMES = {SIDEINSTALLER: "sideinstaller://", SIDESTORE: "sidestore://", LIVECONTAINER: "livecontainer://",
-               ALTSTORE: "altstore-classic://"}
+               LIVECONTAINER_ONLY: "livecontainer://", ALTSTORE: "altstore-classic://"}
 # The start of every file a build is kept under.
 STEMS = {SIDEINSTALLER: "SideInstaller", SIDESTORE: "SideStore", LIVECONTAINER: "LiveContainer+SideStore",
-         MADEIRA: "Madeira", ALTSTORE: "AltStore", CUSTOM: "Custom"}
+         LIVECONTAINER_ONLY: "LiveContainer", MADEIRA: "Madeira", ALTSTORE: "AltStore", CUSTOM: "Custom"}
 
-# LiveContainer's last nightly before its repository went (18 September
-# 2026, 4dbe0f9), on someone else's repository: only this one file is taken
-# from there, by the hash Atticus2077/lc-sidestore-nightly-source's CI
-# recorded for the official asset before the takedown (SideInstaller's
-# `InstallSource.mirror`).
-LC_MIRROR = "https://github.com/LiveContainerMirror/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa"
-LC_MIRROR_SHA256 = "bec41bc21d75a0f2e85a0aa589ce5772e24e410deb017486758a3bc0503c8de7"
 
 # Madeira's nightly: what its CI uploads for every push to `main`; its
 # releases before 0.2.0 predate the self-refresh.
@@ -88,7 +86,7 @@ def from_key(key):
 def channels(build, madeira_stable_released=False):
     """The channels the picker offers. Madeira's stable once a release from
     0.2.0 on is out."""
-    if build in (SIDESTORE, LIVECONTAINER):
+    if build in (SIDESTORE, LIVECONTAINER, LIVECONTAINER_ONLY):
         return [STABLE, NIGHTLY]
     if build == MADEIRA:
         return [STABLE, NIGHTLY] if madeira_stable_released else [NIGHTLY]
@@ -114,8 +112,8 @@ def recognize(bundle_id, sidestore_inside):
         return ALTSTORE
     if base(SIDESTORE):
         return SIDESTORE
-    if base(LIVECONTAINER) and sidestore_inside:
-        return LIVECONTAINER
+    if base(LIVECONTAINER):
+        return LIVECONTAINER if sidestore_inside else LIVECONTAINER_ONLY
     if base(MADEIRA):
         return MADEIRA
     if base(SIDEINSTALLER):
@@ -193,7 +191,7 @@ def all_kept():
 def delete_kept(name):
     """Deletes a kept download by its file name."""
     if "/" in name or not name.endswith(".ipa"):
-        raise CatalogError("这不是 siboot 保留的下载文件。")
+        raise CatalogError("这不是 siboot V 保留的下载文件。")
     p = os.path.join(downloads_dir(), name)
     try:
         os.remove(p)
@@ -294,16 +292,6 @@ def madeira_stable_released():
         return False if "404" in str(e) else None
 
 
-def repo_gone(repo):
-    """Whether `repo` is gone from GitHub (taken down, private): its page is
-    refused, not rate-limited."""
-    try:
-        r = client(15).head("https://github.com/%s" % repo)
-        r.read()
-        return not r.ok and r.status != 429
-    except http.HttpError:
-        return False
-
 
 def latest(build, channel, ios):
     """The newest `build` on `channel` that runs on iOS `ios` ("27.2"),
@@ -335,14 +323,7 @@ def latest(build, channel, ios):
         url = "https://github.com/%s/releases/latest/download/%s" % (repo, asset)
     else:
         url = "https://github.com/%s/releases/download/nightly/%s" % (repo, asset)
-    try:
-        location = redirect_of(url)
-    except CatalogError as e:
-        if build == LIVECONTAINER and repo_gone(repo):
-            log("目录：%s 已不在 GitHub 上（%s）；改用副本里的最后一个每夜版" % (repo, e))
-            return Release("每夜版（2026 年 9 月 18 日）", LC_MIRROR, LC_MIRROR_SHA256, LC_MIRROR_SHA256,
-                           date="2026-09-18")
-        raise
+    location = redirect_of(url)
     if channel == STABLE:
         tag = tag_of(location)
         if not tag:
@@ -473,7 +454,7 @@ def download(build, channel, release, dest, progress):
     try:
         os.makedirs(downloads_dir(), exist_ok=True)
     except OSError as e:
-        raise CatalogError("无法创建 siboot 的下载文件夹：%s" % e)
+        raise CatalogError("无法创建 siboot V 的下载文件夹：%s" % e)
     part = dest[:-len(".ipa")] + ".part"
     size, sha256 = fetch(release.url, part, progress)
     if release.sha256 and release.sha256.lower() != sha256:

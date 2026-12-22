@@ -101,9 +101,9 @@ def certificate(ctx):
     certs = ctx.portal.certificate_list(team)
     labels = ["撤销 %s%s（…%s）" % (c.name, "，有效期至 %s" % date(c.expires) if c.expires else "", c.serial[-6:])
               for c in certs]
-    message = "撤销一张证书，好让 siboot 新建自己的证书？用它签名的应用在重新签名之前将无法打开。"
+    message = "撤销一张证书，好让 siboot V 新建自己的证书？用它签名的应用在重新签名之前将无法打开。"
     if certs.apple_development:
-        message += (" 未列出：%s，这是 Xcode 生成的那种证书，Apple 不允许 siboot 撤销。" %
+        message += (" 未列出：%s，这是 Xcode 生成的那种证书，Apple 不允许 siboot V 撤销。" %
                     ("一张 Apple Development 证书" if certs.apple_development == 1 else
                      "%d 张 Apple Development 证书" % certs.apple_development))
     pick = ctx.ask("无法再新建证书", message, labels + [KEEP_IT])
@@ -184,7 +184,7 @@ def chain(leaf):
                 out.append(r)
                 break
         return out
-    raise InstallError("Apple 签发的证书链向一个 siboot 不认识的 Apple CA")
+    raise InstallError("Apple 签发的证书链向一个 siboot V 不认识的 Apple CA")
 
 
 def seal_pairing(pairing, machine_id):

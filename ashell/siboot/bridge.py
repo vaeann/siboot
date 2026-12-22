@@ -57,7 +57,7 @@ no runtime and the bridge does nothing. iOS keeps its system libraries in
 the shared cache, not as files: the runtime is opened, never looked for on
 disk (BariStore alpha.1 looked, so it never started).
 
-The page is dark (its theme-color is #050b18), so the own view is dark too:
+The page is dark (its theme-color is #170a10), so the own view is dark too:
 nothing white shows before the page paints, and the status bar's letters
 stay light."""
 
@@ -586,9 +586,9 @@ class Bridge:
             view = rt.send(vc, "view")
             if not view:
                 raise Missing("no view")
-            # The page's own dark (#050b18): nothing white shows before the page paints.
+            # The page's own dark (#170a10): nothing white shows before the page paints.
             dark = rt.send(colours, "colorWithRed:green:blue:alpha:",
-                           0x05 / 255, 0x0B / 255, 0x18 / 255, 1.0,
+                           0x17 / 255, 0x0A / 255, 0x10 / 255, 1.0,
                            argtypes=[ctypes.c_double] * 4)
             rt.send(view, "setBackgroundColor:", dark, restype=None, argtypes=[_id])
             rt.send(view, "addSubview:", wv, restype=None, argtypes=[_id])

@@ -53,8 +53,8 @@ class ServiceRefused(LoginError):
     """Apple's front end answered HTTP 503: it refuses the client claimed."""
 
     def __str__(self):
-        return ("Apple 登录服务器拒绝了 siboot 能冒充的全部客户端（%s）。请稍后再试，或"
-                "更新 siboot" % self.args[0])
+        return ("Apple 登录服务器拒绝了 siboot V 能冒充的全部客户端（%s）。请稍后再试，或"
+                "更新 siboot V" % self.args[0])
 
 
 class NoCode(LoginError):

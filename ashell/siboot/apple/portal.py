@@ -13,7 +13,7 @@ import uuid
 from .. import crypto, der, http, state
 from ..log import line as log
 
-MACHINE_NAME = "siboot"
+MACHINE_NAME = "siboot V"
 CERTS_FULL = 7460           # submitDevelopmentCSR's code when the team has no room for a certificate
 FREE_APP_IDS = 10           # App IDs a free team may hold at once (they expire 7 days after creation)
 
@@ -91,7 +91,7 @@ def clean_name(name):
     """Apple accepts letters, digits and spaces in App ID names."""
     cleaned = "".join(c if (c.isascii() and c.isalnum()) or c == " " else " " for c in name)
     trimmed = " ".join(cleaned.split())
-    return trimmed[:60] if trimmed else "siboot App"
+    return trimmed[:60] if trimmed else "siboot V App"
 
 
 def spki_matches(spki, pkcs1_public):
@@ -119,8 +119,8 @@ def load_or_create_key():
 def build_csr(key):
     """PKCS#10 request, PEM, subject CN/O/C as Xcode's."""
     rdn = lambda o, v: der.set_of(der.seq(der.oid(o), v))
-    subject = der.seq(rdn("2.5.4.6", der.printable("US")), rdn("2.5.4.10", der.utf8("siboot")),
-                      rdn("2.5.4.3", der.utf8("siboot")))
+    subject = der.seq(rdn("2.5.4.6", der.printable("US")), rdn("2.5.4.10", der.utf8("siboot V")),
+                      rdn("2.5.4.3", der.utf8("siboot V")))
     spki = der.seq(der.seq(der.oid("1.2.840.113549.1.1.1"), der.null()), der.bits(crypto.rsa_public_pkcs1(key)))
     info = der.seq(der.integer(0), subject, spki, der.ctx(0, b""))
     signature = crypto.rsa_sign_sha256(key, info)
@@ -329,7 +329,7 @@ class Portal:
                 return _s(g, "applicationGroup")
         try:
             r = self.call("addApplicationGroup", team, {"identifier": group,
-                                                        "name": clean_name("siboot %s" % group)})
+                                                        "name": clean_name("siboot V %s" % group)})
             return _s(r["applicationGroup"], "applicationGroup") if isinstance(r.get("applicationGroup"), dict) \
                 else None
         except PortalError as e:

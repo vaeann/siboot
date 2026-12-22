@@ -36,9 +36,9 @@ IMPORT_GUIDE = {"title": "导入配对文件", "action": ["打开「工具 › �
     "选择“Remote pairing”（iOS 26.4 及更高版本需要它；更低版本可用“Lockdown”），点“Create”，再点"
     "“Save to file…”。iOS 26.4 以下也可以用 jitterbugpair 或 StikDebug 的配对文件。",
     "把文件放到这台 iPhone 的「文件」里（隔空投送、iCloud 云盘）。",
-    "在 siboot 里打开「工具 › 配对」，点「导入配对文件」。"]}
-BUSY = "siboot 正忙。等它完成后再试。"
-PAIRING_NEEDS_WIFI = ("配对需要 Wi-Fi：siboot 通过 Wi-Fi 让「设置」看到它。连上 Wi-Fi 配对一次；"
+    "在 siboot V 里打开「工具 › 配对」，点「导入配对文件」。"]}
+BUSY = "siboot V 正忙。等它完成后再试。"
+PAIRING_NEEDS_WIFI = ("配对需要 Wi-Fi：siboot V 通过 Wi-Fi 让「设置」看到它。连上 Wi-Fi 配对一次；"
                       "之后蜂窝数据模式（beta）就能在蜂窝数据下使用。")
 # Under the Turn on Loopback popup while nothing answers.
 WAITING_LOOPBACK = "正在等待回环…"
@@ -147,7 +147,7 @@ def words(e):
     if isinstance(e, known):
         return str(e) or type(e).__name__
     log("崩溃：\n%s" % "".join(traceback.format_exception(type(e), e, e.__traceback__)))
-    return "siboot 失败：%s：%s" % (type(e).__name__, e)
+    return "siboot V 失败：%s：%s" % (type(e).__name__, e)
 
 
 BOOT = os.urandom(6).hex()
@@ -252,7 +252,7 @@ class App:
         self.local = threading.local()
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
         self.on_updated = None      # set by main: siboot starts again into a new build
-        self.headless = False       # `siboot refresh` / `openjit` with no page to answer on (main)
+        self.headless = False       # `sibootv refresh` / `openjit` with no page to answer on (main)
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
@@ -584,7 +584,7 @@ class App:
         def poll():
             if session_mod.vpn_up(tries=1, quiet=True):
                 log("设备：回环已响应，用时 %.0f 秒（%s）" % (time.monotonic() - started,
-                                                                     session_mod.loopback_kind() or "siboot 分辨不出的应用"))
+                                                                     session_mod.loopback_kind() or "siboot V 分辨不出的应用"))
                 return True
             why = session_mod.not_up_why()
             return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
@@ -594,7 +594,7 @@ class App:
     def ensure_loopback(self):
         """Before a new tunnel, in what the user started: the Turn on
         Loopback popup while the loopback doesn't answer. Elsewhere (a page's
-        own load, `siboot refresh` without the page) the route check says
+        own load, `sibootv refresh` without the page) the route check says
         so instead."""
         if session_mod.override_endpoint() or not self.mobile.can_ask():
             return
@@ -701,7 +701,7 @@ class App:
                 first = first or e
                 if at + 1 < len(ways):
                     log("设备：%s 路线没打开（%s）；正在尝试 %s" % (way, e, ways[at + 1]))
-        raise first or session_mod.OpenError("这个配对文件里没有 siboot 能用的记录")
+        raise first or session_mod.OpenError("这个配对文件里没有 siboot V 能用的记录")
 
     def drop_session(self):
         with self.session_lock:
@@ -726,7 +726,7 @@ class App:
         if links.known and not links.wifi:
             log("配对：不在 Wi-Fi 上（%s）" % links.summary())
             raise Failure(PAIRING_NEEDS_WIFI, {"title": "配对需要 Wi-Fi", "action": None, "steps": [
-                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot 只需配对这台 iPhone 一次；之后"
+                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot V 只需配对这台 iPhone 一次；之后"
                 "蜂窝数据模式（beta）就能在蜂窝数据下使用。"]})
 
     def pair_now(self):
@@ -739,11 +739,11 @@ class App:
         self.pairing_network()
         go = self.ask("pairing", "配对这台 iPhone", button="开始配对", steps=[
             "点「开始配对」，然后打开「设置 › 隐私与安全性 › 开发者模式」。",
-            "点底部的「与 siboot 配对」。",
-            "输入你的密码，然后输入 siboot 的配对码。",
+            "点底部的「与 siboot V 配对」。",
+            "输入你的密码，然后输入 siboot V 的配对码。",
             "回到 %s。" % ashell.app_name()], notes=[
             "「设置」里没有「开发者模式」？配对开始后它就会出现。",
-            "画中画会在你停留在「设置」时保持 siboot 运行，并显示配对码。"]) is True
+            "画中画会在你停留在「设置」时保持 siboot V 运行，并显示配对码。"]) is True
         if not go:
             raise Cancelled("配对已取消。")
 
@@ -761,7 +761,7 @@ class App:
             elif kind == "wrong":
                 with self.lock:
                     self.i["pairing"] = {"code": None}
-                self.show("配对码不对。再点一次「与 siboot 配对」获取新码（还剩 %d 次机会）。" % value)
+                self.show("配对码不对。再点一次「与 siboot V 配对」获取新码（还剩 %d 次机会）。" % value)
             elif kind == "suspended":
                 # The Picture in Picture was closed (or never played): the page says why Settings showed nothing.
                 with self.lock:
@@ -1074,7 +1074,7 @@ class App:
                     log("安装：%s；正在安装保留的 %s %s" % (e, catalog.NAMES[build], k.get("version")))
                     return kept, None
                 raise Failure("%s 如果 GitHub 被屏蔽：请关闭 Loopback，连接能访问 GitHub 的 VPN，"
-                              "再轻点「安装」。siboot 会先获取 %s，然后再要求开启 Loopback。"
+                              "再轻点「安装」。siboot V 会先获取 %s，然后再要求开启 Loopback。"
                               % (e, catalog.SHORT[build]))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.SHORT[build]
@@ -1175,7 +1175,7 @@ class App:
                 "在「设置」中显示开发者模式", "devmode_show"], "steps": [
                 "打开「设置 › 隐私与安全性 › 开发者模式」。",
                 "iPhone 会重启。解锁后点「打开」。",
-                "在 %s 里输入 siboot，然后重新安装。" % ashell.app_name()]})
+                "在 %s 里输入 sibootv，然后重新安装。" % ashell.app_name()]})
         need = catalog.minimum_ios(build)
         have = catalog.version_numbers(ios)
         if need and have and have[0] < need:
@@ -1271,7 +1271,8 @@ class App:
         if release is not None:
             log("安装：%s %s 已安装为 %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
         lc_certificate = None
-        if prepared.build == catalog.LIVECONTAINER or prepared.original_id == "com.kdt.livecontainer":
+        if prepared.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) \
+                or prepared.original_id == "com.kdt.livecontainer":
             try:
                 lc_certificate = livecontainer_certificate_url(
                     p12.pkcs12(sh.cert.der, sh.cert.key, sh.cert.machine_id, "siboot"), sh.cert.machine_id)
@@ -1326,8 +1327,8 @@ class App:
         from the IPA it was installed from."""
         entries = [e for e in install.installed() if only is None or e.bundle_id == only]
         if not entries:
-            raise Failure("这个应用不是 siboot 安装的，它没有可用来重新签名的 IPA。" if only else
-                          "siboot 还没安装过应用：没有可续签的。")
+            raise Failure("这个应用不是 siboot V 安装的，它没有可用来重新签名的 IPA。" if only else
+                          "siboot V 还没安装过应用：没有可续签的。")
         session = self.device_for_tool()
         self.mobile.require_internet("refresh")
         apple = self.apple()
@@ -1412,8 +1413,8 @@ class App:
         if cert is None:
             raise Failure("那个证书不在这个 Apple ID 下。它可能已被撤销，或者 SideStore 用的是另一个 Apple ID。")
         if portal_mod.signs_with(key):
-            return "siboot 已经在用“%s”了。" % cert.name
-        if not self.confirm("使用 SideStore 的证书？", "siboot 将用“%s”（…%s）签名。不会撤销任何证书。"
+            return "siboot V 已经在用“%s”了。" % cert.name
+        if not self.confirm("使用 SideStore 的证书？", "siboot V 将用“%s”（…%s）签名。不会撤销任何证书。"
                             % (cert.name, cert.serial[-6:]), "使用它"):
             raise Failure("没有做任何更改。")
         portal_mod.use_key(key)
@@ -1422,7 +1423,7 @@ class App:
             self.load_certs()
         except Exception:
             pass
-        return "siboot 现在用“%s”签名。" % cert.name
+        return "siboot V 现在用“%s”签名。" % cert.name
 
     def sidestore_key(self, data, tried, apple, team, refused):
         """The key in SideStore's .p12 when neither the password SideStore
@@ -1463,17 +1464,27 @@ class App:
         team = self.team(apple)
         cert = self.portal(apple).own_certificate(team.id)
         if cert is None:
-            raise Failure("siboot 在这个 Apple ID 下还没有证书：先安装一个应用，就会生成证书。")
+            raise Failure("siboot V 在这个 Apple ID 下还没有证书：先安装一个应用，就会生成证书。")
         data = p12.pkcs12(cert.der, cert.key, password, "siboot")
-        return {"name": "siboot %s.p12" % team.id, "data": base64.b64encode(data).decode(),
+        return {"name": "siboot V %s.p12" % team.id, "data": base64.b64encode(data).decode(),
                 "type": "application/x-pkcs12"}
+
+    def _pairing_targets(self, s):
+        """The pairing table's apps on the iPhone. A LiveContainer siboot V
+        installed on its own (no SideStore inside) is left out: the table's
+        LiveContainer entry writes into the built-in SideStore's folder,
+        which it hasn't got. One installed elsewhere stays, as before."""
+        standalone = {e.bundle_id for e in install.installed()
+                      if e.build == catalog.LIVECONTAINER_ONLY}
+        return [(t, bid, shown) for t, bid, shown in handoff.match_targets(services.installed_apps(s))
+                if bid not in standalone]
 
     def load_targets(self):
         """Tools › Pairing: the installed apps that read a pairing file."""
         s = self.device_for_tool()
         self.status("正在扫描应用")
         listed = [{"target": t.name, "bundle_id": bid, "name": shown}
-                  for t, bid, shown in handoff.match_targets(services.installed_apps(s))]
+                  for t, bid, shown in self._pairing_targets(s)]
         with self.lock:
             self.i["targets"] = listed
         return ""
@@ -1484,7 +1495,7 @@ class App:
         if record is None:
             raise Failure(not_paired())
         written = []
-        for target, bid, shown in handoff.match_targets(services.installed_apps(s)):
+        for target, bid, shown in self._pairing_targets(s):
             if only is not None and bid != only:
                 continue
             self.status("正在把配对文件写入 %s" % shown)
@@ -1540,7 +1551,7 @@ class App:
         log("配对：已导入 %s（%d 字节，%s 记录%s%s）" % (
             record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
             "，UDID %s" % k.udid if k.udid else ""))
-        said = "已导入 %s。siboot 从现在起用它连接。" % record.imported
+        said = "已导入 %s。siboot V 从现在起用它连接。" % record.imported
         if not k.remote and ashell.ios_version() is not None and not flow.lockdown_works():
             # Nothing stops the import: the connection says it again, with the way out.
             said += (" 它只有 lockdown 记录，iOS %s 会拒绝通过回环使用它：请改做远程配对文件"
@@ -1646,7 +1657,7 @@ class App:
                 except Exception:
                     size = 0
                 mb = "（%d MB）" % (size // 1000000) if size > 0 else ""
-                if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在这台 iPhone 上。siboot "
+                if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在这台 iPhone 上。siboot V "
                                     "只下载一次%s。" % mb, "下载"):
                     raise Cancelled("JIT 已取消。")
             # Downloaded or not, Apple signs it for this iPhone.
@@ -1661,7 +1672,8 @@ class App:
         share its apps), else the one siboot installed."""
         ids = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(s)]
         lc = next((i for i in ids if i.lower().startswith("com.kdt.livecontainer")), None) or next(
-            (e.bundle_id for e in install.installed() if e.build == catalog.LIVECONTAINER
+            (e.bundle_id for e in install.installed()
+             if e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
              or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
         if lc is None:
             raise Failure("这台 iPhone 上没有 LiveContainer：请先在「安装」标签页安装它。")
@@ -1831,7 +1843,7 @@ class App:
         from . import update
         version = update.run(self.status)
         if version is None:
-            return "siboot %s 已是最新版。" % VERSION
+            return "siboot V %s 已是最新版。" % VERSION
 
         def restart():
             time.sleep(1.5)     # time for the page to see the task's end
@@ -1840,7 +1852,7 @@ class App:
                 self.on_updated()
 
         threading.Thread(target=restart, daemon=True).start()
-        return "已更新到 %s。siboot 将重新启动；此页面会自动重新加载。" % version
+        return "已更新到 %s。siboot V 将重新启动；此页面会自动重新加载。" % version
 
     def open_app(self, url):
         """Hands an app's URL to iOS (a-Shell's `openurl`): whether it opened."""

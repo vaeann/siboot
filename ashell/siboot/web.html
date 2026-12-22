@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#050b18">
+<meta name="theme-color" content="#170a10">
 <link rel="icon" href="assets/SibootLogo.png">
 <link rel="apple-touch-icon" href="assets/SibootLogo.png">
-<title>siboot</title>
+<title>siboot V</title>
 <!--
   siboot's app, served by siboot itself on this iPhone's loopback (web.py)
   while it runs in a-Shell, and shown in a-Shell's own browser:
@@ -30,11 +30,11 @@
 -->
 <style>
 :root {
-  --page: #050b18; --card: #0d1524; --raised: #141e31;
-  --control: rgb(185 211 249 / .07); --hairline: rgb(185 211 249 / .1); --hairline2: rgb(185 211 249 / .17);
-  --muted: #7f8da5; --navy: #09328f; --blue: #2669ed; --accent: #60a7fd;
+  --page: #170a10; --card: #241019; --raised: #301623;
+  --control: rgb(249 185 205 / .07); --hairline: rgb(249 185 205 / .1); --hairline2: rgb(249 185 205 / .17);
+  --muted: #b08a96; --navy: #6e1f38; --blue: #c46a84; --accent: #e8a2b4;
   --positive: #4cc38a; --warning: #e5a140; --negative: #e5484d;
-  --text: #f3f6fb; --secondary: rgb(226 233 245 / .64);
+  --text: #fbf3f6; --secondary: rgb(245 226 233 / .64);
   --r-control: 12px; --r-card: 20px; --r-popup: 24px;
   --tabbar: 50px;
   --ease: cubic-bezier(.2, .85, .25, 1);
@@ -46,7 +46,7 @@
 html { -webkit-text-size-adjust: 100%; background: var(--page); }
 body {
   margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
-  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(9 50 143 / .4), rgb(9 50 143 / 0)) no-repeat;
+  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(110 31 56 / .4), rgb(110 31 56 / 0)) no-repeat;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 body.locked { overflow: hidden; }
@@ -122,7 +122,7 @@ a { color: var(--accent); text-decoration: none; }
 .field:disabled { opacity: .5; }
 .input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
 .input::placeholder { color: var(--muted); }
-.input:focus { border-color: rgb(96 167 253 / .55); background: rgb(185 211 249 / .1); }
+.input:focus { border-color: rgb(232 162 180 / .55); background: rgb(249 185 205 / .1); }
 .appicon { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--hairline); flex: none;
            object-fit: cover; background: var(--raised); }
 .appicon.big { width: 60px; height: 60px; border-radius: 15px; }
@@ -171,18 +171,18 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .linkish:active { opacity: .6; }
 
 .rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
-        background: rgb(185 211 249 / .025); overflow: hidden; }
+        background: rgb(249 185 205 / .025); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
-.row.choice.on { background: rgb(96 167 253 / .08); }
+.row.choice.on { background: rgb(232 162 180 / .08); }
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
-         font-weight: 600; color: var(--accent); background: rgb(96 167 253 / .12); vertical-align: 1px; }
+         font-weight: 600; color: var(--accent); background: rgb(232 162 180 / .12); vertical-align: 1px; }
 .subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
@@ -218,7 +218,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .status { display: flex; flex-direction: column; gap: 8px; }
 
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(96 167 253 / .22);
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(232 162 180 / .22);
            border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .bar { height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
@@ -297,7 +297,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .box { height: 52px; border-radius: 10px; background: var(--control); border: 1px solid var(--hairline);
        display: grid; place-items: center; font: 600 24px var(--mono);
        transition: border-color .2s, transform .25s var(--ease), background-color .2s; }
-.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(96 167 253 / .08); }
+.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(232 162 180 / .08); }
 
 /* Settings slides up over the dimmed app, and back down. */
 #sheet { position: fixed; inset: 0; z-index: 30; visibility: hidden; background: rgb(0 0 0 / 0);
@@ -657,7 +657,7 @@ function hostOf(url) { try { return new URL(url).host; } catch (e) { return url;
 
 const BUILT_IN = 'https://raw.githubusercontent.com/FrizzleM/SideInstaller/main/frizzlem.json';
 const ART = {sideinstaller: 'AppLogo', sidestore: 'SideStoreLogo', livecontainer: 'LiveContainerLogo',
-             madeira: 'MadeiraLogo', altstore: 'AltStoreLogo', custom: 'DownloadsLogo'};
+  'livecontainer-only': 'LiveContainerLogo', madeira: 'MadeiraLogo', altstore: 'AltStoreLogo', custom: 'DownloadsLogo'};
 const TOOLS = [
   {id: 'pairing', title: '配对', art: 'PairingLogo'},
   {id: 'jit', title: 'JIT', art: 'JITLogo'},
@@ -744,7 +744,7 @@ async function act(action, args, quiet) {
     if (j && j.ok === false && j.message && !quiet) toast(j.message, true);
     return j || {};
   } catch (e) {
-    if (!quiet) toast('siboot 没有响应。', true);
+    if (!quiet) toast('siboot V 没有响应。', true);
     return {ok: false};
   } finally {
     acting--;
@@ -820,28 +820,28 @@ pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not playe
 const pipLogo = new Image();
 pipLogo.src = 'assets/SibootLogo.png';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
-const PIP_GOOD = '#4cc38a', PIP_BAD = '#ff8a8e', PIP_SOFT = 'rgba(243,246,251,.78)';
+const PIP_GOOD = '#4cc38a', PIP_BAD = '#ff8a8e', PIP_SOFT = 'rgba(251,243,246,.78)';
 
 /** What the Picture in Picture shows: lines [text, px, colour, weight]. */
 function pipFace() {
-  const L = (text, px, colour = '#f3f6fb', weight = 700) => [text, px, colour, weight];
+  const L = (text, px, colour = '#fbf3f6', weight = 700) => [text, px, colour, weight];
   const status = S ? (S.run.running ? S.run.status : (S.task && S.task.status) || '') : '';
   if (pipWanted === 'pair') {
     const code = S && S.pairing && S.pairing.code;
     if (code) return [L('配对码', 28, PIP_SOFT, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
-    if (status.startsWith('配对码不正确')) return [L('配对码不正确', 60, PIP_BAD), L('请再次轻点「与 siboot 配对」。', 26, '#f3f6fb', 500)];
+    if (status.startsWith('配对码不正确')) return [L('配对码不正确', 60, PIP_BAD), L('请再次轻点「与 siboot V 配对」。', 26, '#fbf3f6', 500)];
     if (S && !S.pairing) {
       return S.device.paired ? [L('✓ 已配对', 76, PIP_GOOD), L('回到 ' + APP() + '。', 26, PIP_SOFT, 500)]
-                             : [L('未配对', 56, PIP_BAD), L('请查看 siboot 了解原因。', 26, PIP_SOFT, 500)];
+                             : [L('未配对', 56, PIP_BAD), L('请查看 siboot V 了解原因。', 26, PIP_SOFT, 500)];
     }
-    return [L('设置 › 隐私与安全性', 28, '#f3f6fb', 600), L('› 开发者模式', 28, '#f3f6fb', 600),
-            L('轻点「与 siboot 配对」', 34)];
+    return [L('设置 › 隐私与安全性', 28, '#fbf3f6', 600), L('› 开发者模式', 28, '#fbf3f6', 600),
+            L('轻点「与 siboot V 配对」', 34)];
   }
   if (pipWanted === 'certs') {
     if (S && S.task && S.task.tool === 'certs') return [L('SideStore 已响应', 44), L('回到 ' + APP() + '。', 26, PIP_SOFT, 500)];
     return [L('正在等待 SideStore', 44), L('请在那边导出它的证书。', 26, PIP_SOFT, 500)];
   }
-  return [L('siboot', 44)];
+  return [L('siboot V', 44)];
 }
 
 /** Splits `text` into lines no wider than `width` in the context's font (at most `max`). */
@@ -862,14 +862,14 @@ function pipWrap(text, width, max) {
 function pipDraw() {
   const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
   const bg = c.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#0d2a6e'); bg.addColorStop(1, '#050b18');
+  bg.addColorStop(0, '#4a1428'); bg.addColorStop(1, '#170a10');
   c.fillStyle = bg; c.fillRect(0, 0, W, H);
   const glow = c.createRadialGradient(W * .2, 0, 0, W * .2, 0, W * .9);
   glow.addColorStop(0, 'rgba(96,167,253,.18)'); glow.addColorStop(1, 'rgba(96,167,253,0)');
   c.fillStyle = glow; c.fillRect(0, 0, W, H);
   if (pipLogo.complete && pipLogo.naturalWidth) c.drawImage(pipLogo, 24, 20, 44, 44);
-  c.fillStyle = '#f3f6fb'; c.textAlign = 'left'; c.textBaseline = 'middle';
-  c.font = `700 28px ${PIP_FONT}`; c.fillText('siboot', 78, 43);
+  c.fillStyle = '#fbf3f6'; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.font = `700 28px ${PIP_FONT}`; c.fillText('siboot V', 78, 43);
   c.textAlign = 'center';
   const rows = [];
   for (const [text, px, colour, weight] of lines) {
@@ -880,7 +880,7 @@ function pipDraw() {
   const top = 76;
   let y = top + (H - top - 20 - rows.reduce((sum, [, px]) => sum + px * 1.25, 0)) / 2;
   for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(r, W / 2, y + px * .62); y += px * 1.25; }
-  c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#050b18' : '#050b19'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
+  c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#170a10' : '#170a11'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
 }
 let pipTick = 0;
 setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) pipDraw(); }, 250);
@@ -1028,7 +1028,7 @@ function render() {
   if (!S) {
     if (built !== 'waiting') {
       built = 'waiting';
-      view.replaceChildren(h('div', {class: 'center'}, spinner(), meta('正在连接 siboot')));
+      view.replaceChildren(h('div', {class: 'center'}, spinner(), meta('正在连接 siboot V')));
     }
     drawSheet();
     return;
@@ -1054,7 +1054,7 @@ function render() {
     fill('req', J([S.device.vpn, S.device.paired, S.self_pair, S.lockdown_works, S.run.running, busy()]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
-    fill('footer', 'footer', () => h('p', {class: 'footer'}, 'Frizzle 开发的应用'));
+    fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r === 'myapps') {
     fill('top', 'top', topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -1065,9 +1065,9 @@ function render() {
     fill('grid', J([S.updates.length]), toolGrid);
   } else if (r === 'about') {
     fill('top', 'top', topBar);
-    fill('header', 'header', () => brand('SibootLogo', 'siboot', null, '在终端里运行的 SideInstaller'));
+    fill('header', 'header', () => brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'));
     fill('body', J([S.version, taskFor('about'), busy()]), aboutBody);
-    fill('footer', 'footer', () => h('p', {class: 'footer'}, 'Frizzle 开发的应用'));
+    fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
     fill('top', 'back', () => topBar('软件源', 'tools/sources'));
@@ -1138,7 +1138,7 @@ function installHeader() {
   else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : '回环已开启', 'positive');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
   else dot = dotLine(d.paired ? '已配对 with ' + (d.name || '这台 iPhone') : '尚未配对', 'muted');
-  return brand('SibootLogo', 'siboot', dot);
+  return brand('SibootLogo', 'siboot V', dot);
 }
 
 function appCard() {
@@ -1151,7 +1151,7 @@ function appCard() {
   if (ui.picker && !running) {
     kids.push(h('div', {class: 'menu', role: 'menu'}, S.builds.map(x => h('button', {type: 'button', role: 'menuitem', 'data-k': x.key,
       onclick: () => choose(x.key, S.choice.channel)},
-      h('img', {class: 'appicon', src: appArt(x.key), alt: ''}), h('span', null, x.name), x.key === b.key && icon('check', 'tick')))));
+      h('img', {class: 'appicon', src: appArt(x.key), alt: ''}), h('span', null, x.name + (x.key === 'sidestore' || x.key === 'livecontainer' || x.key === 'livecontainer-only' ? '（v）' : '')), x.key === b.key && icon('check', 'tick')))));
   }
   if (b.key === 'custom') kids.push(importControl());
   else if (b.channels.length > 1) {
@@ -1194,7 +1194,7 @@ function importControl() {
 
 function upload(file) {
   if (!file) return;
-  if (busy()) return toast('siboot 正忙。', true);
+  if (busy()) return toast('siboot V 正忙。', true);
   ui.upload = {name: file.name, pct: 0};
   render();
   const x = new XMLHttpRequest();
@@ -1219,11 +1219,11 @@ function requirement() {
   // Below iOS 27 a pairing file must be imported first (SideInstaller's pairing card).
   const pairing = !S.self_pair && !S.device.paired && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
     h('div', {class: 'strong'}, '导入配对文件'),
-    meta('iOS ' + S.this_ios + ' 无法与自身配对，因此 siboot 需要用电脑制作的配对文件连接。' + pairingFileHelp()),
+    meta('iOS ' + S.this_ios + ' 无法与自身配对，因此 siboot V 需要用电脑制作的配对文件连接。' + pairingFileHelp()),
     h('div', {class: 'btns'}, importPairingButton({small: true})))));
   const loopback = S.device.vpn === false && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
     h('div', {class: 'strong'}, '开启回环'),
-    meta('siboot 通过回环连接这台 iPhone，回环是 WireGuard 中的一个 VPN。'),
+    meta('siboot V 通过回环连接这台 iPhone，回环是 WireGuard 中的一个 VPN。'),
     h('div', {class: 'btns'}, secondary('设置回环', loopbackLocal, {small: true, icon: 'link'}),
       secondary('重新检查', () => act('check', null, true), {small: true, icon: 'refresh'})))));
   return [pairing, loopback].filter(Boolean);
@@ -1263,7 +1263,14 @@ function installButton() {
   const name = custom ? (S.custom ? S.custom.name : '一个 IPA') : b.short;
   const again = S.run.done && S.run.build === b.key && !c.version;
   const label = again ? '重新安装' : '安装 ' + name + (c.version ? ' ' + c.version.version : '');
-  return primary(label, () => act('install'), {icon: again ? 'refresh' : 'install',
+  const other = b.key === 'livecontainer' ? 'livecontainer-only' : b.key === 'livecontainer-only' ? 'livecontainer' : null;
+  const covering = other && (S.installed || []).some(e => e.build === other);
+  const go = () => covering
+    ? localPopup({title: '将覆盖已安装的' + (other === 'livecontainer' ? '二合一版' : '独立版'),
+        message: 'LiveContainer 独立版与二合一版包名相同，不能共存，安装后将覆盖现有版本。用同一证书签名时数据不会丢，装回来数据还在。',
+        ok: '继续安装', onok: () => act('install')})
+    : act('install');
+  return primary(label, go, {icon: again ? 'refresh' : 'install',
                                                disabled: (custom && !S.custom) || busy() || !!ui.upload});
 }
 
@@ -1344,16 +1351,16 @@ function myAppsBody() {
                                               : '免费 Apple ID 的应用有效期为 7 天，续签后重新计时。');
   if (!S.device.paired) {
     return [taskBox('apps'), S.installed.length
-      ? card(meta('重新配对这台 iPhone，即可查看 siboot 安装的应用。'),
+      ? card(meta('重新配对这台 iPhone，即可查看 siboot V 安装的应用。'),
           h('div', {class: 'btns'}, secondary('配对', () => go('tools/pairing'), {icon: 'link'})))
-      : card(meta('siboot 安装的应用会显示在这里，并标明剩余有效期。'),
+      : card(meta('siboot V 安装的应用会显示在这里，并标明剩余有效期。'),
           h('div', {class: 'btns'}, secondary('前往安装', () => go('install'), {icon: 'install'})))];
   }
   if (!mine) {
     return [taskBox('apps'), card(lasts, h('div', {class: 'btns'}, primary('加载应用', () => act('apps'), {disabled: busy()})))];
   }
   if (!mine.length) {
-    return [taskBox('apps'), card(meta('siboot 安装的应用都不在这台 iPhone 上。'),
+    return [taskBox('apps'), card(meta('siboot V 安装的应用都不在这台 iPhone 上。'),
       h('div', {class: 'btns'}, secondary('前往安装', () => go('install'), {icon: 'install'}),
         secondary('重新加载', () => act('apps'), {disabled: busy()})))];
   }
@@ -1409,7 +1416,7 @@ function appsBody() {
     const e = expiry(a.expires);
     return h('div', {class: 'row', 'data-k': a.bundle_id},
       h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name, a.version && h('span', {class: 'meta'}, ' ' + a.version)),
-        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text), a.by_siboot ? ' · siboot' : '')),
+        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text), a.by_siboot ? ' · siboot V' : '')),
       a.refreshable && secondary('续签', () => act('refresh', {bundle_id: a.bundle_id}), {small: true, disabled: busy()}),
       secondary('删除', () => localPopup({title: '删除 ' + a.name + '?', ok: '删除', danger: true,
         message: '其数据也会一并删除。', onok: () => act('delete_app', {bundle_id: a.bundle_id})}),
@@ -1481,7 +1488,7 @@ function importPairingButton(o = {}) {
 
 function importPairing(file) {
   if (!file) return;
-  if (busy()) return toast('siboot 正忙。', true);
+  if (busy()) return toast('siboot V 正忙。', true);
   if (file.size > 1 << 20) return toast(file.name + ' 不是配对文件。', true);
   ui.importing = true;
   const reader = new FileReader();
@@ -1564,7 +1571,7 @@ function jitBody() {
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
             S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, '附加后即释放')),
           secondary('启用 JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
-        : meta('这里没有能使用 JIT 的应用。siboot 安装的应用可以。'))),
+        : meta('这里没有能使用 JIT 的应用。siboot V 安装的应用可以。'))),
     lcJitCard(),
   ];
 }
@@ -1698,15 +1705,19 @@ function aboutBody() {
                       '无需电脑，并带有 SideInstaller 的工具。'),
       meta('它在 ' + APP() + ' 中运行，并在其浏览器中显示此页面。siboot 工作时请保持 ' + APP() + ' 打开：iOS 会停止后台运行的它。' +
            '配对时，画中画会让它继续运行。' +
-           'Side by Side 和定位伪装只有 SideInstaller 有。')),
-    card(sectionTitle('about', 'siboot ' + S.version), taskBox('about'),
+           'Side by Side 和定位伪装只有 SideInstaller 有。'),
+      meta('siboot V 是 vaeann 维护的非官方简体中文版，V 取自 vaeann；原作是 FrizzleM 的 siboot。' +
+           '与原版的区别：全中文界面、全屏显示（无 a-Shell 工具栏），启动命令为 sibootv，' +
+           '安装与更新走 vaeann 的仓库；其中 SideStore 与 LiveContainer 是 vaeann 的优化版。')),
+    card(sectionTitle('about', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'}, secondary('检查更新', () => act('update'), {icon: 'refresh', disabled: busy()}))),
     card(sectionTitle('heart', '特别感谢'), h('div', {class: 'rows'},
+      credit('FrizzleM', '原作 siboot 与 SideInstaller', 'https://github.com/FrizzleM/siboot'),
       credit('BariStore', 'a-Shell 引擎（MIT）', 'https://github.com/barismd/BariStore'),
       credit('idevice', '设备协议（MIT）', 'https://github.com/jkcoxson/idevice'),
       credit('StikDebug', 'JIT', 'https://github.com/StephenDev0/StikDebug'),
-      credit('SideStore、LiveContainer、AltStore、Madeira', 'siboot 所安装的应用', null),
-      credit('a-Shell', 'siboot 运行所在的终端', 'https://github.com/holzschu/a-shell'))),
+      credit('SideStore、LiveContainer、AltStore、Madeira', 'siboot V 所安装的应用', null),
+      credit('a-Shell', 'siboot V 运行所在的终端', 'https://github.com/holzschu/a-shell'))),
   ];
 }
 
@@ -1795,7 +1806,7 @@ function settingsBody() {
         secondary('检查回环', () => act('check'), {disabled: busy()}),
         secondary('设置回环', loopbackLocal),
         d.paired && secondary('忘记配对', () => localPopup({title: '要忘记配对吗？', ok: '忘记', danger: true,
-          message: S.self_pair ? 'siboot 下次会重新配对。' : 'siboot 需要重新导入配对文件。',
+          message: S.self_pair ? 'siboot V 下次会重新配对。' : 'siboot V 需要重新导入配对文件。',
           onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('file', '下载'),
       S.downloads.length ? h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
@@ -1808,11 +1819,11 @@ function settingsBody() {
       h('div', {class: 'btns'}, secondary(ui.log == null ? '显示日志' : '重新加载', loadLog),
         ui.log && secondary('复制', () => copyText(ui.log))),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
-    card(sectionTitle('power', 'siboot ' + S.version), taskBox('about'),
+    card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
-        secondary('退出 siboot', () => localPopup({title: '要退出 siboot 吗？', ok: '退出', danger: true,
-          message: '在 ' + APP() + ' 中输入 siboot 即可重新打开。',
+        secondary('退出 siboot V', () => localPopup({title: '要退出 siboot V 吗？', ok: '退出', danger: true,
+          message: '在 ' + APP() + ' 中输入 sibootv 即可重新打开。',
           onok: async () => { quit = true; await act('quit'); }}), {danger: true}))),
   ];
 }
@@ -1879,14 +1890,14 @@ function drawOverlay() {
   let sig, shape, build;
   if (quit) {
     sig = shape = 'quit';
-    build = () => popup({art: 'SibootLogo', title: 'siboot 已退出', body: h('p', {class: 'msg'}, '在 ' + APP() + ' 中输入 siboot 即可重新打开。'),
+    build = () => popup({art: 'SibootLogo', title: 'siboot V 已退出', body: h('p', {class: 'msg'}, '在 ' + APP() + ' 中输入 sibootv 即可重新打开。'),
                          actions: null});
   } else if (lost >= 3 || (!S && lost >= 1)) {
     // Back from the background, siboot makes its listener again in a few seconds; quit, it needs typing again.
     sig = shape = lost >= 15 ? 'lost' : 'reconnecting';
     build = () => lost >= 15
-      ? popup({icon: 'warn', tone: 'warning', title: 'siboot 无响应',
-               body: h('p', {class: 'msg'}, '在 ' + APP() + ' 中输入 siboot。此页面会重新连接。'), actions: secondary('重试', poll)})
+      ? popup({icon: 'warn', tone: 'warning', title: 'siboot V 无响应',
+               body: h('p', {class: 'msg'}, '在 ' + APP() + ' 中输入 sibootv。此页面会重新连接。'), actions: secondary('重试', poll)})
       : popup({art: 'SibootLogo', title: '正在重新连接…', body: h('div', {class: 'dotline'}, spinner(), '请稍候。'), actions: null});
   } else if (!S) {
     sig = shape = 'none';
@@ -2002,14 +2013,14 @@ function pairingPopup() {
   return popup({art: 'PairingLogo', title: code ? '在「设置」中输入此代码' : '等待「设置」',
     body: code ? [h('div', {class: 'bigcode', 'aria-label': '代码 ' + code.split('').join(' ')}, code.slice(0, 3) + ' ' + code.slice(3)),
                   h('p', {class: 'msg'}, '画中画中也会显示。')]
-               : [steps(['打开「设置」›「隐私与安全性」›「开发者模式」。', '点按底部的「与 siboot 配对」。',
+               : [steps(['打开「设置」›「隐私与安全性」›「开发者模式」。', '点按底部的「与 siboot V 配对」。',
                          '输入锁屏密码，然后输入此处显示的代码。']),
                   h('div', {class: 'dotline'}, spinner(), status || '正在等待'),
                   // iOS stops a-Shell once its Picture in Picture is closed: Settings then has nothing to show.
                   stopped ? h('p', {class: 'error'}, '你离开期间，iOS 已将 ' + APP() + ' 停止了 ' + away + '，因此' +
-                                '「设置」找不到 siboot。请保持画中画打开，然后再次打开「开发者模式」。')
-                          : show && h('p', {class: 'msg'}, '你在「设置」中时，画中画可让 siboot 继续运行。'),
-                  notes(['没有「与 siboot 配对」？请从「开发者模式」返回，再重新打开它。',
+                                '「设置」找不到 siboot V。请保持画中画打开，然后再次打开「开发者模式」。')
+                          : show && h('p', {class: 'msg'}, '你在「设置」中时，画中画可让 siboot V 继续运行。'),
+                  notes(['没有「与 siboot V 配对」？请从「开发者模式」返回，再重新打开它。',
                          '请打开 Wi-Fi，并在「设置 › 隐私与安全性 › 本地网络」中打开 ' + APP() + '。',
                          '仍然没有？请重新启动 iPhone，然后再次配对。'])],
     actions: [show, secondary('取消', () => { stopPip(); act(S.run.running ? 'cancel' : 'cancel_task'); })]});
@@ -2049,7 +2060,7 @@ function loopbackBody(waiting) {
   const L = S.loopback;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    h('p', {class: 'msg'}, 'siboot 通过一个把连接送回这台 iPhone 的 VPN 连接它。' +
+    h('p', {class: 'msg'}, 'siboot V 通过一个把连接送回这台 iPhone 的 VPN 连接它。' +
                            'LocalDevVPN 以前就是做这个的，但它已从 App Store 下架：请改用 WireGuard。'),
     steps(['从 App Store 获取 WireGuard。',
            '轻点「保存 ' + L.conf + '」。在 WireGuard 中轻点 +，再轻点「从文件或压缩包创建」，然后在「我的 iPhone › ' +
@@ -2057,7 +2068,7 @@ function loopbackBody(waiting) {
            '在 WireGuard 中打开回环，然后返回此处。']),
     h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
       secondary('保存 ' + L.conf, save, {icon: 'file', small: true})),
-    notes(['WireGuard 仅在 siboot 运行时有效，且在飞行模式下会停止，因此蜂窝数据模式无法使用它。',
+    notes(['WireGuard 仅在 siboot V 运行时有效，且在飞行模式下会停止，因此蜂窝数据模式无法使用它。',
            '还装有 LocalDevVPN？连接它也可以。']),
     waiting && h('div', {class: 'wait' + (waiting.startsWith('正在等待') ? '' : ' warning')}, spinner(), h('span', null, waiting)),
   ];
@@ -2076,13 +2087,13 @@ function loopbackLocal() {
 
 function connectingPopup() {
   return popup({icon: 'airplane', title: '正在飞行模式下连接',
-    body: h('div', {class: 'wait'}, spinner(), h('span', null, '在 siboot 提示你关闭飞行模式之前，请保持飞行模式打开。')),
+    body: h('div', {class: 'wait'}, spinner(), h('span', null, '在 siboot V 提示你关闭飞行模式之前，请保持飞行模式打开。')),
     actions: secondary('取消', () => act(S.run.running ? 'cancel' : 'cancel_task'))});
 }
 
 function notePopup() {
   return popup({icon: 'check', tone: 'positive', title: '现在可以关闭飞行模式了',
-    body: h('p', {class: 'msg'}, 'siboot 暂时不需要飞行模式了，并会保持连接供你下一步操作。' +
+    body: h('p', {class: 'msg'}, 'siboot V 暂时不需要飞行模式了，并会保持连接供你下一步操作。' +
                                  '你可以随时关闭飞行模式。'),
     actions: secondary('好', () => { S.mobile.note = false; render(); act('mobile_note'); })});
 }
@@ -2113,7 +2124,7 @@ function runPopup() {
                                '点按「开发者 App」下的你的 Apple ID，然后点按「信任」。',
                                '打开 ' + r.name + '。']),
              notes(d.notes),
-             d.lc_certificate && h('p', {class: 'msg'}, 'LiveContainer 的无 JIT 模式需要 siboot 的证书。')],
+             d.lc_certificate && h('p', {class: 'msg'}, 'LiveContainer 的无 JIT 模式需要 siboot V 的证书。')],
       actions: [d.open && primary('打开 ' + r.name, () => open(d.open), {icon: 'out'}),
                 d.lc_certificate && secondary('把证书提供给 LiveContainer', () => open(d.lc_certificate), {icon: 'seal'}),
                 secondary('完成', close)]});

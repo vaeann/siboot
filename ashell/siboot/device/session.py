@@ -41,10 +41,10 @@ WIREGUARD, LOCALDEVVPN = "WireGuard", "LocalDevVPN"
 
 NO_VPN = "Loopback 未开启。请在 WireGuard 中开启它，然后重试。"
 NO_ROUTE = "无法连接设备。请连接 Wi-Fi，并在 WireGuard 中开启 Loopback。"
-WIREGUARD_TAKEN = ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，siboot 因此无法应答。"
+WIREGUARD_TAKEN = ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，siboot V 因此无法应答。"
                    "请关闭那个应用：在 App 切换器中将它划掉。然后重试。")
 MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
-               "请连接 Wi-Fi，或在 siboot 页面尝试蜂窝数据模式（beta）。")
+               "请连接 Wi-Fi，或在 siboot V 页面尝试蜂窝数据模式（beta）。")
 MOBILE_DATA_WIREGUARD = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
                          "请连接 Wi-Fi：WireGuard 在飞行模式下会停止，蜂窝数据模式用不了它。")
 REFUSED_ON_MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
@@ -55,7 +55,7 @@ MOVED = "设备的配对服务换位置了。请重试。"
 SEARCHING = "正在查找设备的配对服务（%d%%）。"
 LOCKDOWN_CLOSED = ("这台 iPhone 在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
                    "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
-                   "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot 中导入那个文件。")
+                   "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot V 中导入那个文件。")
 LOCKDOWN_REFUSED = "lockdownd 拒绝了连接：%s"
 
 
@@ -75,7 +75,7 @@ class RefusedOnMobileData(NoRoute):
 
 class NotPaired(OpenError):
     def __str__(self):
-        return "这台设备不再接受 siboot 的配对，请重新配对"
+        return "这台设备不再接受 siboot V 的配对，请重新配对"
 
 
 class LockdownClosed(OpenError):

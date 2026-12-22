@@ -1,9 +1,11 @@
 # siboot for a-Shell
 
 > **简体中文 Fork 说明：**本仓库是 [FrizzleM/siboot](https://github.com/FrizzleM/siboot)
-> 的非官方简体中文版，界面、安装流程和终端提示已汉化，安装与更新从
+> 的非官方简体中文版，显示名 **siboot V**（V 取自 vaeann，由 vaeann 维护，
+> 以区别于原版 siboot 与 siboot X；仓库名不变，启动命令为 `sibootv`），界面、安装流程
+> 和终端提示已汉化，安装与更新从
 > [vaeann/siboot](https://github.com/vaeann/siboot) 下载。下方是上游英文技术文档，
-> 其中安装命令已换成本仓库；中文使用说明见[仓库首页](../README.md)。
+> 其中 siboot 指原作、安装命令已换成本仓库；中文使用说明见[仓库首页](../README.md)。
 
 SideInstaller, from a terminal. siboot installs SideInstaller, SideStore,
 LiveContainer + SideStore, Madeira, AltStore or any IPA onto the iPhone it
@@ -44,7 +46,7 @@ Then paste this line into a-Shell and press Return:
 curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh
 ```
 
-It installs siboot and opens it; later, type `siboot`. The first time, the
+It installs siboot and opens it; later, type `sibootv`. The first time, the
 terminal shows the same list (press Return if it waits). siboot opens its page
 in a-Shell's browser ([below](#the-app)). Pick the app on the Install tab and
 tap **Install**.
@@ -71,7 +73,7 @@ certificate). A task iOS cut short says so: run it again with a-Shell in front.
 [`install.sh`](install.sh) downloads [`bin/siboot.zip`](bin) from this
 repository (from jsDelivr where raw.githubusercontent.com is blocked), checks
 it against the SHA-256 the script carries before anything in it runs, keeps it
-in Documents/.siboot/app, puts the `siboot` command in Documents/bin, where
+in Documents/.siboot/app, puts the `sibootv` command in Documents/bin, where
 a-Shell finds commands, and starts it. The command runs the zip, which Python
 imports from as it is. Started from the install line, siboot gets no terminal
 input (the line is a pipe): quit it from Settings › Quit siboot or with
@@ -79,12 +81,12 @@ Ctrl-C.
 
 | Command | |
 |---|---|
-| `siboot` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
-| `siboot refresh` | Refreshes every app siboot installed (`siboot refresh <bundle ID>`: one of them) and answers in one line. With siboot running, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
-| `siboot openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. |
-| `siboot openjit lc <identifier> [script]` | Opens an app inside LiveContainer with JIT, by the identifier Tools › JIT › **In LiveContainer** shows. |
-| `siboot update` | Puts the published build in place of this one (also: About › Check for updates, which starts siboot again into it; or the install line again). |
-| `siboot log` | Prints siboot's log, to share when something goes wrong. |
+| `sibootv` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
+| `sibootv refresh` | Refreshes every app siboot installed (`sibootv refresh <bundle ID>`: one of them) and answers in one line. With siboot running, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
+| `sibootv openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. |
+| `sibootv openjit lc <identifier> [script]` | Opens an app inside LiveContainer with JIT, by the identifier Tools › JIT › **In LiveContainer** shows. |
+| `sibootv update` | Puts the published build in place of this one (also: About › Check for updates, which starts siboot again into it; or the install line again). |
+| `sibootv log` | Prints siboot's log, to share when something goes wrong. |
 | `siboot --version` | Its version. |
 
 siboot runs in its a-Shell window until it's quit: Settings › **Quit siboot**,

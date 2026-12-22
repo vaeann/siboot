@@ -123,12 +123,12 @@ def certificate_link(query):
 
 
 CERTIFICATE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>siboot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>siboot V</title>
 <style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;
 color:#111;background:#f2f2f7}@media(prefers-color-scheme:dark){body{color:#eee;background:#000}}
-h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot 已收到 SideStore 的证书</h1>
-<p>回到 %s：siboot 用它签名之前，会先在那里询问你。</p>
-<p><a href="/%s/#certs">在此打开 siboot</a></p></body></html>"""
+h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot V 已收到 SideStore 的证书</h1>
+<p>回到 %s：siboot V 用它签名之前，会先在那里询问你。</p>
+<p><a href="/%s/#certs">在此打开 siboot V</a></p></body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -223,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
             got = certificate_link(query)
             if got is None:
                 app.note_failure("certs", "使用 SideStore 的证书",
-                                 "SideStore 的回复里没有 siboot 能读取的证书。")
+                                 "SideStore 的回复里没有 siboot V 能读取的证书。")
             elif not app.spawn_task("certs", "正在检查 SideStore 的证书",
                                     lambda a: a.use_certificate(got[0], got[1])):
                 app.note_failure("certs", "使用 SideStore 的证书", app_mod.BUSY)
@@ -536,7 +536,7 @@ def action(app, r, web):
         if a == "open_url":
             url = _s(r, "url")
             if not url.startswith(OPENABLE):
-                return {"ok": False, "message": "siboot 不打开那个链接。"}
+                return {"ok": False, "message": "siboot V 不打开那个链接。"}
             return {"ok": app.open_app(url)}
         if a == "copy":
             return {"ok": ashell.copy(_s(r, "text"))}
@@ -556,7 +556,7 @@ def action(app, r, web):
             log("quit from the page")
             threading.Thread(target=lambda: (time.sleep(0.3), web.quit()), daemon=True).start()
             return ok
-        return {"ok": False, "message": "siboot 不认识“%s”。" % a}
+        return {"ok": False, "message": "siboot V 不认识“%s”。" % a}
     except Exception as e:
         return {"ok": False, "message": app_mod.words(e)}
 
@@ -566,7 +566,7 @@ def save_file(name, data):
     saved where the Files app shows it."""
     name = os.path.basename(name)
     if not name.endswith(SAVABLE) or name.startswith("."):
-        raise app_mod.Failure("这不是 siboot 导出的文件。")
+        raise app_mod.Failure("这不是 siboot V 导出的文件。")
     try:
         content = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):

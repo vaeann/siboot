@@ -37,13 +37,13 @@ from .pairing import netinfo
 # Why Airplane Mode has to go off before the next step: the popup's sentence,
 # and the log's words.
 NEEDS = {
-    "install": ("接下来，siboot 要登录 Apple、下载应用并让 Apple 为它签名，这需要联网。",
+    "install": ("接下来，siboot V 要登录 Apple、下载应用并让 Apple 为它签名，这需要联网。",
                 "sign-in, download and signing"),
-    "refresh": ("接下来，siboot 要登录 Apple 并让 Apple 重新为应用签名，这需要联网。",
+    "refresh": ("接下来，siboot V 要登录 Apple 并让 Apple 重新为应用签名，这需要联网。",
                 "sign-in and signing"),
-    "apple": ("接下来，siboot 要登录 Apple，这需要联网。", "sign-in"),
-    "download": ("接下来，siboot 要下载应用，这需要联网。", "the download"),
-    "disk image": ("接下来，siboot 要下载开发者磁盘镜像并让 Apple 为这台 iPhone 签名，这需要联网。",
+    "apple": ("接下来，siboot V 要登录 Apple，这需要联网。", "sign-in"),
+    "download": ("接下来，siboot V 要下载应用，这需要联网。", "the download"),
+    "disk image": ("接下来，siboot V 要下载开发者磁盘镜像并让 Apple 为这台 iPhone 签名，这需要联网。",
                    "the disk image"),
 }
 
@@ -195,10 +195,10 @@ class Mode:
             return wait_vpn(via)
 
         self.app.hold(dict(stage="airplane_on", title="打开飞行模式",
-                           message="siboot 保持的连接已关闭，需要重新建立一个。" if again else "",
+                           message="siboot V 保持的连接已关闭，需要重新建立一个。" if again else "",
                            steps=["打开控制中心：从屏幕右上角向下滑动。",
                                   "点按飞行模式将其打开。Wi-Fi 保持关闭，并%s。" % keep_on(via),
-                                  "回到 %s。siboot 会自己继续。" % app_name()]),
+                                  "回到 %s。siboot V 会自己继续。" % app_name()]),
                       poll, a.cancelled)
         self.dialing = not netinfo.links().wifi
         if self.dialing:
@@ -237,10 +237,10 @@ class Mode:
             return WAIT_MOBILE
 
         self.app.hold(dict(stage="airplane_off", title="关闭飞行模式",
-                           message="siboot 已连接，蜂窝数据恢复后会保持连接。",
+                           message="siboot V 已连接，蜂窝数据恢复后会保持连接。",
                            notes=[sentence],
                            steps=["再次打开控制中心。", "点按飞行模式将其关闭。",
-                                  "回到 %s。蜂窝数据恢复后，siboot 会继续。" % app_name()]),
+                                  "回到 %s。蜂窝数据恢复后，siboot V 会继续。" % app_name()]),
                       poll, a.cancelled)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -270,8 +270,8 @@ class Mode:
         answer = self.app.ask(
             "mobile", "试试蜂窝数据模式？",
             "这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
-            notes=["蜂窝数据模式用飞行模式绕过这个问题：siboot 连接时你打开飞行模式，需要联网时再关掉。"
-                   "什么时候开关，siboot 会告诉你。"],
+            notes=["蜂窝数据模式用飞行模式绕过这个问题：siboot V 连接时你打开飞行模式，需要联网时再关掉。"
+                   "什么时候开关，siboot V 会告诉你。"],
             button="试试蜂窝数据模式", stage="offer",
             tip="Wi-Fi 是更稳定、也更安全的方式。想用它的话，打开 Wi-Fi 后重试。")
         a.accepted = answer is True

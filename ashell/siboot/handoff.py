@@ -298,7 +298,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 handed.notes.append("SideInstaller 可能会再次提示配对（%s）。" % e)
             handed.pairing = True
             if handed.certificate:
-                handed.notes.append("打开 SideInstaller 并用同一个 Apple ID 登录：它会用 siboot 的证书签名，"
+                handed.notes.append("打开 SideInstaller 并用同一个 Apple ID 登录：它会用 siboot V 的证书签名，"
                                     "而且已经配对好了。")
         finally:
             afc.close()
@@ -350,12 +350,19 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 handed.notes.append("这个 SideStore 会在首次登录时自己完成签名。")
         finally:
             afc.close()
+    elif build == catalog.LIVECONTAINER_ONLY:
+        # No SideStore inside to hand the pairing, anisette settings or
+        # certificate to, and LiveContainer itself reads none of those
+        # files: its certificate comes by the livecontainer://certificate
+        # link the finished install offers (app.py), as a custom
+        # LiveContainer IPA already got.
+        pass
     elif build == catalog.ALTSTORE:
         afc, whole = _container(session, bundle_id)
         try:
             write_checked(afc, vended("Documents/ALTPairingFile.plist", whole), rp)
             handed.pairing = True
-            handed.notes.append("在 AltStore 中设置 Remote AltServer：它会使用 siboot 留下的配对文件。")
+            handed.notes.append("在 AltStore 中设置 Remote AltServer：它会使用 siboot V 留下的配对文件。")
         finally:
             afc.close()
     elif build == catalog.MADEIRA:

@@ -14,7 +14,7 @@ from .. import ashell, state
 from ..log import line as log
 from . import announcer, identity, imported, ways
 
-DISPLAY_NAME = "siboot"
+DISPLAY_NAME = "siboot V"
 TRIES = 3
 WAIT_FOR_DEVICE = 10 * 60
 # The first sends happen with a-Shell in front (the tap on Pair), where iOS

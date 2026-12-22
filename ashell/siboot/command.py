@@ -23,7 +23,7 @@ def build():
 
 
 if not build():
-    print("siboot 没有完整安装。请重新粘贴它的安装命令：")
+    print("siboot V 没有完整安装。请重新粘贴它的安装命令：")
     print("curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh")
     sys.exit(1)
 sys.path.insert(0, build())

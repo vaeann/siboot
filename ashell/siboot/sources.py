@@ -17,11 +17,12 @@ from .log import line as log
 # SideInstaller is in it, kept up to date with each release.
 BUILT_IN = "https://raw.githubusercontent.com/FrizzleM/SideInstaller/main/frizzlem.json"
 
-# The official sources of the apps siboot installs, one tap to add.
+# Suggested sources, one tap to add: vaeann's SideStore and
+# LiveContainer + SideStore (the builds this fork installs), AltStore's official.
 SUGGESTED = [
-    ("https://apps.sidestore.io", "SideStore"),
+    ("https://github.com/vaeann/SideStore/releases/download/nightly/apps_sidestore.json", "SideStore"),
     ("https://apps.altstore.io", "AltStore"),
-    ("https://github.com/LiveContainer/LiveContainer/releases/download/1.0/apps_ss_lc.json", "LiveContainer + SideStore"),
+    ("https://github.com/vaeann/LiveContainer/releases/download/1.0/apps_ss_lc.json", "LiveContainer + SideStore"),
 ]
 
 
