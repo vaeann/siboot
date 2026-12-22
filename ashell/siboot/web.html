@@ -1162,7 +1162,7 @@ function exitPopup() {
 function topBar(backLabel, backRoute) {
   return h('div', {class: 'topbar'},
     backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel)
-              : h('button', {class: 'round', type: 'button', 'aria-label': '退出', onclick: exitPopup}, icon('close')),
+              : h('button', {class: 'round', type: 'button', 'aria-label': '退出', onclick: exitPopup}, icon('power')),
     h('button', {class: 'round', type: 'button', 'aria-label': '设置', onclick: openSettings}, icon('gear')));
 }
 
@@ -1883,6 +1883,9 @@ function settingsBody() {
     card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
+        primary('添加到主屏幕', () => localPopup({title: '添加到主屏幕', ok: '下载描述文件',
+          message: '将打开 Safari 下载描述文件。下载后去「设置」顶部点「已下载描述文件」，安装后主屏幕会出现 siboot V 图标，点开即可打开。',
+          onok: () => act('home_screen')})),
         secondary('退出 siboot V', exitPopup, {danger: true}))),
   ];
 }
