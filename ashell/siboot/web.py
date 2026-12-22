@@ -208,7 +208,17 @@ class Handler(BaseHTTPRequestHandler):
             bridge = self.server.web.bridge
             if bridge is not None and bridge.own is None:
                 threading.Thread(target=bridge.start, args=(web.url(),), daemon=True, name="bridge").start()
-            return self._send(200, pkgutil.get_data(__package__, "web.html"), "text/html; charset=utf-8")
+            # The saved theme in the first frame: no mist flash before state.
+            page = pkgutil.get_data(__package__, "web.html").decode("utf-8")
+            theme = state.settings()["theme"]
+            scheme, colour = {"warm": ("dark", "#241a1e"), "cocoa": ("dark", "#2a1e1a")}.get(
+                theme, ("light", "#f7eef1"))
+            page = page.replace('<html lang="zh-Hans">', '<html lang="zh-Hans" data-theme="%s">' % theme, 1)
+            page = page.replace('<meta name="color-scheme" content="light">',
+                                '<meta name="color-scheme" content="%s">' % scheme, 1)
+            page = page.replace('<meta name="theme-color" content="#f7eef1">',
+                                '<meta name="theme-color" content="%s">' % colour, 1)
+            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
             if name not in ART:

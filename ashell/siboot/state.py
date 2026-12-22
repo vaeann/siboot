@@ -83,7 +83,7 @@ def read_text(name, default=""):
 # What settings.json may hold, with the defaults (BariStore's state.settings,
 # as siboot X keeps it): the JIT script picked for each app (Tools › JIT; an
 # app inside LiveContainer under "lc:" and its identifier).
-DEFAULTS = {"jit_scripts": {}}
+DEFAULTS = {"jit_scripts": {}, "theme": "mist"}
 
 _settings_lock = threading.Lock()
 
@@ -104,6 +104,8 @@ def settings():
     except (OSError, ValueError):
         pass
     s["jit_scripts"] = {k: v for k, v in s["jit_scripts"].items() if isinstance(k, str) and isinstance(v, str)}
+    if s["theme"] not in ("warm", "mist", "cocoa"):
+        s["theme"] = "mist"
     return s
 
 

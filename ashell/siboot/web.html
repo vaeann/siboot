@@ -32,10 +32,12 @@
 :root {
   --page: #f7eef1; --card: #ffffff; --raised: #ffffff;
   --bar: rgb(255 250 251 / .86); --sheet-head: rgb(247 238 241 / .9);
-  --control: rgb(194 86 122 / .07); --hairline: rgb(160 90 110 / .16); --hairline2: rgb(160 90 110 / .28);
+  --control: rgb(var(--tint) / .07); --hairline: rgb(160 90 110 / .16); --hairline2: rgb(160 90 110 / .28);
   --muted: #8d6b76; --navy: #a63d5f; --blue: #c2567a; --accent: #b84a6e;
   --positive: #178a54; --warning: #b96f0a; --negative: #cf2e35;
   --text: #33222a; --secondary: rgb(80 52 62 / .68);
+  --tint: 194 86 122; --glow: 232 162 180; --shadow: 120 50 75; --scrim: 70 35 48;
+  --thumb: #ffffff; --seg: rgb(160 110 125 / .16); --positive-rgb: 23 138 84; --negative-rgb: 207 46 53;
   --r-control: 12px; --r-card: 20px; --r-popup: 24px;
   --tabbar: 50px;
   --ease: cubic-bezier(.2, .85, .25, 1);
@@ -43,11 +45,33 @@
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
 }
+html[data-theme="warm"] {
+  --page: #241a1e; --card: #32242a; --raised: #3d2c34;
+  --bar: rgb(36 26 30 / .88); --sheet-head: rgb(36 26 30 / .92);
+  --control: rgb(232 162 180 / .08); --hairline: rgb(249 185 205 / .14); --hairline2: rgb(249 185 205 / .26);
+  --muted: #b08a96; --navy: #8a4a5e; --blue: #c46a84; --accent: #e8a2b4;
+  --positive: #3ecf8e; --warning: #f0a840; --negative: #ff6b6b;
+  --text: #fbf3f6; --secondary: rgb(245 226 233 / .64);
+  --tint: 232 162 180; --glow: 196 106 132; --shadow: 0 0 0; --scrim: 0 0 0;
+  --thumb: #4a3540; --seg: rgb(249 185 205 / .12); --positive-rgb: 62 207 142; --negative-rgb: 255 107 107;
+  color-scheme: dark;
+}
+html[data-theme="cocoa"] {
+  --page: #2a1e1a; --card: #3a2a24; --raised: #46342c;
+  --bar: rgb(42 30 26 / .88); --sheet-head: rgb(42 30 26 / .92);
+  --control: rgb(237 162 126 / .08); --hairline: rgb(245 200 170 / .14); --hairline2: rgb(245 200 170 / .26);
+  --muted: #bd9a86; --navy: #96604a; --blue: #d18a5f; --accent: #eda27e;
+  --positive: #3ecf8e; --warning: #f0a840; --negative: #ff6b6b;
+  --text: #fdf4ee; --secondary: rgb(248 232 220 / .64);
+  --tint: 237 162 126; --glow: 209 138 95; --shadow: 0 0 0; --scrim: 0 0 0;
+  --thumb: #543e33; --seg: rgb(245 200 170 / .12); --positive-rgb: 62 207 142; --negative-rgb: 255 107 107;
+  color-scheme: dark;
+}
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--page); }
 body {
   margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
-  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(232 162 180 / .45), rgb(232 162 180 / 0)) no-repeat;
+  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(var(--glow) / .45), rgb(var(--glow) / 0)) no-repeat;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 body.locked { overflow: hidden; }
@@ -123,7 +147,7 @@ a { color: var(--accent); text-decoration: none; }
 .field:disabled { opacity: .5; }
 .input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
 .input::placeholder { color: var(--muted); }
-.input:focus { border-color: rgb(194 86 122 / .55); background: rgb(194 86 122 / .06); }
+.input:focus { border-color: rgb(var(--tint) / .55); background: rgb(var(--tint) / .06); }
 .appicon { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--hairline); flex: none;
            object-fit: cover; background: var(--raised); }
 .appicon.big { width: 60px; height: 60px; border-radius: 15px; }
@@ -134,7 +158,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 .menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
-        box-shadow: 0 14px 36px rgb(120 50 75 / .18); transform-origin: top center; }
+        box-shadow: 0 14px 36px rgb(var(--shadow) / .18); transform-origin: top center; }
 .menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; background: none;
                border: 0; border-bottom: 1px solid var(--hairline); text-align: left; font-size: 17px;
                transition: background-color .2s; }
@@ -143,9 +167,9 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu .tick { margin-left: auto; color: var(--accent); }
 
 /* The selection slides between the segments. */
-.seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: rgb(160 110 125 / .16); }
+.seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: var(--seg); }
 .seg .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n));
-              border-radius: 7px; background: #ffffff; box-shadow: 0 3px 8px rgb(120 50 75 / .18);
+              border-radius: 7px; background: var(--thumb); box-shadow: 0 3px 8px rgb(var(--shadow) / .18);
               transform: translateX(calc(var(--i) * 100%)); transition: transform .38s var(--ease); }
 .seg button { position: relative; flex: 1; border: 0; background: none; padding: 7px 8px; border-radius: 7px;
               font-size: 13px; font-weight: 600; color: var(--muted); transition: opacity .2s, color .2s; }
@@ -173,18 +197,19 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .linkish:active { opacity: .6; }
 
 .rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
-        background: rgb(194 86 122 / .03); overflow: hidden; }
+        background: rgb(var(--tint) / .03); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
-.row.choice.on { background: rgb(194 86 122 / .09); }
+.swatch { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 1px solid var(--hairline2); }
+.row.choice.on { background: rgb(var(--tint) / .09); }
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
-         font-weight: 600; color: var(--accent); background: rgb(194 86 122 / .12); vertical-align: 1px; }
+         font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
 .subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
@@ -216,11 +241,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .step.failed .mark { background: var(--negative); border-color: transparent; color: #fff; }
 .step:not(:last-child)::after { content: ""; position: absolute; left: 10.25px; top: 29px; height: 10px; width: 1.5px;
                                 background: var(--hairline2); transition: background-color .4s; }
-.step.done:not(:last-child)::after { background: rgb(23 138 84 / .5); }
+.step.done:not(:last-child)::after { background: rgb(var(--positive-rgb) / .5); }
 .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .status { display: flex; flex-direction: column; gap: 8px; }
 
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(194 86 122 / .25);
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(var(--tint) / .25);
            border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .bar { height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
@@ -238,8 +263,8 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 
 .task { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--r-control);
         background: var(--control); border: 1px solid var(--hairline); transition: border-color .4s, background-color .4s; }
-.task.ok { border-color: rgb(23 138 84 / .4); background: rgb(23 138 84 / .07); }
-.task.bad { border-color: rgb(207 46 53 / .45); background: rgb(207 46 53 / .06); }
+.task.ok { border-color: rgb(var(--positive-rgb) / .4); background: rgb(var(--positive-rgb) / .07); }
+.task.bad { border-color: rgb(var(--negative-rgb) / .45); background: rgb(var(--negative-rgb) / .06); }
 .task .line { display: flex; gap: 10px; align-items: flex-start; }
 .task .line > .icon { width: 20px; height: 20px; margin-top: 1px; }
 .task .msg { font-size: 15px; overflow-wrap: anywhere; }
@@ -261,13 +286,13 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    replaces another crosses over it in the same place. */
 #overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
            padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px);
-           background: rgb(70 35 48 / .4); opacity: 0; visibility: hidden;
+           background: rgb(var(--scrim) / .4); opacity: 0; visibility: hidden;
            transition: opacity .3s var(--ease), visibility 0s linear .3s; }
 #overlay.show { opacity: 1; visibility: visible; transition: opacity .3s var(--ease); }
 #overlay > * { grid-area: 1 / 1; }
 .popup { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; background: var(--raised);
          border: 1px solid var(--hairline); border-radius: var(--r-popup); padding: 24px; display: flex;
-         flex-direction: column; gap: 14px; box-shadow: 0 24px 60px rgb(120 50 75 / .25);
+         flex-direction: column; gap: 14px; box-shadow: 0 24px 60px rgb(var(--shadow) / .25);
          animation: popup-in .42s var(--ease) both; }
 .popup.out { animation: popup-out .24s ease-in both; pointer-events: none; }
 @keyframes popup-in { from { opacity: 0; transform: translateY(18px) scale(.95); } }
@@ -299,12 +324,12 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .box { height: 52px; border-radius: 10px; background: var(--control); border: 1px solid var(--hairline);
        display: grid; place-items: center; font: 600 24px var(--mono);
        transition: border-color .2s, transform .25s var(--ease), background-color .2s; }
-.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(194 86 122 / .09); }
+.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(var(--tint) / .09); }
 
 /* Settings slides up over the dimmed app, and back down. */
 #sheet { position: fixed; inset: 0; z-index: 30; visibility: hidden; background: rgb(0 0 0 / 0);
          transition: background-color .4s var(--ease), visibility 0s linear .45s; }
-#sheet.show { visibility: visible; background: rgb(70 35 48 / .4); transition: background-color .4s var(--ease); }
+#sheet.show { visibility: visible; background: rgb(var(--scrim) / .4); transition: background-color .4s var(--ease); }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; top: calc(env(safe-area-inset-top) + 10px); overflow-y: auto;
          background: var(--page); border-radius: 14px 14px 0 0; border-top: 1px solid var(--hairline);
          overscroll-behavior: contain; transform: translateY(100%); transition: transform .45s var(--ease); }
@@ -318,7 +343,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
               padding: 20px 20px calc(env(safe-area-inset-bottom) + 28px); }
 
 pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
-          word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(194 86 122 / .06);
+          word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(var(--tint) / .06);
           border: 1px solid var(--hairline); color: var(--secondary); }
 .desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
@@ -330,12 +355,12 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 #toast { position: fixed; left: 50%; z-index: 50; width: max-content; max-width: min(92vw, 520px);
          bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 14px); padding: 12px 16px; border-radius: 14px;
          background: var(--raised); border: 1px solid var(--hairline2); font-size: 15px;
-         box-shadow: 0 12px 32px rgb(120 50 75 / .22); pointer-events: none;
+         box-shadow: 0 12px 32px rgb(var(--shadow) / .22); pointer-events: none;
          opacity: 0; visibility: hidden; transform: translate(-50%, 16px) scale(.98);
          transition: opacity .25s, transform .4s var(--ease), visibility 0s linear .4s; }
 #toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0);
               transition: opacity .25s, transform .4s var(--ease); }
-#toast.bad { border-color: rgb(207 46 53 / .55); }
+#toast.bad { border-color: rgb(var(--negative-rgb) / .55); }
 
 /* The Picture in Picture's source: rendered (never inside anything hidden), but too small and faint to see. */
 #pipwrap { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: .02; pointer-events: none; }
@@ -704,6 +729,20 @@ const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
 const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
 const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png';
 
+
+// ---------------------------------------------------------------- theme
+
+const THEMES = {warm: '暖灰粉', mist: '雾粉', cocoa: '可可奶茶粉'};
+const THEME_META = {warm: ['dark', '#241a1e'], mist: ['light', '#f7eef1'], cocoa: ['dark', '#2a1e1a']};
+let themeNow = THEMES[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : 'mist';
+function applyTheme(name) {
+  themeNow = THEMES[name] ? name : 'mist';
+  document.documentElement.dataset.theme = themeNow;
+  const [scheme, colour] = THEME_META[themeNow];
+  document.querySelector('meta[name="color-scheme"]').content = scheme;
+  document.querySelector('meta[name="theme-color"]').content = colour;
+}
+
 // ---------------------------------------------------------------- talking
 
 let pollTimer = 0;
@@ -725,6 +764,7 @@ async function poll() {
     if (calm && since === actions) {
       track(S, next);
       S = next;
+      applyTheme((S.settings || {}).theme);
     }
   } catch (e) {
     lost++;
@@ -822,26 +862,29 @@ pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not playe
 const pipLogo = new Image();
 pipLogo.src = 'assets/SibootLogo.png';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
-const PIP_GOOD = '#178a54', PIP_BAD = '#cf2e35', PIP_SOFT = 'rgba(80,52,62,.72)';
+const PIP = {mist: {top: '#f9e3ea', page: '#f7eef1', glow: '232,162,180', text: '#33222a', soft: 'rgba(80,52,62,.72)', good: '#178a54', bad: '#cf2e35'},
+             warm: {top: '#32242a', page: '#241a1e', glow: '196,106,132', text: '#fbf3f6', soft: 'rgba(245,226,233,.68)', good: '#3ecf8e', bad: '#ff6b6b'},
+             cocoa: {top: '#3a2a24', page: '#2a1e1a', glow: '209,138,95', text: '#fdf4ee', soft: 'rgba(248,232,220,.68)', good: '#3ecf8e', bad: '#ff6b6b'}};
+const pipTheme = () => PIP[themeNow] || PIP.mist;
 
 /** What the Picture in Picture shows: lines [text, px, colour, weight]. */
 function pipFace() {
-  const L = (text, px, colour = '#33222a', weight = 700) => [text, px, colour, weight];
+  const L = (text, px, colour = pipTheme().text, weight = 700) => [text, px, colour, weight];
   const status = S ? (S.run.running ? S.run.status : (S.task && S.task.status) || '') : '';
   if (pipWanted === 'pair') {
     const code = S && S.pairing && S.pairing.code;
-    if (code) return [L('配对码', 28, PIP_SOFT, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
-    if (status.startsWith('配对码不正确')) return [L('配对码不正确', 60, PIP_BAD), L('请再次轻点「与 siboot V 配对」。', 26, '#33222a', 500)];
+    if (code) return [L('配对码', 28, pipTheme().soft, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
+    if (status.startsWith('配对码不正确')) return [L('配对码不正确', 60, pipTheme().bad), L('请再次轻点「与 siboot V 配对」。', 26, pipTheme().text, 500)];
     if (S && !S.pairing) {
-      return S.device.paired ? [L('✓ 已配对', 76, PIP_GOOD), L('回到 ' + APP() + '。', 26, PIP_SOFT, 500)]
-                             : [L('未配对', 56, PIP_BAD), L('请查看 siboot V 了解原因。', 26, PIP_SOFT, 500)];
+      return S.device.paired ? [L('✓ 已配对', 76, pipTheme().good), L('回到 ' + APP() + '。', 26, pipTheme().soft, 500)]
+                             : [L('未配对', 56, pipTheme().bad), L('请查看 siboot V 了解原因。', 26, pipTheme().soft, 500)];
     }
-    return [L('设置 › 隐私与安全性', 28, '#33222a', 600), L('› 开发者模式', 28, '#33222a', 600),
+    return [L('设置 › 隐私与安全性', 28, pipTheme().text, 600), L('› 开发者模式', 28, pipTheme().text, 600),
             L('轻点「与 siboot V 配对」', 34)];
   }
   if (pipWanted === 'certs') {
-    if (S && S.task && S.task.tool === 'certs') return [L('SideStore 已响应', 44), L('回到 ' + APP() + '。', 26, PIP_SOFT, 500)];
-    return [L('正在等待 SideStore', 44), L('请在那边导出它的证书。', 26, PIP_SOFT, 500)];
+    if (S && S.task && S.task.tool === 'certs') return [L('SideStore 已响应', 44), L('回到 ' + APP() + '。', 26, pipTheme().soft, 500)];
+    return [L('正在等待 SideStore', 44), L('请在那边导出它的证书。', 26, pipTheme().soft, 500)];
   }
   return [L('siboot V', 44)];
 }
@@ -864,13 +907,13 @@ function pipWrap(text, width, max) {
 function pipDraw() {
   const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
   const bg = c.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#f9e3ea'); bg.addColorStop(1, '#f7eef1');
+  bg.addColorStop(0, pipTheme().top); bg.addColorStop(1, pipTheme().page);
   c.fillStyle = bg; c.fillRect(0, 0, W, H);
   const glow = c.createRadialGradient(W * .2, 0, 0, W * .2, 0, W * .9);
-  glow.addColorStop(0, 'rgba(232,162,180,.5)'); glow.addColorStop(1, 'rgba(232,162,180,0)');
+  glow.addColorStop(0, `rgba(${pipTheme().glow},.5)`); glow.addColorStop(1, `rgba(${pipTheme().glow},0)`);
   c.fillStyle = glow; c.fillRect(0, 0, W, H);
   if (pipLogo.complete && pipLogo.naturalWidth) c.drawImage(pipLogo, 24, 20, 44, 44);
-  c.fillStyle = '#33222a'; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.fillStyle = pipTheme().text; c.textAlign = 'left'; c.textBaseline = 'middle';
   c.font = `700 28px ${PIP_FONT}`; c.fillText('siboot V', 78, 43);
   c.textAlign = 'center';
   const rows = [];
@@ -882,7 +925,7 @@ function pipDraw() {
   const top = 76;
   let y = top + (H - top - 20 - rows.reduce((sum, [, px]) => sum + px * 1.25, 0)) / 2;
   for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(r, W / 2, y + px * .62); y += px * 1.25; }
-  c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#f7eef1' : '#f7eef0'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
+  c.fillStyle = pipTheme().page; c.globalAlpha = (Date.now() / 500 | 0) % 2 ? 1 : .99; c.fillRect(W - 1, H - 1, 1, 1); c.globalAlpha = 1;   // a new frame each time
 }
 let pipTick = 0;
 setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) pipDraw(); }, 250);
@@ -1821,6 +1864,12 @@ function settingsBody() {
       h('div', {class: 'btns'}, secondary(ui.log == null ? '显示日志' : '重新加载', loadLog),
         ui.log && secondary('复制', () => copyText(ui.log))),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
+    card(sectionTitle('sliders', '背景色'),
+      h('div', {class: 'rows'}, Object.entries(THEMES).map(([key, label]) =>
+        h('button', {class: 'row choice' + (themeNow === key ? ' on' : ''), type: 'button', 'data-k': key,
+                     onclick: () => { applyTheme(key); saveSetting({theme: key}); }},
+          h('span', {class: 'swatch', style: 'background:' + THEME_META[key][1]}),
+          h('span', {class: 'grow'}, label), themeNow === key && icon('check', 'accent'))))),
     card(sectionTitle('power', 'sibootv ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),

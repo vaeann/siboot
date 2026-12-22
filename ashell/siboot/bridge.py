@@ -57,9 +57,11 @@ no runtime and the bridge does nothing. iOS keeps its system libraries in
 the shared cache, not as files: the runtime is opened, never looked for on
 disk (BariStore alpha.1 looked, so it never started).
 
-The page is light (its theme-color is #f7eef1), so the own view is light too:
-nothing dark shows before the page paints, and the status bar's letters
-stay dark."""
+The page's background is the theme picked in its settings (mist light by
+default), so the own view takes that colour and interface style too:
+nothing of another colour shows before the page paints, and the status
+bar's letters stay readable. A theme picked while the page is open
+recolours the page at once; the native side follows at the next open."""
 
 import ctypes
 import itertools
@@ -77,7 +79,11 @@ _id, _sel, _bool, _long, _ulong = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bo
 # outlives an update's restart (launcher.py lets siboot's own modules go).
 _kept = vars(ctypes).setdefault("_siboot_imps", [])
 _turn = ctypes.CFUNCTYPE(None, ctypes.c_void_p)         # dispatch_sync_f's work function (its context)
-LIGHT = 1               # UIUserInterfaceStyle.light: the page is light
+LIGHT = 1               # UIUserInterfaceStyle.light
+DARK = 2                # UIUserInterfaceStyle.dark
+# The page themes' backgrounds (web.html): name -> (style, red, green, blue).
+THEMES = {"mist": (LIGHT, 0xF7, 0xEE, 0xF1), "warm": (DARK, 0x24, 0x1A, 0x1E),
+          "cocoa": (DARK, 0x2A, 0x1E, 0x1A)}
 
 
 class Missing(Exception):
@@ -586,11 +592,13 @@ class Bridge:
             view = rt.send(vc, "view")
             if not view:
                 raise Missing("no view")
-            # The page's own light (#f7eef1): nothing dark shows before the page paints.
-            light = rt.send(colours, "colorWithRed:green:blue:alpha:",
-                            0xF7 / 255, 0xEE / 255, 0xF1 / 255, 1.0,
+            # The page theme's own background: nothing else shows before it paints.
+            from . import state
+            style, red, green, blue = THEMES.get(state.settings()["theme"], THEMES["mist"])
+            back = rt.send(colours, "colorWithRed:green:blue:alpha:",
+                           red / 255, green / 255, blue / 255, 1.0,
                            argtypes=[ctypes.c_double] * 4)
-            rt.send(view, "setBackgroundColor:", light, restype=None, argtypes=[_id])
+            rt.send(view, "setBackgroundColor:", back, restype=None, argtypes=[_id])
             rt.send(view, "addSubview:", wv, restype=None, argtypes=[_id])
             if not rt.responds(view, "keyboardLayoutGuide"):
                 raise Missing("no keyboard layout guide")
@@ -607,7 +615,7 @@ class Bridge:
                 rt.send(fix, "setActive:", True, restype=None, argtypes=[_id])
             rt.send(vc, "setModalPresentationStyle:", 0, restype=None, argtypes=[_long])      # full screen
             rt.send(vc, "setModalTransitionStyle:", 2, restype=None, argtypes=[_long])        # cross dissolve
-            rt.send(vc, "setOverrideUserInterfaceStyle:", LIGHT, restype=None, argtypes=[_long])
+            rt.send(vc, "setOverrideUserInterfaceStyle:", style, restype=None, argtypes=[_long])
             self._load(wv, url)
             where = identifier(scene)
             rt.send(root, "presentViewController:animated:completion:", vc, True, None, restype=None,
