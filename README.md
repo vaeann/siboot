@@ -7,7 +7,7 @@
 **终端里的 SideInstaller。直接在 iPhone 上侧载，无需电脑，无需证书。**
 
 [![安装](https://img.shields.io/badge/%E5%AE%89%E8%A3%85-siboot-2ea44f?style=for-the-badge)](#使用方法)
-[![版本](https://img.shields.io/badge/version-2.4.0--zh.1-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![版本](https://img.shields.io/badge/version-2.4.0--zh.2-2669ed?style=for-the-badge)](ashell#whats-been-tested)
 [![平台](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#要求)
 [![运行环境](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
@@ -44,7 +44,8 @@ siboot 是 SideInstaller 的安装引擎，做成一个小巧的程序，运行�
 这台 iPhone 上。无需电脑、无需企业证书、无需另一台设备，也不占免费账号的
 3 个应用名额。
 
-它不只是个引导安装器。siboot 会在 a-Shell 自己的浏览器里打开一个页面，
+它不只是个引导安装器。siboot 会在 a-Shell 里全屏打开一个页面（没有浏览器工具栏；
+全屏打不开时自动退回 a-Shell 自己的浏览器），
 界面和工具都照 SideInstaller 的样子：
 
 - **安装** SideInstaller、SideStore、LiveContainer + SideStore、Madeira、AltStore，

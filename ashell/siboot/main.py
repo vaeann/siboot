@@ -10,10 +10,12 @@
     siboot log         print the log
     siboot --version
 
-siboot runs in the a-Shell window it was started in and shows its page in
-that window's own browser (`internalbrowser`): a-Shell keeps running only
-while it's in front, or while a Picture in Picture it plays is shown
-(pairing), and Safari would leave it in the background with nothing playing.
+siboot runs in the a-Shell window it was started in and shows its page full
+screen over that window (bridge.py, BariStore's way), or, where the bridge
+cannot, in that window's own browser (`internalbrowser`) with its navigator
+bar hidden where that can be: a-Shell keeps running only while it's in
+front, or while a Picture in Picture it plays is shown (pairing), and
+Safari would leave it in the background with nothing playing.
 Typed in that window while it runs: `quit` quits, `log` prints the log,
 `refresh` refreshes; an empty line does nothing. `siboot` typed in another
 window finds the running one and shows its page there, and `siboot refresh`
@@ -485,6 +487,7 @@ def serve(saved, restarted, kept):
     window's lines come from one reader kept across builds (launcher.py): a
     reader of the build before would take a Return meant for this one."""
     from . import app as app_mod
+    from . import bridge as bridge_mod
     from . import web
     if not restarted:
         say(style(BOLD, "siboot %s" % VERSION))
@@ -499,18 +502,29 @@ def serve(saved, restarted, kept):
     app = app_mod.App()
     events = queue.Queue()
     app.on_updated = lambda: events.put("updated")
-    server = web.Web(app, port, running.key, lambda: events.put("quit"))
+    # The full-screen bridge (bridge.py); an update's last build may have
+    # handed its view over in `kept`, which this build then keeps.
+    bridge = bridge_mod.Bridge.make(own=kept.pop("own", None))
+    server = web.Web(app, port, running.key, lambda: events.put("quit"), bridge)
     try:
         server.start()
     except OSError as e:
+        bridge.stop(to_terminal=True)
         loopback(False)
         say("siboot 无法在端口 %d 上提供页面：%s" % (port, e))
         return 1
     running.save()
     threading.Thread(target=server.watch, daemon=True, name="watch").start()
     log("siboot %s %s（端口 %d）" % (VERSION, "已重新启动" if restarted else "正在启动", port))
+    if bridge.own is not None:
+        bridge.load(running.url())      # handed over at an update: the same view, this build's page
+    elif not bridge.present(running.url(), bridge_mod.context()):
+        # No own view: a-Shell's browser as before, its navigator bar hidden
+        # by the bridge as the page loads (web.py), where that can be.
+        if not restarted:
+            show_page(running.url())
+        bridge.start(running.url())
     if not restarted:
-        show_page(running.url())
         say(style(GREEN, "▶") + " " + style(BOLD, "siboot 在这个窗口里运行。"))
         say(style(DIM, "输入 quit 关闭它，输入 log 看"))
         say(style(DIM, "日志，输入 refresh 续签你的"))
@@ -550,6 +564,14 @@ def serve(saved, restarted, kept):
                 lines("siboot 在这里运行：输入 quit 关闭它，输入 log 打印日志，输入 refresh 续签你的应用。")
     except KeyboardInterrupt:
         event = "quit"
+    except BaseException:
+        bridge.stop(to_terminal=True)   # never leave the page over a-Shell with no siboot behind it
+        raise
+    if event == "updated":
+        bridge.stop(keep=True)
+        kept["own"] = bridge.hand_over()    # the next build keeps the view; None where there is none
+    else:
+        bridge.stop(to_terminal=True)
     server.stop()
     app.drop_session()
     loopback(False)

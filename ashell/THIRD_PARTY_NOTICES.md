@@ -41,6 +41,15 @@ with their tests in `tests/test_device.py` and `tests/test_siboot.py`.
 StikDebug's scripts (AGPL) are not copied: their behaviour is written again,
 as BariStore and iLoader X write it.
 
+The full-screen page (`siboot/bridge.py`, added in this Chinese fork's
+2.4.0-zh.2) is adapted from BariStore 1.5.0/1.5.1's `baristore/bridge.py`
+on its `main` branch, under the same MIT licence below (Copyright (c) 2026
+BariStore contributors): presenting the page in a web view of the program's
+own over a-Shell's root view controller, hiding a-Shell's navigator bar in
+the fallback, putting a-Shell back as the program quits, and handing the
+view to the next build at an update. BariStore's link catching, Home Screen
+icon, background task and iPad window handling are not taken.
+
 ```
 MIT License
 

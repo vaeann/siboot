@@ -1,5 +1,6 @@
-"""siboot's page, in a-Shell's own browser: siboot serves it on this iPhone's
-loopback and opens it there (main.py).
+"""siboot's page, full screen over a-Shell (bridge.py) or in a-Shell's own
+browser: siboot serves it on this iPhone's loopback and opens it there
+(main.py).
 
 The page reads siboot's state (`api/state`), sends what's tapped
 (`api/action`), uploads an IPA picked from Files (`api/upload`), and reads
@@ -201,6 +202,12 @@ class Handler(BaseHTTPRequestHandler):
         web = self.server.web
         app = web.app
         if route == "/":
+            # The page loads: in the fallback its web view is found now, so
+            # the navigator bar is hidden over it (bridge.py). Off the
+            # answer's thread: the bridge waits on a-Shell's main thread.
+            bridge = self.server.web.bridge
+            if bridge is not None and bridge.own is None:
+                threading.Thread(target=bridge.start, args=(web.url(),), daemon=True, name="bridge").start()
             return self._send(200, pkgutil.get_data(__package__, "web.html"), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
@@ -310,10 +317,14 @@ class Web:
 
     every, late = 3, 8      # watch: seconds between checks; a check this late means a-Shell was stopped
 
-    def __init__(self, app, port, key, on_quit):
+    def __init__(self, app, port, key, on_quit, bridge=None):
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
+        self.bridge = bridge
         self.server = None
         self.stopped = threading.Event()
+
+    def url(self):
+        return "http://127.0.0.1:%d/%s/" % (self.port, self.key)
 
     def start(self):
         """Raises OSError when the port can't be taken."""
@@ -395,7 +406,7 @@ def action(app, r, web):
     """What a tap on the page asks for. Long work runs as a task, and the page
     follows it in the state."""
     a = _s(r, "action")
-    if a not in ("answer", "check"):
+    if a not in ("answer", "check", "bridge_bar"):
         log("page: %s" % a)
     ok = {"ok": True}
     # `auto`: the page's own load as a tool's page opens, not a tap.
@@ -536,6 +547,11 @@ def action(app, r, web):
             log("loopback: %s saved for WireGuard" % os.path.basename(path))
             return {"ok": True, "message": "已保存到「文件」：我的 iPhone › %s › siboot › %s"
                                            % (ashell.app_name(), os.path.basename(path))}
+        if a == "bridge_bar":
+            # The page's size changed: SwiftUI may have shown the navigator
+            # bar again over a-Shell's browser (bridge.py's fallback).
+            bridge = web.bridge
+            return {"ok": True, "hidden": bool(bridge and bridge.hide_nav())}
         if a == "quit":
             log("quit from the page")
             threading.Thread(target=lambda: (time.sleep(0.3), web.quit()), daemon=True).start()

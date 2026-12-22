@@ -753,6 +753,15 @@ async function act(action, args, quiet) {
 }
 const answer = (id, value) => act('answer', {id, value});
 
+/** In a-Shell's own browser (the bridge's fallback), SwiftUI may show its
+ * navigator bar again when the page's size changes: siboot hides it again.
+ * In siboot's own full-screen view there is no bar; this does nothing. */
+let bridgeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(bridgeTimer);
+  bridgeTimer = setTimeout(() => act('bridge_bar', null, true), 250);
+});
+
 /** Picks what to install, shown at once; siboot's next state confirms it. */
 function choose(build, channel) {
   S.choice = {build, channel, version: null};
