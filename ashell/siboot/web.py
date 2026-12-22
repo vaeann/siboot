@@ -34,7 +34,6 @@ import binascii
 import json
 import os
 import pkgutil
-import plistlib
 import socket
 import threading
 import time
@@ -239,42 +238,6 @@ class Handler(BaseHTTPRequestHandler):
                                     lambda a: a.use_certificate(got[0], got[1])):
                 app.note_failure("certs", "使用 SideStore 的证书", app_mod.BUSY)
             return self._send(200, CERTIFICATE_PAGE % (ashell.app_name(), web.key), "text/html; charset=utf-8")
-        if route == "/sibootv.mobileconfig":
-            # The Home Screen icon (BariStore's way): a web-clip profile
-            # whose address is the ashell:// link that runs `sibootv`, so
-            # one tap on the Home Screen opens siboot V in a-Shell.
-            icon = pkgutil.get_data(__package__, "assets/SibootLogo.png")
-            profile = {
-                "PayloadType": "Configuration",
-                "PayloadVersion": 1,
-                "PayloadIdentifier": "vaeann.sibootv.home-screen",
-                "PayloadUUID": "7E4A2C10-9B3D-4F6A-A1C5-2D8E5B7F0A91",
-                "PayloadDisplayName": "siboot V",
-                "PayloadDescription": "把 siboot V 添加到主屏幕：点图标在 a-Shell 里打开 siboot V。",
-                "PayloadOrganization": "vaeann",
-                "PayloadRemovalDisallowed": False,
-                "PayloadContent": [{
-                    "PayloadType": "com.apple.webClip.managed",
-                    "PayloadVersion": 1,
-                    "PayloadIdentifier": "vaeann.sibootv.home-screen.clip",
-                    "PayloadUUID": "7E4A2C11-9B3D-4F6A-A1C5-2D8E5B7F0A91",
-                    "PayloadDisplayName": "siboot V",
-                    "Label": "siboot V",
-                    # Both apps answer `ashell://`, so iOS asks which one
-                    # every time; each app's own scheme opens it directly
-                    # (BariStore's home.py).
-                    "URL": ("ashellmini://sibootv" if ashell.app_name() == "a-Shell mini"
-                            else "ashellplus://sibootv"),
-                    "Icon": icon,
-                    "IsRemovable": True,
-                    "FullScreen": False,
-                    "Precomposed": True,
-                }],
-            }
-            return self._send(200, plistlib.dumps(profile),
-                              "application/x-apple-aspen-config",
-                              extra=[("Content-Disposition",
-                                      'attachment; filename="sibootv.mobileconfig"')])
         if route == "/api/state":
             return self._json(app.snapshot())
         if route == "/api/ping":
@@ -579,8 +542,17 @@ def action(app, r, web):
             app.mobile.close_note()
             return ok
         if a == "home_screen":
-            # Safari downloads the profile; iOS then offers it in Settings.
-            return {"ok": app.open_app(web.url() + "sibootv.mobileconfig")}
+            # The Shortcut way (Ann's pick over a profile): open Shortcuts
+            # so the user builds the one-action shortcut the page describes.
+            return {"ok": app.open_app("shortcuts://")}
+        if a == "save_icon":
+            # The Home Screen shortcut's icon, saved where Files shows it
+            # so it can be picked in Shortcuts' Add to Home Screen.
+            path = os.path.join(state.exports(), "siboot V 图标.png")
+            with open(path, "wb") as f:
+                f.write(pkgutil.get_data(__package__, "assets/SibootLogo.png"))
+            return {"ok": True, "message": "图标已保存到「文件」：我的 iPhone › %s › siboot"
+                                           % ashell.app_name()}
         if a == "update":
             return task("about", "正在检查更新", lambda x: x.update_siboot())
         if a == "open_url":

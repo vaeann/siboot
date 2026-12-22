@@ -7,7 +7,7 @@
 **终端里的 SideInstaller。直接在 iPhone 上侧载，无需电脑，无需证书。**
 
 [![安装](https://img.shields.io/badge/%E5%AE%89%E8%A3%85-siboot--V-2ea44f?style=for-the-badge)](#使用方法)
-[![版本](https://img.shields.io/badge/version-2.4.0(8)-c48b9a?style=for-the-badge)](ashell#whats-been-tested)
+[![版本](https://img.shields.io/badge/version-2.4.0(9)-c48b9a?style=for-the-badge)](ashell#whats-been-tested)
 [![平台](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#要求)
 [![运行环境](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
