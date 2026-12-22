@@ -260,7 +260,11 @@ class Handler(BaseHTTPRequestHandler):
                     "PayloadUUID": "7E4A2C11-9B3D-4F6A-A1C5-2D8E5B7F0A91",
                     "PayloadDisplayName": "siboot V",
                     "Label": "siboot V",
-                    "URL": "ashell://sibootv",
+                    # Both apps answer `ashell://`, so iOS asks which one
+                    # every time; each app's own scheme opens it directly
+                    # (BariStore's home.py).
+                    "URL": ("ashellmini://sibootv" if ashell.app_name() == "a-Shell mini"
+                            else "ashellplus://sibootv"),
                     "Icon": icon,
                     "IsRemovable": True,
                     "FullScreen": False,
