@@ -6,8 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f7eef1">
-<link rel="icon" href="assets/SibootLogo.png">
-<link rel="apple-touch-icon" href="assets/SibootLogo.png">
+<link rel="icon" href="assets/SibootLogo.png?v=5">
+<link rel="apple-touch-icon" href="assets/SibootLogo.png?v=5">
 <title>siboot V</title>
 <!--
   siboot's app, served by siboot itself on this iPhone's loopback (web.py)
@@ -509,7 +509,7 @@ function dotLine(text, tone) {
 
 function brand(art, title, accessory, subtitle) {
   return h('header', {class: 'brand'},
-    h('img', {class: 'tile', src: art.includes('/') ? art : 'assets/' + art + '.png', alt: '', width: 72, height: 72}),
+    h('img', {class: 'tile', src: art.includes('/') ? art : 'assets/' + art + '.png?v=5', alt: '', width: 72, height: 72}),
     h('div', {class: 'titles'}, h('h1', null, title), subtitle && h('p', {class: 'sub'}, subtitle), accessory));
 }
 
@@ -727,7 +727,7 @@ const APP = () => (S && S.app_name) || 'a-Shell';
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
 const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
-const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png';
+const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png?v=5';
 
 
 // ---------------------------------------------------------------- theme
@@ -860,7 +860,7 @@ const pipCv = document.getElementById('pipcv'), pipCtx = pipCv.getContext('2d'),
 let pipWanted = '', pipSince = 0, pipWentHidden = false, pipShown = false, pipSeen = false;
 pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not played
 const pipLogo = new Image();
-pipLogo.src = 'assets/SibootLogo.png';
+pipLogo.src = 'assets/SibootLogo.png?v=5';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
 const PIP = {mist: {top: '#f9e3ea', page: '#f7eef1', glow: '232,162,180', text: '#33222a', soft: 'rgba(80,52,62,.72)', good: '#178a54', bad: '#cf2e35'},
              warm: {top: '#32242a', page: '#241a1e', glow: '196,106,132', text: '#fbf3f6', soft: 'rgba(245,226,233,.68)', good: '#3ecf8e', bad: '#ff6b6b'},
@@ -1430,7 +1430,7 @@ function myAppsBody() {
 
 function toolGrid() {
   return h('div', {class: 'grid'}, TOOLS.map((t, i) => h('button', {class: 'tool-tile', type: 'button', style: '--t:' + i,
-    onclick: () => go('tools/' + t.id)}, h('img', {src: 'assets/' + t.art + '.png', alt: ''}), h('span', null, t.title),
+    onclick: () => go('tools/' + t.id)}, h('img', {src: 'assets/' + t.art + '.png?v=5', alt: ''}), h('span', null, t.title),
     t.id === 'sources' && S.updates.length > 0 && h('span', {class: 'count', 'aria-label': S.updates.length + ' updates'}, S.updates.length))));
 }
 
@@ -1704,8 +1704,8 @@ function sourcesBody() {
 
 function remoteIcon(url, big) {
   const ok = typeof url === 'string' && url.startsWith('https://');
-  return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : 'assets/DownloadsLogo.png', alt: '', loading: 'lazy',
-                   referrerpolicy: 'no-referrer', onerror: e => { e.target.src = 'assets/DownloadsLogo.png'; }});
+  return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : 'assets/DownloadsLogo.png?v=5', alt: '', loading: 'lazy',
+                   referrerpolicy: 'no-referrer', onerror: e => { e.target.src = 'assets/DownloadsLogo.png?v=5'; }});
 }
 
 function sourceAppHeader(key) {
@@ -1923,7 +1923,7 @@ async function saveFile(f) {
 
 function popup({art, icon: ic, tone, title, body, actions}) {
   return h('div', {class: 'popup'},
-    h('div', {class: 'head'}, art && h('img', {src: art.includes('/') ? art : 'assets/' + art + '.png', alt: ''}),
+    h('div', {class: 'head'}, art && h('img', {src: art.includes('/') ? art : 'assets/' + art + '.png?v=5', alt: ''}),
       ic && icon(ic, tone || 'accent'), h('h2', null, title)),
     body, h('div', {class: 'actions'}, actions));
 }
