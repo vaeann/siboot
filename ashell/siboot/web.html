@@ -734,6 +734,9 @@ const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png?v=5';
 
 const THEMES = {warm: '暖灰粉', mist: '雾粉', cocoa: '可可奶茶粉'};
 const THEME_META = {warm: ['dark', '#241a1e'], mist: ['light', '#f7eef1'], cocoa: ['dark', '#2a1e1a']};
+const THEME_SWATCH = {warm: 'linear-gradient(135deg, #e8a2b4 50%, #32242a 50%)',
+                      mist: 'linear-gradient(135deg, #c2567a 50%, #f7eef1 50%)',
+                      cocoa: 'linear-gradient(135deg, #eda27e 50%, #3a2a24 50%)'};
 let themeNow = THEMES[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : 'mist';
 function applyTheme(name) {
   themeNow = THEMES[name] ? name : 'mist';
@@ -1150,9 +1153,16 @@ function autoload(r) {
   if (r === 'tools/entitlements') load('app_ids', S.app_ids == null && a.email);
 }
 
+function exitPopup() {
+  localPopup({title: '要退出 siboot V 吗？', ok: '退出', danger: true,
+    message: '在 ' + APP() + ' 中输入 sibootv 即可重新打开。',
+    onok: async () => { quit = true; await act('quit'); }});
+}
+
 function topBar(backLabel, backRoute) {
   return h('div', {class: 'topbar'},
-    backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel) : h('span'),
+    backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel)
+              : h('button', {class: 'round', type: 'button', 'aria-label': '退出', onclick: exitPopup}, icon('close')),
     h('button', {class: 'round', type: 'button', 'aria-label': '设置', onclick: openSettings}, icon('gear')));
 }
 
@@ -1754,7 +1764,7 @@ function aboutBody() {
       meta('siboot V 是 vaeann 维护的非官方简体中文版，V 取自 vaeann；原作是 FrizzleM 的 siboot。' +
            '与原版的区别：全中文界面、全屏显示（无 a-Shell 工具栏），启动命令为 sibootv，' +
            '安装与更新走 vaeann 的仓库；其中 SideStore 与 LiveContainer 是 vaeann 的优化版。')),
-    card(sectionTitle('about', 'sibootv ' + S.version), taskBox('about'),
+    card(sectionTitle('about', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'}, secondary('检查更新', () => act('update'), {icon: 'refresh', disabled: busy()}))),
     card(sectionTitle('heart', '特别感谢'), h('div', {class: 'rows'},
       credit('FrizzleM', '原作 siboot 与 SideInstaller', 'https://github.com/FrizzleM/siboot'),
@@ -1868,14 +1878,12 @@ function settingsBody() {
       h('div', {class: 'rows'}, Object.entries(THEMES).map(([key, label]) =>
         h('button', {class: 'row choice' + (themeNow === key ? ' on' : ''), type: 'button', 'data-k': key,
                      onclick: () => { applyTheme(key); saveSetting({theme: key}); }},
-          h('span', {class: 'swatch', style: 'background:' + THEME_META[key][1]}),
+          h('span', {class: 'swatch', style: 'background:' + THEME_SWATCH[key]}),
           h('span', {class: 'grow'}, label), themeNow === key && icon('check', 'accent'))))),
-    card(sectionTitle('power', 'sibootv ' + S.version), taskBox('about'),
+    card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
-        secondary('退出 siboot V', () => localPopup({title: '要退出 siboot V 吗？', ok: '退出', danger: true,
-          message: '在 ' + APP() + ' 中输入 sibootv 即可重新打开。',
-          onok: async () => { quit = true; await act('quit'); }}), {danger: true}))),
+        secondary('退出 siboot V', exitPopup, {danger: true}))),
   ];
 }
 

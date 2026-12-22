@@ -249,7 +249,7 @@ def main(argv, restarted=False, kept=None):
     leave_group_folder()
     command = argv[0] if argv else None
     if command in ("--version", "-V"):
-        say("sibootv %s" % VERSION)
+        say("siboot V %s" % VERSION)
         return 0
     lc = argv[1:2] == ["lc"]
     known = {None: 1, "update": 1, "log": 1, "refresh": 2, "openjit": 4 if lc else 3}
@@ -292,7 +292,7 @@ def update():
         say(style(RED, "! %s" % e))
         return 1
     if version is None:
-        say("sibootv %s 已是最新版。" % VERSION)
+        say("siboot V %s 已是最新版。" % VERSION)
     else:
         say(style(GREEN, "✓") + " " + style(BOLD, "已更新到 %s。" % version))
         say("输入 sibootv 打开它。")
@@ -406,7 +406,7 @@ def run_here(tool, title, job, failing, wait=lambda: None):
 
 def refresh_here(only):
     """`sibootv refresh` with no siboot running: refreshed in this window."""
-    log("sibootv %s 正在续签 %s（无页面）" % (VERSION, only or "全部应用"))
+    log("siboot V %s 正在续签 %s（无页面）" % (VERSION, only or "全部应用"))
     return run_here("apps", "正在续签", lambda x: x.refresh(only), FAILING)
 
 
@@ -434,7 +434,7 @@ def open_jit(name, script, there):
     if there:
         return run_there(there, {"action": "jit", "bundle_id": bundle_id, "name": shown, "script": script or ""},
                          failing)
-    log("sibootv %s 正在用 JIT 打开 %s（无页面）" % (VERSION, bundle_id))
+    log("siboot V %s 正在用 JIT 打开 %s（无页面）" % (VERSION, bundle_id))
     return run_here("jit", "%s 的 JIT" % shown, lambda x: x.enable_jit(bundle_id, shown, script), failing,
                     _serving_ends)
 
@@ -454,7 +454,7 @@ def open_jit_lc(bundle_id, script, there):
     if there:
         return run_there(there, {"action": "jit", "lc": True, "bundle_id": bundle_id, "name": shown,
                                  "script": script or ""}, failing)
-    log("sibootv %s 正在用 JIT 打开 LiveContainer 里的 %s（无页面）" % (VERSION, bundle_id))
+    log("siboot V %s 正在用 JIT 打开 LiveContainer 里的 %s（无页面）" % (VERSION, bundle_id))
     return run_here("jit", "%s 的 JIT" % shown, lambda x: x.enable_jit_lc(bundle_id, script), failing,
                     _serving_ends)
 
@@ -490,7 +490,7 @@ def serve(saved, restarted, kept):
     from . import bridge as bridge_mod
     from . import web
     if not restarted:
-        say(style(BOLD, "sibootv %s" % VERSION))
+        say(style(BOLD, "siboot V %s" % VERSION))
         say(style(DIM, "vaeann 的中文版 · 原作 FrizzleM"))
         say()
         first_start()
@@ -515,7 +515,7 @@ def serve(saved, restarted, kept):
         return 1
     running.save()
     threading.Thread(target=server.watch, daemon=True, name="watch").start()
-    log("sibootv %s %s（端口 %d）" % (VERSION, "已重新启动" if restarted else "正在启动", port))
+    log("siboot V %s %s（端口 %d）" % (VERSION, "已重新启动" if restarted else "正在启动", port))
     if bridge.own is not None:
         bridge.load(running.url())      # handed over at an update: the same view, this build's page
     elif not bridge.present(running.url(), bridge_mod.context()):

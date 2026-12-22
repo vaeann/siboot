@@ -1466,7 +1466,7 @@ class App:
         if cert is None:
             raise Failure("siboot V 在这个 Apple ID 下还没有证书：先安装一个应用，就会生成证书。")
         data = p12.pkcs12(cert.der, cert.key, password, "siboot")
-        return {"name": "sibootv %s.p12" % team.id, "data": base64.b64encode(data).decode(),
+        return {"name": "siboot V %s.p12" % team.id, "data": base64.b64encode(data).decode(),
                 "type": "application/x-pkcs12"}
 
     def _pairing_targets(self, s):
@@ -1843,7 +1843,7 @@ class App:
         from . import update
         version = update.run(self.status)
         if version is None:
-            return "sibootv %s 已是最新版。" % VERSION
+            return "siboot V %s 已是最新版。" % VERSION
 
         def restart():
             time.sleep(1.5)     # time for the page to see the task's end
