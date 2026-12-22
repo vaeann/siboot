@@ -714,7 +714,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', settings: false, picker: false, advanced: false,
+  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false,
@@ -1096,23 +1096,23 @@ function render() {
   const jobs = [];
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
-    fill('top', 'top', topBar);
+    fill('top', J(['top', busy()]), topBar);
     fill('header', J([S.device, S.run.running]), installHeader);
     fill('app', J([S.choice, S.builds, S.custom, S.run.running, taskFor('install'), ui.picker, ui.upload, busy()]), appCard);
-    fill('req', J([S.device.vpn, S.device.paired, S.self_pair, S.lockdown_works, S.run.running, busy()]), requirement);
+    fill('req', J([S.device.vpn, S.device.paired, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r === 'myapps') {
-    fill('top', 'top', topBar);
+    fill('top', J(['top', busy()]), topBar);
     fill('header', J(myApps()), myAppsHeader);
     fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
   } else if (r === 'tools') {
-    fill('top', 'top', topBar);
+    fill('top', J(['top', busy()]), topBar);
     fill('title', 'title', () => h('h1', {class: 'page-title'}, '工具'));
     fill('grid', J([S.updates.length]), toolGrid);
   } else if (r === 'about') {
-    fill('top', 'top', topBar);
+    fill('top', J(['top', busy()]), topBar);
     fill('header', 'header', () => brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'));
     fill('body', J([S.version, taskFor('about'), busy()]), aboutBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
@@ -1126,7 +1126,7 @@ function render() {
     fill('top', 'back', () => topBar('工具', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.installed, S.sources,
-                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, [...ui.caps]]), TOOL_BODIES[tool.id]);
+                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, ui.importing, [...ui.caps]]), TOOL_BODIES[tool.id]);
   }
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
   if (dirty.length) {
@@ -1162,7 +1162,7 @@ function exitPopup() {
 function topBar(backLabel, backRoute) {
   return h('div', {class: 'topbar'},
     backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel)
-              : h('button', {class: 'round', type: 'button', 'aria-label': '退出', onclick: exitPopup}, icon('power')),
+              : h('button', {class: 'round', type: 'button', 'aria-label': '退出', disabled: busy(), onclick: exitPopup}, icon('power')),
     h('button', {class: 'round', type: 'button', 'aria-label': '设置', onclick: openSettings}, icon('gear')));
 }
 
@@ -1546,6 +1546,7 @@ function importPairing(file) {
   if (busy()) return toast('siboot V 正忙。', true);
   if (file.size > 1 << 20) return toast(file.name + ' 不是配对文件。', true);
   ui.importing = true;
+  render();
   const reader = new FileReader();
   reader.onload = async () => {
     const j = await act('import_pairing', {name: file.name, data: String(reader.result).split(',')[1] || ''});
@@ -1553,7 +1554,7 @@ function importPairing(file) {
     if (j.ok) toast(j.message);
     render();
   };
-  reader.onerror = () => { ui.importing = false; toast('无法读取 ' + file.name + '。', true); };
+  reader.onerror = () => { ui.importing = false; render(); toast('无法读取 ' + file.name + '。', true); };
   reader.readAsDataURL(file);
 }
 
@@ -1811,7 +1812,8 @@ function drawSheet() {
   }
   const wg = S.loopback.wireguard;
   const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
-                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]);
+                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error,
+                             ui.homeHelp, (S.settings || {}).theme]);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
     patch(el._body, sig, settingsBody);
@@ -1883,11 +1885,11 @@ function settingsBody() {
     card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
-        primary('添加到主屏幕', () => { ui.homeHelp = !ui.homeHelp; render(); }),
+        secondary('添加到主屏幕', () => { ui.homeHelp = !ui.homeHelp; render(); }),
         ui.homeHelp && h('div', {class: 'rows'},
           h('div', {class: 'row'}, h('img', {class: 'appicon', src: 'assets/SibootLogo.png?v=5', alt: ''}),
             h('div', {class: 'grow text'}, h('div', {class: 'strong'}, '用快捷指令添加到主屏幕'),
-              meta('1. 点「保存图标」，图标存到「文件」。2. 打开快捷指令，新建快捷指令，添加操作「执行命令」（a-Shell mini 的），命令填 sibootv，「打开应用」选是。3. 命名 siboot V，点 ⓘ › 添加到主屏幕，图标选刚保存的那张。之后点主屏幕图标即可打开 siboot V。'))),
+              meta('1. 点「保存图标」，图标存到「文件」。2. 打开快捷指令，新建快捷指令，添加操作「执行命令」（' + APP() + ' 的），命令填 sibootv，「打开应用」选是。3. 命名 siboot V，点 ⓘ › 添加到主屏幕，图标选刚保存的那张。之后点主屏幕图标即可打开 siboot V。'))),
           h('div', {class: 'btns'},
             secondary('保存图标', async () => { const j = await act('save_icon'); if (j.message) toast(j.message, !j.ok); }),
             secondary('打开快捷指令', () => act('home_screen')))),
