@@ -673,6 +673,10 @@ class Tunnel:
 
 class Session:
     def __init__(self, record, where):
+        # Direct (no loopback): (record, LockdownAt) for the classic
+        # lockdown services an install uses (services.install_direct);
+        # None on both loopback routes.
+        self.direct = (record, where) if isinstance(where, LockdownAt) and where.source else None
         self.tunnel = Tunnel(record, where)
         # On the lockdown route lockdownd's heartbeat is answered already, and
         # another (JIT's, over RSD) would end it (SideInstaller's

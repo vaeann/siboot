@@ -27,8 +27,11 @@ pymobiledevice3's TLS settings.
   2026-12-24, Wi-Fi and bridge100, with and without Surge). The
   RemotePairing service refuses the same trick on every port tried, so
   only this lockdown route goes direct, and only with a lockdown record.
-  StartSession, TLS and the service ports direct are not yet proven on a
-  device; any failure falls back to the loopback routes."""
+  StartSession, TLS, CoreDeviceProxy and the RSD services direct are
+  proven on a device (2026-12-24); the tunnel's AFC upload is not -- it
+  went unanswered -- so a direct install uses the classic services
+  instead (services.install_direct). A direct tunnel that doesn't open
+  falls back to the loopback routes."""
 
 import os
 import plistlib

@@ -361,9 +361,15 @@ def signed_path():
 
 
 def install(session, prepared, status):
-    """Installs the signed IPA, and removes it."""
+    """Installs the signed IPA, and removes it. A direct session installs
+    through the classic lockdown services (services.install_direct); the
+    loopback routes install through the tunnel, as before."""
     try:
-        services.install(session, prepared.ipa, status)
+        direct = getattr(session, "direct", None)
+        if direct is not None:
+            services.install_direct(direct, prepared.ipa, status)
+        else:
+            services.install(session, prepared.ipa, status)
     except (services.ServiceError, OSError, Exception) as e:
         m = str(e).lower()
         if "maximum number of installed apps" in m or "maximum number of apps for free" in m:

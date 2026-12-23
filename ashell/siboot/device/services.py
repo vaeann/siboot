@@ -4,11 +4,13 @@ installation_proxy, house_arrest, misagent, heartbeat and lockdown GetValue."""
 
 import os
 import plistlib
+import socket
 import struct
 import time
 import uuid
 
 from ..log import line as log
+from . import lockdown
 
 LOCKDOWN = ("com.apple.mobile.lockdown.remote.trusted", "com.apple.mobile.lockdown.remote.untrusted")
 AFC = ("com.apple.afc.shim.remote",)
@@ -184,7 +186,7 @@ class Afc:
     def _fclose(self, handle):
         self._op(OP_CLOSE, struct.pack("<Q", handle))
 
-    def write_file(self, path, f, total, progress=lambda done, total: None):
+    def write_file(self, path, f, total, progress=lambda done, total: None, chunk_size=1 << 20):
         """Writes `total` bytes from the file object `f` to `path`, 1 MiB per
         write, as libimobiledevice's afcclient and idevice use (each write is
         a round trip to the device)."""
@@ -192,7 +194,7 @@ class Afc:
         sent = 0
         try:
             while True:
-                chunk = f.read(1 << 20)
+                chunk = f.read(chunk_size)
                 if not chunk:
                     break
                 self._op(OP_WRITE, struct.pack("<Q", handle), chunk)
@@ -268,6 +270,141 @@ def install(session, ipa, progress):
                 afc.close()
         except Exception:
             pass
+
+
+class _ClassicConn:
+    """A classic lockdown service's socket (in TLS when lockdownd said so)
+    with the read_exact/write_all/close ServiceConn and Afc already speak
+    to the tunnel's TCP connections."""
+
+    def __init__(self, client, name):
+        sock, tls = client.dial_service(name)
+        conn = lockdown.Conn(sock)
+        try:
+            if tls:
+                conn.tls(client.ctx)
+        except BaseException:
+            conn.close()
+            raise
+        self.sock = conn.sock
+
+    def write_all(self, data, timeout=120):
+        self.sock.settimeout(timeout)
+        try:
+            self.sock.sendall(data)
+        except socket.timeout as e:
+            raise TimeoutError("设备没有接收数据") from e
+
+    def read_exact(self, n, timeout=60):
+        self.sock.settimeout(timeout)
+        buf = bytearray()
+        while len(buf) < n:
+            try:
+                chunk = self.sock.recv(n - len(buf))
+            except socket.timeout as e:
+                raise TimeoutError("the device did not answer in time") from e
+            if not chunk:
+                raise EOFError("连接已关闭")
+            buf += chunk
+        return bytes(buf)
+
+    def close(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def install_direct(direct, ipa, progress):
+    """Installs the IPA at `ipa` on a direct session (`Session.direct`:
+    (record, LockdownAt with a source)) through the classic lockdown
+    services, as libimobiledevice and AltServer install: a fresh lockdown
+    session, com.apple.afc dialled direct to upload to /PublicStaging, then
+    com.apple.mobile.installation_proxy dialled direct to install it. The
+    tunnel carries small reads direct, but its AFC upload went unanswered
+    on a device (2026-12-24), so the package does not go through it; a
+    failure here says which step it stopped at and does not fall back to
+    the tunnel. The heartbeat is the tunnel's own, shared (`acquire`), so
+    this session starts no second one over it."""
+    record, where = direct
+    # Classic AFC paths are relative to its root (libimobiledevice,
+    # AltServer), unlike the tunnel shim's "/PublicStaging/…".
+    remote = "PublicStaging/siboot-%s.ipa" % uuid.uuid4().hex[:12]
+    size = os.path.getsize(ipa)
+    step = "打开 lockdown 会话"
+    client = beat = None
+    try:
+        log("安装：直连经典服务，先打开 lockdown 会话（源地址 %s %s）" % where.source)
+        client = lockdown.Client.open(where.host, where.port, record.lockdown, where.source)
+        beat = lockdown.acquire(client)
+        step = "开传文件服务"
+        log("安装：开传文件服务（com.apple.afc）")
+        afc = Afc(ServiceConn(_ClassicConn(client, "com.apple.afc")))
+        try:
+            step = "建暂存目录"
+            try:
+                afc.mkdir("PublicStaging")
+            except ServiceError:
+                pass
+            step = "上传 IPA"
+            started = time.monotonic()
+            log("安装：开始上传 IPA（%.1f MB）" % (size / 1e6))
+            with open(ipa, "rb") as f:
+                # 256 KiB a write: progress moves sooner and a stuck write
+                # is a smaller one; a local upload barely notices the
+                # extra round trips.
+                afc.write_file(remote, f, size,
+                               lambda done, total: progress("正在上传", done * 100 // max(total, 1)),
+                               chunk_size=256 * 1024)
+        finally:
+            afc.close()
+        secs = max(time.monotonic() - started, 0.001)
+        log("安装：上传完成（%.1f MB，用时 %.1f 秒，%.1f MB/s）" % (size / 1e6, secs, size / 1e6 / secs))
+        step = "开安装服务"
+        log("安装：开安装服务（com.apple.mobile.installation_proxy）")
+        s = ServiceConn(_ClassicConn(client, "com.apple.mobile.installation_proxy"))
+        try:
+            step = "下安装指令"
+            s.send({"Command": "Install", "ClientOptions": {"PackageType": "Developer"}, "PackagePath": remote})
+            step = "等安装完成"
+            shown = None
+            while True:
+                reply = s.recv(timeout=300)
+                if "Error" in reply:
+                    raise ServiceError("安装失败：%s %s" % (reply.get("Error") or "错误",
+                                                           reply.get("ErrorDescription") or ""))
+                status = reply.get("Status") or ""
+                if status == "Complete":
+                    log("安装：直连经典服务安装完成")
+                    return
+                pct = reply.get("PercentComplete")
+                pct = pct if isinstance(pct, int) else 0
+                progress(status, pct)
+                mark = (status, pct // 10)
+                if mark != shown:
+                    shown = mark
+                    log("安装：%s %d%%" % (status or "正在安装", pct))
+        finally:
+            s.close()
+    except Exception as e:
+        log("安装：直连经典服务失败，卡在%s：%s" % (step, e or type(e).__name__))
+        raise ServiceError("直连安装卡在%s：%s" % (step, e or type(e).__name__)) from e
+    finally:
+        if client is not None:
+            try:
+                afc = Afc(ServiceConn(_ClassicConn(client, "com.apple.afc")))
+                try:
+                    afc.remove(remote)
+                finally:
+                    afc.close()
+            except Exception:
+                pass
+            client.close()
+        lockdown.release(beat)
 
 
 def uninstall(session, bundle_id):
