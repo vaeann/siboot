@@ -105,17 +105,21 @@ def override_endpoint():
 
 # Where lockdownd answers, for the lockdown route (a pairing file with a
 # lockdown record): `Tunnel` takes it in place of the RemotePairing
-# service's (host, port).
-LockdownAt = collections.namedtuple("LockdownAt", "host port")
+# service's (host, port). `source` (interface, IPv4) is a direct attempt
+# (lockdown.direct_socket); None is through the loopback.
+LockdownAt = collections.namedtuple("LockdownAt", "host port source", defaults=[None])
 
 
-def lockdown_endpoint():
-    """lockdownd through the loopback, 10.7.0.1:62078 (its port is fixed);
-    SIBOOT_LOCKDOWN=host:port points at a mock in tests."""
+def lockdown_endpoint(source=None):
+    """lockdownd direct from `source`, else through the loopback,
+    10.7.0.1:62078 (its port is fixed); SIBOOT_LOCKDOWN=host:port points
+    at a mock in tests, direct or not."""
     v = os.environ.get("SIBOOT_LOCKDOWN", "")
     host, _, port = v.rpartition(":")
     if host and port.isdigit():
         return LockdownAt(host, int(port))
+    if source:
+        return LockdownAt(source[1], lockdown.PORT, source)
     return LockdownAt(LOOPBACK, lockdown.PORT)
 
 
@@ -492,27 +496,41 @@ class Tunnel:
         if record.lockdown is None:
             raise OpenError("这份配对没有 lockdown 记录")
         try:
-            stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown)
+            stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown,
+                                                                where.source)
         except lockdown.NotPaired as e:
             log("device: %s" % e)
             raise NotPaired()
         except lockdown.HungUp as e:
             log("device: %s" % e)
+            if where.source:
+                # Direct, not the loopback hang-up LOCKDOWN_CLOSED names:
+                # app.py falls back to the loopback routes on any OpenError.
+                raise OpenError("直连 lockdownd 时连接被挂断：%s" % e)
             raise LockdownClosed(LOCKDOWN_CLOSED)
         except lockdown.Refused as e:
             log("device: %s" % e)
+            if where.source:
+                raise OpenError("直连 lockdownd 被拒绝：%s" % e)
             links = netinfo.links()
             if links.mobile_only:
                 log("device: on mobile data, not Wi-Fi (%s)" % links.summary())
                 raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (where.host, where.port))
             raise OpenError(LOCKDOWN_REFUSED % e)
         except socket.timeout:
+            if where.source:
+                raise OpenError("直连 lockdownd 超时")
             raise NoRoute(NO_ROUTE)
         except (lockdown.LockdownError, OSError) as e:
             raise OpenError("lockdown：%s" % e)
         self.sock = stream.sock
-        log("device: CoreDeviceProxy up through lockdownd (%s)" % ("TLS" if isinstance(stream, lockdown.TlsStream)
-                                                                    else "plain"))
+        if where.source:
+            log("设备：免回环直连已打开（源地址 %s %s，%s）" % (where.source[0], where.source[1],
+                                                                "TLS" if isinstance(stream, lockdown.TlsStream)
+                                                                else "明文"))
+        else:
+            log("device: CoreDeviceProxy up through lockdownd (%s)" % ("TLS" if isinstance(stream, lockdown.TlsStream)
+                                                                        else "plain"))
         return stream, stream
 
     def _open_rppairing(self, record, where):

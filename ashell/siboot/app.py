@@ -602,6 +602,86 @@ class App:
             return
         self.wait_for_loopback(self.mobile.action().cancelled)
 
+    # ------------------------------------------------------------ direct
+
+    def _direct_state(self, record):
+        """(Links, sources) when a direct lockdown attempt is worth making
+        (a lockdown record, the network readable), else None: no lockdown
+        record, a mock device, or ifconfig saying nothing all keep the
+        loopback behaviour exactly as it was."""
+        if record is None or record.lockdown is None or session_mod.override_endpoint():
+            return None
+        links, sources = netinfo.direct_state()
+        return (links, sources) if links.known else None
+
+    def _try_direct(self, record, source):
+        """One direct tunnel from `source` (interface, IPv4), or None when
+        it didn't open: the caller falls back to the loopback routes."""
+        self.check_cancel()
+        log("设备：尝试免回环直连（源地址 %s %s）" % source)
+        try:
+            return _bounded(lambda: session_mod.Session(record, session_mod.lockdown_endpoint(source)),
+                            60, "直连 lockdownd 没有应答")
+        except session_mod.OpenError as e:
+            log("设备：免回环直连没打开（%s %s：%s）；退回回环路线" % (source[0], source[1], e))
+            return None
+
+    def _wait_hotspot(self):
+        """On mobile data alone with no hotspot bridge yet: the popup that
+        has the user wake it by hand (Settings › Personal Hotspot, "Allow
+        Others to Join" off and on again), waiting as long as it takes --
+        bridge100 appearing, or Wi-Fi coming on, closes it by itself.
+        Returns the source to dial from, or None when its Cancel was
+        tapped: the loopback routes then, as if direct hadn't been tried.
+        Cancelling the whole run still raises Cancelled."""
+        log("设备：纯蜂窝且个人热点网桥不在；显示开关热点提醒")
+        found = []
+
+        def poll():
+            links, sources = netinfo.direct_state()
+            if sources:
+                found.append(sources[0])
+                log("设备：%s %s 已出现，继续免回环直连" % sources[0])
+                return True
+            return "正在等待个人热点…"
+
+        try:
+            self.hold(dict(stage="hotspot", title="开关一次个人热点",
+                           message="纯蜂窝下免回环直连需要个人热点的网桥，它现在不在。",
+                           steps=["打开「设置 › 个人热点」。",
+                                  "把「允许其他人加入」关掉，再打开。",
+                                  "回到 %s。siboot V 会自己继续，不用赶。" % ashell.app_name()],
+                           notes=["不想开关的话点「取消」，siboot V 会退回回环流程。"]),
+                      poll, self.mobile.action().cancelled, every=1.0)
+        except Cancelled:
+            if self.stopped():
+                raise
+            log("设备：开关热点提醒被取消；退回回环路线")
+            return None
+        return found[0] if found else None
+
+    def _dial_direct(self, record):
+        """A tunnel direct to lockdownd (lockdown.direct_socket), or None
+        to fall back to the loopback routes in `_dial`: no lockdown record,
+        Airplane Mode, no source and not mobile data alone, a quiet load,
+        the hotspot popup cancelled, or the direct attempt itself failing.
+        On mobile data alone with no bridge yet, what the user started is
+        first asked to wake the hotspot (`_wait_hotspot`)."""
+        state = self._direct_state(record)
+        if state is None:
+            return None
+        links, sources = state
+        if links.offline:
+            return None
+        if not sources and links.mobile_only and self.mobile.can_ask():
+            source = self._wait_hotspot()
+            sources = [source] if source else []
+        for source in sources:
+            s = self._try_direct(record, source)
+            if s is not None:
+                return s
+        return None
+
     def device(self):
         """A live session (reused while it answers), or why there's none. On
         mobile data alone, a new one asks for Mobile Data Mode first."""
@@ -655,7 +735,12 @@ class App:
         first (`mobile.prepare`), and once more when mobile data came back
         between the route check and the dial. `kept`: the tunnel kept from
         Airplane Mode has closed. A JIT session's own tunnel is dialled the
-        same way (jit.enable)."""
+        same way (jit.enable). A lockdown record first tries direct,
+        without the loopback at all (`_dial_direct`); only its failure
+        comes here."""
+        s = self._dial_direct(record)
+        if s is not None:
+            return s
         for attempt in (1, 2):
             self.ensure_loopback()
             self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
@@ -1093,7 +1178,11 @@ class App:
         self.set_step("network", ACTIVE)
         self.status("正在检查 Wi-Fi 和回环")
         asked, early = False, None
-        while True:
+        # A lockdown record that can dial direct (a source now, or mobile
+        # data alone, where step 3 asks for the hotspot) needs no loopback:
+        # skip the check, and `_dial` falls back to it if direct fails.
+        direct = self._direct_state(flow.load_record())
+        while not (direct and (direct[1] or direct[0].mobile_only) and not direct[0].offline):
             why = self.note_route(session_mod.route())
             # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
             if why is None or why == session_mod.MOBILE_DATA:

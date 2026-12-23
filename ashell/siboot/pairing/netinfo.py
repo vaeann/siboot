@@ -226,3 +226,29 @@ def links_of(text):
 
 def links():
     return links_of(run_ifconfig()[0])
+
+
+def direct_sources_of(text, route=None):
+    """[(interface, IPv4)] a direct lockdown connection can be sourced from
+    (device/lockdown.py `direct_socket`), likeliest first: Wi-Fi (`_lan`),
+    then the Personal Hotspot bridge `bridge100` (172.20.10.1), which iOS
+    only creates once the hotspot has been woken -- the "Allow Others to
+    Join" switch being on is not enough on its own (Ann's iPhone, iOS
+    27.0.1, 2026-12-24: no bridge100 until the switch was turned off and
+    on again)."""
+    ifaces = parse_ifconfig(text)
+    out = []
+    lan = _lan(ifaces, route)
+    if lan:
+        out.append((lan[0]["name"], lan[1]["addr"]))
+    for i in ifaces:
+        if i["name"] == "bridge100" and "UP" in i["flags"]:
+            out += [(i["name"], e["addr"]) for e in i["inet"] if not _link_local(e["addr"])]
+    return out
+
+
+def direct_state():
+    """(Links, direct_sources) from one `ifconfig`: what a new tunnel's
+    direct attempt (app.py `_dial_direct`) decides on."""
+    text = run_ifconfig()[0]
+    return links_of(text), direct_sources_of(text, route_address())
