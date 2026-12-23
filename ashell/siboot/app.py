@@ -245,6 +245,9 @@ class App:
         self.session_lock = threading.Lock()
         self.apple_lock = threading.Lock()
         self.session = None
+        self._direct_lock = threading.Lock()
+        self._direct_cache = (None, "none")   # (when, direct status for the page)
+        self._direct_computing = False
         self.apple_pair = None      # (GrandSlam, Account)
         self.answers = {}           # question id -> [Event, answer]
         self.job = 0                # which install or task runs: a cancelled one ends without a word
@@ -288,9 +291,10 @@ class App:
     # ------------------------------------------------------------ the page
 
     def snapshot(self):
+        direct = self._direct_status()
         entries = install.installed()
         downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.NAMES[k["build"]],
-                      "channel": k.get("channel"),
+                      "build": k.get("build"), "channel": k.get("channel"),
                       "version": k.get("version"), "size": k.get("size")} for p, k in catalog.all_kept()]
         with self.lock:
             i = self.i
@@ -314,7 +318,7 @@ class App:
                 "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
-                "mobile": dict(i["mobile"]), "loopback": loopback.info(),
+                "mobile": dict(i["mobile"]), "loopback": loopback.info(), "direct": direct,
                 "self_pair": flow.can_self_pair(), "lockdown_works": flow.lockdown_works(),
                 "this_ios": ashell.ios_text(),
             }
@@ -613,6 +617,41 @@ class App:
             return None
         links, sources = netinfo.direct_state()
         return (links, sources) if links.known else None
+
+    def _direct_status(self):
+        """What the Install tab shows about direct, loopback or not: "ready"
+        (a lockdown record and a Wi-Fi/hotspot source address), "hotspot"
+        (mobile data alone, no bridge yet: installing asks for the hotspot
+        to be switched off and on), or "none". The page polls every second
+        or so and `_direct_state` runs ifconfig, so the answer is kept five
+        seconds: a network change shows within that, and no poll but the
+        first of each five seconds pays for ifconfig."""
+        # ifconfig runs outside the lock, so a slow one cannot stall every
+        # poll behind it; while one poll computes, the others take the
+        # previous answer (the first ever may briefly read "none").
+        with self._direct_lock:
+            at, value = self._direct_cache
+            if at is not None and time.monotonic() - at < 5:
+                return value
+            if self._direct_computing:
+                return value
+            self._direct_computing = True
+        try:
+            state = self._direct_state(flow.load_record())
+            if state is None or state[0].offline:
+                value = "none"
+            elif state[1]:
+                value = "ready"
+            elif state[0].mobile_only:
+                value = "hotspot"
+            else:
+                value = "none"
+        except Exception:
+            value = "none"
+        with self._direct_lock:
+            self._direct_cache = (time.monotonic(), value)
+            self._direct_computing = False
+        return value
 
     def _try_direct(self, record, source):
         """One direct tunnel from `source` (interface, IPv4), or None when
@@ -1042,6 +1081,17 @@ class App:
         os.replace(part, dest)
         return self.set_custom(dest)
 
+    def custom_kept(self, name):
+        """A kept download picked as Custom: only a file all_kept lists, by
+        its bare name. Nothing is downloaded or copied."""
+        if not name or os.path.basename(name) != name or not name.endswith(".ipa"):
+            raise Failure("这不是 siboot V 保留的下载文件。")
+        for path, _k in catalog.all_kept():
+            if os.path.basename(path) == name and os.path.isfile(path) and not os.path.islink(path):
+                custom = self.set_custom(path)
+                return "%s 已准备好安装。" % (custom["name"] or "这个 IPA")
+        raise Failure("这个已下载的包不在了。")
+
     def custom_from_link(self, url):
         if not url.startswith(("https://", "http://")):
             raise Failure("请粘贴 IPA 的完整 https:// 链接。")
@@ -1054,9 +1104,15 @@ class App:
         signs the app again needs this one. Listed with the other downloads."""
         with self.lock:
             src = self.i["custom"]["path"] if self.i["custom"] else ""
-        dest = os.path.join(catalog.downloads_dir(), "Custom (%s).ipa" % prepared.original_id.replace("/", "-"))
         if not src or not os.path.isfile(src):
             return src
+        # Picked from the kept downloads: it already has its own name and
+        # record. Moving or re-recording it would orphan the catalog entry
+        # (the next catalog install would download it again), so it stays
+        # where it is and the refresh record points at that path.
+        if any(os.path.abspath(p) == os.path.abspath(src) for p, _k in catalog.all_kept()):
+            return src
+        dest = os.path.join(catalog.downloads_dir(), "Custom (%s).ipa" % prepared.original_id.replace("/", "-"))
         if os.path.abspath(src) != os.path.abspath(dest):
             try:
                 os.replace(src, dest)

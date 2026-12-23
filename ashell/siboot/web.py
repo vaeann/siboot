@@ -447,6 +447,8 @@ def action(app, r, web):
         if a == "answer":
             value = r.get("value")
             return {"ok": app.answer(_index(r, "id") or 0, value)}
+        if a == "custom_kept":
+            return {"ok": True, "message": app.custom_kept(_s(r, "file"))}
         if a == "custom_link":
             url = _s(r, "url").strip()
             return task("install", "正在下载 IPA", lambda x: x.custom_from_link(url))

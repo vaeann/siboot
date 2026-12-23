@@ -214,6 +214,8 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .linkrow { display: flex; gap: 8px; }
+.keptpick { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--hairline); padding-top: 6px; }
+.keptpick > .row { border-bottom: 0; padding-left: 2px; padding-right: 2px; }
 .linkrow .input { flex: 1; min-width: 0; }
 .error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding-top: 8px; }
@@ -714,7 +716,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false,
+  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false,
@@ -1097,9 +1099,9 @@ function render() {
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', J([S.device, S.run.running]), installHeader);
-    fill('app', J([S.choice, S.builds, S.custom, S.run.running, taskFor('install'), ui.picker, ui.upload, busy()]), appCard);
-    fill('req', J([S.device.vpn, S.device.paired, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
+    fill('header', J([S.device, S.direct, S.run.running]), installHeader);
+    fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, busy()]), appCard);
+    fill('req', J([S.device.vpn, S.device.paired, S.direct, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
@@ -1191,6 +1193,8 @@ function installHeader() {
   let dot;
   if (d.vpn === true && d.mobile) dot = dotLine('正在使用蜂窝数据', 'warning');
   else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : '回环已开启', 'positive');
+  else if (S.direct === 'ready') dot = dotLine('免回环直连可用', 'positive');
+  else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒开关热点', 'warning');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
   else dot = dotLine(d.paired ? '已配对 with ' + (d.name || '这台 iPhone') : '尚未配对', 'muted');
   return brand('SibootLogo', 'siboot V', dot);
@@ -1244,6 +1248,17 @@ function importControl() {
       textInput('link', {type: 'url', placeholder: '粘贴下载链接', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
                          oninput: e => { ui.link = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') getLink(); }}),
       secondary('获取', getLink, {disabled: busy()})),
+    S.downloads.length ? h('div', {class: 'keptpick'},
+      h('button', {class: 'row choice', type: 'button', 'aria-expanded': ui.keptOpen ? 'true' : 'false',
+                   onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+        h('span', {class: 'grow strong'}, '从已下载选择'),
+        icon('chevron', 'chev muted')),
+      ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
+        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
+          h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+        secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
+          if (j && j.ok) { ui.keptOpen = false; render(); } },
+                  {small: true, disabled: busy()}))))) : null,
   ];
 }
 
@@ -1276,7 +1291,7 @@ function requirement() {
     h('div', {class: 'strong'}, '导入配对文件'),
     meta('iOS ' + S.this_ios + ' 无法与自身配对，因此 siboot V 需要用电脑制作的配对文件连接。' + pairingFileHelp()),
     h('div', {class: 'btns'}, importPairingButton({small: true})))));
-  const loopback = S.device.vpn === false && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
+  const loopback = S.device.vpn === false && S.direct !== 'ready' && S.direct !== 'hotspot' && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
     h('div', {class: 'strong'}, '开启回环'),
     meta('siboot V 通过回环连接这台 iPhone，回环是 WireGuard 中的一个 VPN。'),
     h('div', {class: 'btns'}, secondary('设置回环', loopbackLocal, {small: true, icon: 'link'}),
