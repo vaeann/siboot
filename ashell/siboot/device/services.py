@@ -505,3 +505,100 @@ def app_container(session, bundle_id, documents_only):
         s.close()
         raise
     return Afc(s)
+
+
+class _ClassicContainer(Afc):
+    """An app's container over the classic house_arrest service, dialled
+    direct: owns the lockdown session and heartbeat share behind it, and
+    names the step a file operation stopped at. `direct` marks it for
+    handoff's logging; the tunnel's Afc has no such mark."""
+
+    direct = True
+
+    def __init__(self, service, client, beat, bundle_id):
+        super().__init__(service)
+        self._client, self._beat, self._bundle_id = client, beat, bundle_id
+        self._closed = False
+
+    def _guard(self, step, run):
+        try:
+            return run()
+        except ServiceError:
+            raise
+        except Exception as e:
+            log("配对：直连经典服务写 %s 失败，卡在%s：%s"
+                % (self._bundle_id, step, e or type(e).__name__))
+            raise ServiceError("直连写配对卡在%s：%s" % (step, e or type(e).__name__)) from e
+
+    def mkdir(self, path):
+        return self._guard("建目录 %s" % path, lambda: super(_ClassicContainer, self).mkdir(path))
+
+    def remove(self, path):
+        return self._guard("删文件 %s" % path, lambda: super(_ClassicContainer, self).remove(path))
+
+    def write_file(self, path, f, total, progress=lambda done, total: None, chunk_size=1 << 20):
+        return self._guard("写文件 %s" % path,
+                           lambda: super(_ClassicContainer, self).write_file(
+                               path, f, total, progress, chunk_size))
+
+    def read_file(self, path, limit):
+        return self._guard("读回 %s" % path,
+                           lambda: super(_ClassicContainer, self).read_file(path, limit))
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            super().close()
+        finally:
+            self._client.close()
+            lockdown.release(self._beat)
+
+
+def app_container_direct(direct, bundle_id):
+    """(Afc, whole) for an app's container on a direct session
+    (`Session.direct`), through the classic house_arrest service dialled
+    direct, as `install_direct` installs: the direct tunnel's AFC writes
+    went unanswered on a device (2026-12-24, a pairing file created at
+    0 KB after a 60 s wait), so pairing files do not go through it.
+    VendContainer first, VendDocuments when only Documents is vended, as
+    through the tunnel. The heartbeat is the tunnel's own, shared
+    (`acquire`). A failure says which step it stopped at and does not
+    fall back to the tunnel."""
+    record, where = direct
+    step = "打开 lockdown 会话"
+    client = beat = None
+    try:
+        client = lockdown.Client.open(where.host, where.port, record.lockdown, where.source)
+        beat = lockdown.acquire(client)
+        whole_error = None
+        for documents_only, whole in ((False, True), (True, False)):
+            step = "开 house_arrest 服务"
+            s = ServiceConn(_ClassicConn(client, "com.apple.mobile.house_arrest"))
+            try:
+                step = "打开应用的 Documents" if documents_only else "打开应用容器"
+                reply = s.request({"Command": "VendDocuments" if documents_only else "VendContainer",
+                                   "Identifier": bundle_id})
+            except BaseException:
+                s.close()
+                raise
+            if "Error" not in reply:
+                return _ClassicContainer(s, client, beat, bundle_id), whole
+            s.close()
+            error = ServiceError("无法打开 %s 的容器：%r" % (bundle_id, reply["Error"]))
+            if whole:
+                whole_error = error
+            else:
+                raise whole_error or error
+    except ServiceError:
+        if client is not None:
+            client.close()
+        lockdown.release(beat)
+        raise
+    except Exception as e:
+        if client is not None:
+            client.close()
+        lockdown.release(beat)
+        log("配对：直连经典服务写 %s 失败，卡在%s：%s" % (bundle_id, step, e or type(e).__name__))
+        raise ServiceError("直连写配对卡在%s：%s" % (step, e or type(e).__name__)) from e

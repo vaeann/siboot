@@ -138,10 +138,16 @@ class _Bytes:
         return piece
 
 
-def _container(session, bundle_id):
+def _container(session, bundle_id, label=None):
     """An app's container over house_arrest, and whether it's whole: only
     Documents when the whole container isn't vended (an App Store app with
-    file sharing)."""
+    file sharing). A direct session writes through the classic
+    house_arrest service dialled direct (services.app_container_direct);
+    the loopback routes write through the tunnel, as before."""
+    direct = getattr(session, "direct", None)
+    if direct is not None:
+        log("配对：直连经典服务写配对（%s）" % (label or bundle_id))
+        return services.app_container_direct(direct, bundle_id)
     try:
         return services.app_container(session, bundle_id, False), True
     except services.ServiceError as whole:
@@ -175,8 +181,13 @@ def write_checked(afc, path, data):
     afc.write_file(path, _Bytes(data), len(data))
     back = afc.read_file(path, 4 << 20)
     if back != data:
+        if getattr(afc, "direct", False):
+            log("配对：直连经典服务写 %s 失败，卡在读回校验（%d 字节，应为 %d 字节）"
+                % (path, len(back), len(data)))
         raise services.ServiceError("%s 读回的内容与写入的不同（%d 字节，应为 %d 字节）"
                                     % (path, len(back), len(data)))
+    if getattr(afc, "direct", False):
+        log("配对：已写入 %s（%d 字节，读回校验通过）" % (path, len(data)))
 
 
 def update_plist(afc, path, edit):
@@ -268,7 +279,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
     # one may hold a lockdown record besides the RemotePairing one).
     rp = record.handed_over(udid)
     if build == catalog.SIDEINSTALLER:
-        afc, _ = _container(session, bundle_id)
+        afc, _ = _container(session, bundle_id, catalog.NAMES.get(build, bundle_id))
         try:
             try:
                 afc.mkdir("/Library")
@@ -304,7 +315,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
             afc.close()
     elif build in (catalog.SIDESTORE, catalog.LIVECONTAINER):
         home = IN_LIVECONTAINER if build == catalog.LIVECONTAINER else STANDALONE
-        afc, whole = _container(session, bundle_id)
+        afc, whole = _container(session, bundle_id, catalog.NAMES.get(build, bundle_id))
         try:
             docs = _documents(home)
             # Nightlies keep one file per record and reject one holding both;
@@ -358,7 +369,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
         # LiveContainer IPA already got.
         pass
     elif build == catalog.ALTSTORE:
-        afc, whole = _container(session, bundle_id)
+        afc, whole = _container(session, bundle_id, catalog.NAMES.get(build, bundle_id))
         try:
             write_checked(afc, vended("Documents/ALTPairingFile.plist", whole), rp)
             handed.pairing = True
@@ -366,7 +377,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
         finally:
             afc.close()
     elif build == catalog.MADEIRA:
-        afc, whole = _container(session, bundle_id)
+        afc, whole = _container(session, bundle_id, catalog.NAMES.get(build, bundle_id))
         try:
             try:
                 write_checked(afc, vended("Documents/StikJIT/pairingFile.plist", whole), rp)
@@ -451,7 +462,7 @@ def write_into(session, target, bundle_id, record):
     if build:
         hand_over(session, build, bundle_id, record, Signed({}))
         return
-    afc, whole = _container(session, bundle_id)
+    afc, whole = _container(session, bundle_id, target.name)
     try:
         path = vended("Documents/" + target.path, whole)
         if path is None:
