@@ -155,7 +155,7 @@ a { color: var(--accent); text-decoration: none; }
 select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-size: 13px; font-weight: 600;
               color: var(--accent); background: var(--control); border: 0; border-radius: 999px; padding: 5px 11px;
               margin-top: 4px; max-width: 100%; }
-.pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pick input, .keptpick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 .menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
         box-shadow: 0 14px 36px rgb(var(--shadow) / .18); transform-origin: top center; }
@@ -1235,7 +1235,7 @@ function importControl() {
     if (!url) return toast('请先粘贴链接。', true);
     act('custom_link', {url});
   };
-  const file = h('input', {type: 'file', accept: '.ipa', onchange: e => { ui.pickOpen = false; upload(e.target.files[0]); e.target.value = ''; }});
+  const file = h('input', {type: 'file', accept: '.zip,.ipa', onchange: e => { ui.pickOpen = false; upload(e.target.files[0]); e.target.value = ''; }});
   return [
     c && h('div', {class: 'field', 'data-k': 'picked'}, icon('file', 'accent'), h('div', {class: 'grow text'},
       h('div', {class: 'strong ellipsis'}, c.name + (c.version ? ' ' + c.version : '')),
@@ -1249,13 +1249,14 @@ function importControl() {
       up ? h('span', {class: 'meta'}, up.pct + '%') : icon('chevron', 'chev muted')),
     up && bar(up.pct),
     ui.pickOpen && h('div', {class: 'keptpick'},
-      h('label', {class: 'row choice'}, file,
-        h('span', {class: 'grow strong'}, '从手机内文件选择'), icon('chevron', 'chev muted')),
-      S.downloads.length ? h('button', {class: 'row choice', type: 'button',
-          'aria-expanded': ui.keptOpen ? 'true' : 'false',
-          onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
-        h('span', {class: 'grow strong'}, '从已下载文件选择'),
-        icon('chevron', 'chev muted')) : null,
+      h('div', {class: 'rows'},
+        h('label', {class: 'row choice'}, file,
+          h('span', {class: 'grow strong'}, '从手机内文件选择'), icon('chevron', 'chev muted')),
+        S.downloads.length ? h('button', {class: 'row choice', type: 'button',
+            'aria-expanded': ui.keptOpen ? 'true' : 'false',
+            onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+          h('span', {class: 'grow strong'}, '从已下载文件选择'),
+          icon('chevron', 'chev muted')) : null),
       ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
           h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
