@@ -282,6 +282,7 @@ class App:
             os.remove(install.signed_path())
         except OSError:
             pass
+        self.rescue_custom()
 
     @staticmethod
     def _run(build):
@@ -1078,6 +1079,7 @@ class App:
         if not catalog.is_zip(part):
             os.remove(part)
             raise Failure("那个链接不是 IPA。")
+        self.rescue_custom()
         os.replace(part, dest)
         return self.set_custom(dest)
 
@@ -1097,6 +1099,37 @@ class App:
             raise Failure("请粘贴 IPA 的完整 https:// 链接。")
         custom = self._downloaded_custom(url)
         return "%s 已准备好安装。" % (custom["name"] or "这个 IPA")
+
+    def rescue_custom(self):
+        """A Custom.ipa left uninstalled (siboot quit, or a new download is
+        about to take its place): kept under its own name and listed with
+        the downloads, so it isn't lost. One that can't be read is removed."""
+        src = os.path.join(catalog.downloads_dir(), "Custom.ipa")
+        if not os.path.isfile(src) or os.path.islink(src):
+            return
+        try:
+            peek = bundle.peek(src)
+        except Exception:
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            return
+        dest = os.path.join(catalog.downloads_dir(),
+                            "Custom (%s).ipa" % peek.id.replace("/", "-"))
+        try:
+            os.replace(src, dest)
+        except OSError as e:
+            log("下载：%s 仍留在 %s（%s）" % (peek.name, src, e))
+            return
+        catalog.keep_info(dest, {"build": catalog.CUSTOM, "channel": catalog.STABLE,
+                                 "version": peek.version, "key": "",
+                                 "size": os.path.getsize(dest), "sha256": "",
+                                 "name": peek.name})
+        with self.lock:
+            if self.i["custom"] and self.i["custom"]["path"] == src:
+                self.i["custom"]["path"] = dest
+        log("下载：%s 未安装，已保留到已下载" % peek.name)
 
     def keep_custom(self, prepared):
         """A custom IPA once installed, kept under a name of its own: the next
@@ -1839,7 +1872,7 @@ class App:
         with self.lock:
             self.i["lc_apps"] = apps
             self.i["jit_txm"] = jit.has_txm(self.facts or {})
-        log("LiveContainer：%s 里有 %d 个应用" % (len(apps), lc))
+        log("LiveContainer：%s 里有 %d 个应用" % (lc, len(apps)))
         return ""
 
     def enable_jit_lc(self, bundle_id, script=None):

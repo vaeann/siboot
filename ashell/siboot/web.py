@@ -314,6 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         if failure:
             os.remove(part)
             return {"ok": False, "message": failure}
+        app.rescue_custom()
         os.replace(part, dest)
         try:
             return {"ok": True, "custom": app.set_custom(dest)}

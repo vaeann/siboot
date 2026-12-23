@@ -673,10 +673,12 @@ function expiry(unix, long) {
   if (!unix) return {text: '到期时间未知', tone: 'muted'};
   const s = unix - Date.now() / 1000;
   if (s <= 0) return {text: '已过期', tone: 'negative'};
-  const days = Math.floor(s / 86400), hours = Math.max(1, Math.floor(s / 3600));
+  const days = Math.floor(s / 86400), hours = Math.floor(s % 86400 / 3600);
   if (long || days > 60) return {text: '有效期至 ' + fmtDate(unix), tone: 'muted'};
-  if (days < 1) return {text: `${hours} 小时后到期`, tone: 'warning'};
-  return {text: `${days} 天后到期`, tone: days <= 2 ? 'warning' : 'muted'};
+  if (days < 1) return {text: hours < 1 ? `${Math.max(1, Math.floor(s / 60))} 分钟后到期`
+                                         : `${hours} 小时后到期`, tone: 'warning'};
+  return {text: hours ? `${days} 天 ${hours} 小时后到期` : `${days} 天后到期`,
+          tone: s <= 2 * 86400 ? 'warning' : 'muted'};
 }
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const channelName = ch => ch === 'stable' ? '正式版' : ch === 'nightly' ? '每夜版' : cap(ch);
@@ -716,7 +718,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false,
+  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false, pickOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false,
@@ -1100,7 +1102,7 @@ function render() {
   if (r === 'install') {
     fill('top', J(['top', busy()]), topBar);
     fill('header', J([S.device, S.direct, S.run.running]), installHeader);
-    fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, busy()]), appCard);
+    fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, ui.pickOpen, busy()]), appCard);
     fill('req', J([S.device.vpn, S.device.paired, S.direct, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
@@ -1233,32 +1235,38 @@ function importControl() {
     if (!url) return toast('请先粘贴链接。', true);
     act('custom_link', {url});
   };
-  const file = h('input', {type: 'file', onchange: e => { upload(e.target.files[0]); e.target.value = ''; }});
+  const file = h('input', {type: 'file', accept: '.ipa', onchange: e => { ui.pickOpen = false; upload(e.target.files[0]); e.target.value = ''; }});
   return [
     c && h('div', {class: 'field', 'data-k': 'picked'}, icon('file', 'accent'), h('div', {class: 'grow text'},
       h('div', {class: 'strong ellipsis'}, c.name + (c.version ? ' ' + c.version : '')),
       h('div', {class: 'meta ellipsis'}, [c.bundle_id, fmtSize(c.size)].filter(Boolean).join(' · ')),
       c.recognized && h('div', {class: 'meta'}, '将按 ' + buildOf(c.recognized).name + ' 设置'))),
-    h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon(c ? 'refresh' : 'file', 'muted'),
+    h('button', {class: 'field pick', type: 'button', 'data-k': 'choose', disabled: !!up,
+                 'aria-expanded': ui.pickOpen ? 'true' : 'false',
+                 onclick: () => { ui.pickOpen = !ui.pickOpen; if (!ui.pickOpen) ui.keptOpen = false; render(); }},
+      icon(c ? 'refresh' : 'file', 'muted'),
       h('span', {class: 'grow'}, up ? '正在发送 ' + up.name : c ? '选择其他 IPA' : '选择一个 IPA'),
-      up && h('span', {class: 'meta'}, up.pct + '%')),
+      up ? h('span', {class: 'meta'}, up.pct + '%') : icon('chevron', 'chev muted')),
     up && bar(up.pct),
+    ui.pickOpen && h('div', {class: 'keptpick'},
+      h('label', {class: 'row choice'}, file,
+        h('span', {class: 'grow strong'}, '从手机内文件选择'), icon('chevron', 'chev muted')),
+      S.downloads.length ? h('button', {class: 'row choice', type: 'button',
+          'aria-expanded': ui.keptOpen ? 'true' : 'false',
+          onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+        h('span', {class: 'grow strong'}, '从已下载文件选择'),
+        icon('chevron', 'chev muted')) : null,
+      ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
+        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
+          h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+        secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
+          if (j && j.ok) { ui.keptOpen = false; ui.pickOpen = false; render(); } },
+                  {small: true, disabled: busy()}))))),
     h('div', {class: 'or'}, '或'),
     h('div', {class: 'linkrow'},
       textInput('link', {type: 'url', placeholder: '粘贴下载链接', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
                          oninput: e => { ui.link = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') getLink(); }}),
       secondary('获取', getLink, {disabled: busy()})),
-    S.downloads.length ? h('div', {class: 'keptpick'},
-      h('button', {class: 'row choice', type: 'button', 'aria-expanded': ui.keptOpen ? 'true' : 'false',
-                   onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
-        h('span', {class: 'grow strong'}, '从已下载选择'),
-        icon('chevron', 'chev muted')),
-      ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
-          h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
-        secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
-          if (j && j.ok) { ui.keptOpen = false; render(); } },
-                  {small: true, disabled: busy()}))))) : null,
   ];
 }
 
@@ -1401,9 +1409,9 @@ function myAppsHeader() {
   return brand('AppsLogo', '我的应用', dot && [dot, refreshShortcut()]);
 }
 
-/** Under the count: a shortcut that runs siboot refresh on a schedule (opens in Shortcuts through iOS). */
+/** Under the count: a shortcut that runs sibootv refresh on a schedule (opens in Shortcuts through iOS). */
 function refreshShortcut() {
-  const url = 'https://www.icloud.com/shortcuts/c4c9b418d575498ab65a0077354e41d0';
+  const url = 'https://www.icloud.com/shortcuts/c5b13623ff974713be8de1ac61e1d1bd';
   return h('p', {class: 'note'}, '你可以用',
     h('a', {href: url, onclick: e => { e.preventDefault(); openLink(url); }}, '这个快捷指令'), '自动续签。');
 }
@@ -1619,7 +1627,7 @@ function saveSetting(patch) {
 /** The app's JIT script on an iPhone with TXM, as siboot X and iLoader X offer it: Universal, Legacy, Geode and maciOS
  *  answer the app's JIT requests while it runs (an emulator, LiveContainer's apps). Auto: StikDebug's lists, else what
  *  siboot found in the app's code, else Universal. Without TXM every app is attached and let go, so there's no pick.
- *  Kept for the app, `siboot openjit` too. An app inside LiveContainer keeps its own, under "lc:" and its identifier. */
+ *  Kept for the app, `sibootv openjit` too. An app inside LiveContainer keeps its own, under "lc:" and its identifier. */
 function jitScriptPick(a, key = a.bundle_id) {
   let saved = ((S.settings || {}).jit_scripts || {})[key] || '';
   if (!JIT_NAMES[saved]) saved = '';
@@ -1635,7 +1643,7 @@ function jitBody() {
   const list = S.jit_apps;
   return [
     taskBox('jit'),
-    card(meta('适用于模拟器和其他需要 JIT 的应用。在快捷指令中：siboot openjit 加上应用的 Bundle ID。'),
+    card(meta('适用于模拟器和其他需要 JIT 的应用。在快捷指令中：sibootv openjit 加上应用的 Bundle ID。'),
       h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载应用', () => act('jit_apps'), {disabled: busy()})),
       list && list.length && !S.jit_txm && meta('这台 iPhone 没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
       list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
@@ -1648,12 +1656,12 @@ function jitBody() {
 }
 /** Tools › JIT › In LiveContainer (siboot X 2.9.0): LiveContainer's apps, read in its own Documents (its hidden and
  *  locked ones, and those it shares with LiveContainer2 and 3, left out), each opened with JIT at once: LiveContainer
- *  started with the app as its selected one, no LiveContainer screen in between. `siboot openjit lc` and the
+ *  started with the app as its selected one, no LiveContainer screen in between. `sibootv openjit lc` and the
  *  identifier shown. */
 function lcJitCard() {
   const list = S.lc_apps;
   return card(sectionTitle('bolt', '在 LiveContainer 中'),
-    meta('LiveContainer 内的应用，打开时立即启用 JIT。在快捷指令中：siboot openjit lc 加上此处显示的标识符。'),
+    meta('LiveContainer 内的应用，打开时立即启用 JIT。在快捷指令中：sibootv openjit lc 加上此处显示的标识符。'),
     h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载 LiveContainer 的应用', () => act('lc_apps'), {disabled: busy()})),
     list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
         h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
