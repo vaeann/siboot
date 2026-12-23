@@ -265,7 +265,7 @@ class App:
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
-            "lc_apps": None,
+            "lc_apps": None, "update_available": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
         }
         record = flow.load_record()
@@ -283,6 +283,29 @@ class App:
         except OSError:
             pass
         self.rescue_custom()
+        threading.Thread(target=self._check_update, daemon=True).start()
+
+    def _check_update(self):
+        """On open, quietly: a newer published build for the banner. One the
+        user ignored (its SHA-256 kept) doesn't show again."""
+        from . import update
+        found = update.check()
+        if not found:
+            return
+        version, sha = found
+        if state.read_text("ignored-update").strip() == sha:
+            return
+        with self.lock:
+            self.i["update_available"] = {"version": version, "sha": sha}
+        log("更新：有新版 %s" % version)
+
+    def ignore_update(self):
+        with self.lock:
+            found = self.i["update_available"]
+            self.i["update_available"] = None
+        if found:
+            state.write_private(state.path("ignored-update"), found["sha"])
+        return ""
 
     @staticmethod
     def _run(build):
@@ -314,7 +337,7 @@ class App:
                 "builds": builds, "custom": i["custom"], "run": i["run"], "task": i["task"],
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "jit_apps": i["jit_apps"],
-                "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
+                "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "update_available": i["update_available"], "settings": state.settings(),
                 "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": i["catalog"],
                 "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,

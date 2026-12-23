@@ -556,6 +556,9 @@ def action(app, r, web):
                 f.write(pkgutil.get_data(__package__, "assets/SibootLogo.png"))
             return {"ok": True, "message": "图标已保存到「文件」：我的 iPhone › %s › siboot"
                                            % ashell.app_name()}
+        if a == "ignore_update":
+            app.ignore_update()
+            return ok
         if a == "update":
             return task("about", "正在检查更新", lambda x: x.update_siboot())
         if a == "open_url":

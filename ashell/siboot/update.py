@@ -111,6 +111,32 @@ def place(zip_path, sha256):
     return version
 
 
+def check():
+    """The published build's (version, sha256) when it isn't this one, else
+    None. Quiet: any failure is None (the manual check reports errors)."""
+    try:
+        here = current()
+        if here is None:
+            return None
+        mine = sha256_of(here)
+        c = catalog.client(30)
+        for base in bases():
+            try:
+                r = c.get(base + "/ashell/install.sh")
+                if not r.ok:
+                    continue
+            except http.HttpError:
+                continue
+            want = published_sha256(r.text())
+            if not want or want == mine:
+                return None
+            m = re.search(r"^VERSION=([^\s]+)\s*$", r.text(), re.M)
+            return (m.group(1) if m else VERSION, want)
+    except Exception:
+        return None
+    return None
+
+
 def run(progress):
     """The published build in place of this one: its version, or None when
     this one is it."""

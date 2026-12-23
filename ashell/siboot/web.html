@@ -215,6 +215,9 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .linkrow { display: flex; gap: 8px; }
 .keptpick { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--hairline); padding-top: 6px; }
+.update-banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r-control);
+                 background: rgb(var(--tint) / .10); border: 1px solid rgb(var(--tint) / .35); }
+.update-banner .grow { flex: 1; min-width: 0; }
 .keptpick > .row { border-bottom: 0; padding-left: 2px; padding-right: 2px; }
 .linkrow .input { flex: 1; min-width: 0; }
 .error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
@@ -513,6 +516,16 @@ function brand(art, title, accessory, subtitle) {
   return h('header', {class: 'brand'},
     h('img', {class: 'tile', src: art.includes('/') ? art : 'assets/' + art + '.png?v=5', alt: '', width: 72, height: 72}),
     h('div', {class: 'titles'}, h('h1', null, title), subtitle && h('p', {class: 'sub'}, subtitle), accessory));
+}
+
+function updateBanner() {
+  if (taskFor('about')) return taskBox('about');
+  const u = S.update_available;
+  if (!u) return null;
+  return h('div', {class: 'update-banner'}, icon('install', 'accent'),
+    h('span', {class: 'grow strong'}, '有新版 ' + u.version),
+    secondary('忽略', () => act('ignore_update'), {small: true, disabled: busy()}),
+    primary('更新', () => act('update'), {small: true, disabled: busy()}));
 }
 
 function textInput(key, props) {
@@ -1101,15 +1114,15 @@ function render() {
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', J([S.device, S.direct, S.run.running]), installHeader);
-    fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, ui.pickOpen, busy()]), appCard);
+    fill('header', J([S.device, S.direct, S.run.running, S.update_available, taskFor('about'), busy()]), installHeader);
+    fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, busy()]), appCard);
     fill('req', J([S.device.vpn, S.device.paired, S.direct, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r === 'myapps') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', J(myApps()), myAppsHeader);
+    fill('header', J([myApps(), S.update_available, taskFor('about'), busy()]), myAppsHeader);
     fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
   } else if (r === 'tools') {
     fill('top', J(['top', busy()]), topBar);
@@ -1117,7 +1130,7 @@ function render() {
     fill('grid', J([S.updates.length]), toolGrid);
   } else if (r === 'about') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', 'header', () => brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'));
+    fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'), updateBanner()]);
     fill('body', J([S.version, taskFor('about'), busy()]), aboutBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r.startsWith('tools/sources/')) {
@@ -1199,7 +1212,7 @@ function installHeader() {
   else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒开关热点', 'warning');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
   else dot = dotLine(d.paired ? '已配对 with ' + (d.name || '这台 iPhone') : '尚未配对', 'muted');
-  return brand('SibootLogo', 'siboot V', dot);
+  return [brand('SibootLogo', 'siboot V', dot), updateBanner()];
 }
 
 function appCard() {
@@ -1235,34 +1248,27 @@ function importControl() {
     if (!url) return toast('请先粘贴链接。', true);
     act('custom_link', {url});
   };
-  const file = h('input', {type: 'file', accept: '.zip,.ipa', onchange: e => { ui.pickOpen = false; upload(e.target.files[0]); e.target.value = ''; }});
+  const file = h('input', {type: 'file', onchange: e => { upload(e.target.files[0]); e.target.value = ''; }});
   return [
     c && h('div', {class: 'field', 'data-k': 'picked'}, icon('file', 'accent'), h('div', {class: 'grow text'},
       h('div', {class: 'strong ellipsis'}, c.name + (c.version ? ' ' + c.version : '')),
       h('div', {class: 'meta ellipsis'}, [c.bundle_id, fmtSize(c.size)].filter(Boolean).join(' · ')),
       c.recognized && h('div', {class: 'meta'}, '将按 ' + buildOf(c.recognized).name + ' 设置'))),
-    h('button', {class: 'field pick', type: 'button', 'data-k': 'choose', disabled: !!up,
-                 'aria-expanded': ui.pickOpen ? 'true' : 'false',
-                 onclick: () => { ui.pickOpen = !ui.pickOpen; if (!ui.pickOpen) ui.keptOpen = false; render(); }},
-      icon(c ? 'refresh' : 'file', 'muted'),
+    h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon(c ? 'refresh' : 'file', 'muted'),
       h('span', {class: 'grow'}, up ? '正在发送 ' + up.name : c ? '选择其他 IPA' : '选择一个 IPA'),
-      up ? h('span', {class: 'meta'}, up.pct + '%') : icon('chevron', 'chev muted')),
+      up && h('span', {class: 'meta'}, up.pct + '%')),
     up && bar(up.pct),
-    ui.pickOpen && h('div', {class: 'keptpick'},
-      h('div', {class: 'rows'},
-        h('label', {class: 'row choice'}, file,
-          h('span', {class: 'grow strong'}, '从手机内文件选择'), icon('chevron', 'chev muted')),
-        S.downloads.length ? h('button', {class: 'row choice', type: 'button',
-            'aria-expanded': ui.keptOpen ? 'true' : 'false',
-            onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
-          h('span', {class: 'grow strong'}, '从已下载文件选择'),
-          icon('chevron', 'chev muted')) : null),
-      ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
-          h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
-        secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
-          if (j && j.ok) { ui.keptOpen = false; ui.pickOpen = false; render(); } },
-                  {small: true, disabled: busy()}))))),
+    S.downloads.length ? h('button', {class: 'field pick', type: 'button', 'data-k': 'kept',
+        'aria-expanded': ui.keptOpen ? 'true' : 'false',
+        onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+      icon('install', 'muted'), h('span', {class: 'grow'}, '从已下载文件选择'),
+      icon('chevron', 'chev muted')) : null,
+    ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
+      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
+        h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+      secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
+        if (j && j.ok) { ui.keptOpen = false; render(); } },
+                {small: true, disabled: busy()})))),
     h('div', {class: 'or'}, '或'),
     h('div', {class: 'linkrow'},
       textInput('link', {type: 'url', placeholder: '粘贴下载链接', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
@@ -1407,7 +1413,7 @@ function myAppsHeader() {
     dot = soon ? dotLine(soon === 1 ? '1 个应用需要续签' : soon + ' 个应用需要续签', 'warning')
                : dotLine(mine.length === 1 ? '1 个应用' : mine.length + ' 个应用', 'positive');
   }
-  return brand('AppsLogo', '我的应用', dot && [dot, refreshShortcut()]);
+  return [brand('AppsLogo', '我的应用', dot && [dot, refreshShortcut()]), updateBanner()];
 }
 
 /** Under the count: a shortcut that runs sibootv refresh on a schedule (opens in Shortcuts through iOS). */
