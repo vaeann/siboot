@@ -1027,7 +1027,7 @@ function track(old, next) {
 
 function toolShown(tool) {
   const r = ui.route;
-  if (tool === 'settings') return ui.settings;
+  if (tool === 'settings') return r === 'about';
   if (tool === 'about') return ui.settings || r === 'about';
   if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
   if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
@@ -1130,8 +1130,10 @@ function render() {
     fill('grid', J([S.updates.length]), toolGrid);
   } else if (r === 'about') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'), updateBanner()]);
-    fill('body', J([S.version, taskFor('about'), busy()]), aboutBody);
+    fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [h('h1', {class: 'page-title'}, '设置'), updateBanner()]);
+    fill('body', J([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
+                    taskFor('settings'), taskFor('about'), S.version, busy(), S.loopback.wireguard && S.loopback.wireguard.error,
+                    ui.homeHelp, (S.settings || {}).theme]), settingsBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
@@ -1180,13 +1182,13 @@ function topBar(backLabel, backRoute) {
   return h('div', {class: 'topbar'},
     backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel)
               : h('button', {class: 'round', type: 'button', 'aria-label': '退出', disabled: busy(), onclick: exitPopup}, icon('power')),
-    h('button', {class: 'round', type: 'button', 'aria-label': '设置', onclick: openSettings}, icon('gear')));
+    h('button', {class: 'round', type: 'button', 'aria-label': '关于', onclick: openSettings}, icon('about')));
 }
 
 // ---------------------------------------------------------------- tab bar
 
 const TABS = [['install', '安装', 'install'], ['myapps', '我的应用', 'apps'], ['tools', '工具', 'tools'],
-              ['about', '关于', 'about']];
+              ['about', '设置', 'gear']];
 function drawTabbar() {
   const bar = document.getElementById('tabbar');
   if (!bar.firstChild) {
@@ -1261,7 +1263,7 @@ function importControl() {
     S.downloads.length ? h('button', {class: 'field pick', type: 'button', 'data-k': 'kept',
         'aria-expanded': ui.keptOpen ? 'true' : 'false',
         onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
-      icon('install', 'muted'), h('span', {class: 'grow'}, '从已下载文件选择'),
+      icon('install', 'muted'), h('span', {class: 'grow'}, '从已下载选择'),
       icon('chevron', 'chev muted')) : null,
     ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
       h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
@@ -1831,8 +1833,8 @@ function drawSheet() {
     clearTimeout(el._t);
     if (!el._body) {
       const body = h('div', {class: 'sheet-body'});
-      el.replaceChildren(h('div', {class: 'sheet', role: 'dialog', 'aria-label': '设置'},
-        h('div', {class: 'sheet-bar'}, h('span'), h('h2', null, '设置'),
+      el.replaceChildren(h('div', {class: 'sheet', role: 'dialog', 'aria-label': '关于'},
+        h('div', {class: 'sheet-bar'}, h('span'), h('h2', null, '关于'),
           h('button', {class: 'linkish', type: 'button', onclick: closeSettings}, '完成')), body));
       el._body = body;
       el.onclick = e => { if (e.target === el) closeSettings(); };
@@ -1840,13 +1842,10 @@ function drawSheet() {
     el.getBoundingClientRect();
     el.classList.add('show');
   }
-  const wg = S.loopback.wireguard;
-  const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
-                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error,
-                             ui.homeHelp, (S.settings || {}).theme]);
+  const sig = JSON.stringify([S.version, taskFor('about'), busy()]);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
-    patch(el._body, sig, settingsBody);
+    patch(el._body, sig, aboutBody);
     flip(at);
   }
 }
