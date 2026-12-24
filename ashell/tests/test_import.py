@@ -523,6 +523,21 @@ class Page(unittest.TestCase):
         said = self.app.import_pairing("old.plist", base64.b64encode(as_file(KEYS.record())).decode())
         self.assertIn("refuses through Loopback", said)
 
+    def test_page_says_which_records_the_pairing_holds(self):
+        _, remote = remote_keys()
+        cases = [
+            ("lockdown.plist", KEYS.record(), {"lockdown": True, "remote": False}),
+            ("both.plist", dict(KEYS.record(), **remote), {"lockdown": True, "remote": True}),
+            ("remote.plist", dict(remote, UDID=UDID), {"lockdown": False, "remote": True}),
+        ]
+        for name, record, want in cases:
+            with self.subTest(name=name):
+                self.app.import_pairing(name, base64.b64encode(as_file(record)).decode())
+                self.assertEqual(self.app.snapshot()["device"]["records"], want)
+        self.app.forget_pairing()
+        self.assertEqual(self.app.snapshot()["device"]["records"],
+                         {"lockdown": False, "remote": False})
+
     def test_from_ios_27_pairing_itself_stays(self):
         os.environ["SIBOOT_IOS"] = "27.2"
         self.assertTrue(self.app.snapshot()["self_pair"])

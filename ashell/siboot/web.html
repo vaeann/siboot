@@ -207,6 +207,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
+.record-mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.record-mark .icon { width: 15px; height: 15px; stroke-width: 2.4; }
+.record-mark.on { background: var(--positive); color: #fff; }
+.record-mark.off { background: var(--seg); color: var(--muted); }
+.row.record-missing .strong { color: var(--muted); }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
@@ -1598,13 +1603,23 @@ function pairingFileHelp() {
     : '在电脑上的 idevice_pair 中选择「Remote pairing」，点击「Create」，再点击「Save to file…」。将它放入「文件」App，然后在此导入。';
 }
 
+function pairingRecordRow(name, present, yes, no) {
+  return h('div', {class: 'row' + (present ? '' : ' record-missing'), 'data-k': name},
+    h('span', {class: 'record-mark ' + (present ? 'on' : 'off')}, icon(present ? 'check' : 'close')),
+    h('div', {class: 'grow text'}, h('div', {class: 'strong'}, name), meta(present ? yes : no)));
+}
+
 function pairingBody() {
-  const d = S.device, t = S.targets, own = S.self_pair;
+  const d = S.device, t = S.targets, own = S.self_pair, records = d.records || {};
   return [
     taskBox('pairing'),
     card(sectionTitle('phone', '这台 iPhone'),
       d.paired ? h('div', {class: 'rows'}, kv('名称', d.name || 'iPhone'), kv('机型', d.model), kv('iOS', d.ios), kv('UDID', d.udid),
-                   kv('配对文件', d.imported))
+                   kv('配对文件', d.imported),
+                   pairingRecordRow('经典记录（Lockdown）', records.lockdown,
+                                    '可免回环直连', '未包含，不能免回环直连'),
+                   pairingRecordRow('远程记录（RemotePairing）', records.remote,
+                                    '可开回环连接', '未包含，不能开回环连接'))
                : meta(own ? '尚未配对。' : 'iOS ' + S.this_ios + ' 无法与自身配对：那需要 iOS 27。请改为导入电脑制作的配对文件。'),
       h('div', {class: 'btns'},
         own && primary(d.paired ? '重新配对' : '配对这台 iPhone', () => act('pair_again'), {disabled: busy()}),

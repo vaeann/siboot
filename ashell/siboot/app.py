@@ -71,9 +71,17 @@ class Cancelled(Failure):
 
 def unpaired_device():
     """What the page knows of the iPhone before a pairing. `imported`: the
-    pairing file's name when siboot connects with one imported."""
+    pairing file's name when siboot connects with one imported. `records`:
+    which pairing records the current pairing holds, for Tools › Pairing."""
     return {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None, "vpn": None,
-            "via": None, "mobile": None, "imported": ""}
+            "via": None, "mobile": None, "imported": "",
+            "records": {"lockdown": False, "remote": False}}
+
+
+def record_kinds(record):
+    """Which records a PairingRecord holds: a lockdown record for direct
+    connection, a RemotePairing record for the loopback."""
+    return {"lockdown": record.lockdown is not None, "remote": record.host is not None}
 
 
 def not_paired():
@@ -271,7 +279,8 @@ class App:
         record = flow.load_record()
         if record is not None:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported=record.imported or "")
+                                    model=record.peer.model, imported=record.imported or "",
+                                    records=record_kinds(record))
         account = gsa.Account.load()
         if account is not None:
             self.i["account"]["email"] = account.email
@@ -928,7 +937,7 @@ class App:
         self.drop_session()
         with self.lock:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported="")
+                                    model=record.peer.model, imported="", records=record_kinds(record))
             self.i["targets"] = None
         return record
 
@@ -1747,6 +1756,7 @@ class App:
             # What the network says (Loopback on or off) stays: only the pairing changed.
             was = self.i["device"]
             self.i["device"] = dict(unpaired_device(), paired=True, udid=k.udid, imported=record.imported,
+                                    records=record_kinds(record),
                                     **{n: was.get(n) for n in ("vpn", "via", "mobile")})
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
         log("配对：已导入 %s（%d 字节，%s 记录%s%s）" % (
