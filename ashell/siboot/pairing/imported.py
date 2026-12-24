@@ -19,7 +19,7 @@ given the same file and Export saves it back."""
 import os
 import plistlib
 
-from .. import state
+from .. import devicekind, state
 from . import identity
 
 # A pairing file is a few KB; anything far bigger isn't one (SideInstaller's
@@ -28,8 +28,10 @@ MOST = 1 << 20
 LOCKDOWN_KEYS = ("HostCertificate", "HostPrivateKey", "DeviceCertificate")
 # What opening a lockdown session needs besides the certificates.
 SESSION_KEYS = ("HostID", "SystemBUID")
-NOT_A_PAIRING_FILE = ("%s 不是配对文件。请选择电脑制作的文件：包含这台 iPhone 配对信息的 "
-                      ".mobiledevicepairing 或 .plist（jitterbugpair、idevice_pair、pymobiledevice3）。")
+def not_a_pairing_file(filename):
+    return ("%s 不是配对文件。请选择电脑制作的文件：包含%s配对信息的 "
+            ".mobiledevicepairing 或 .plist（jitterbugpair、idevice_pair、pymobiledevice3）。"
+            % (filename, devicekind.this()))
 
 
 class Kind:
@@ -100,7 +102,7 @@ def save(data, filename):
     filename = os.path.basename(filename or "").strip() or "配对文件"
     k = kind_of(data)
     if not k.usable:
-        raise ValueError(NOT_A_PAIRING_FILE % filename)
+        raise ValueError(not_a_pairing_file(filename))
     state.write_private(path(), data)
     state.write_private(name_path(), filename)
     return k

@@ -27,7 +27,7 @@ import threading
 import time
 import uuid
 
-from .. import state
+from .. import devicekind, state
 from ..log import line as log
 from ..pairing import mdns, netinfo
 from . import lockdown, rppairing, tls_psk, wireguard, xpc
@@ -39,23 +39,39 @@ PAIRING_PORT = 49152
 # The apps that loop 10.7.0.1 back to this iPhone.
 WIREGUARD, LOCALDEVVPN = "WireGuard", "LocalDevVPN"
 
-NO_VPN = "Loopback 未开启。请在 WireGuard 中开启它，然后重试。"
+# Route reasons are stable codes, never the words shown: app.py decides by
+# code, and route_message() writes the sentence for this device (iPhone/iPad).
+NO_VPN, WIREGUARD_TAKEN = "no_vpn", "wireguard_taken"
+MOBILE_DATA, MOBILE_DATA_WIREGUARD = "mobile_data", "mobile_data_wireguard"
+ROUTE_CODES = (NO_VPN, WIREGUARD_TAKEN, MOBILE_DATA, MOBILE_DATA_WIREGUARD)
 NO_ROUTE = "无法连接设备。请连接 Wi-Fi，并在 WireGuard 中开启 Loopback。"
-WIREGUARD_TAKEN = ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，siboot V 因此无法应答。"
-                   "请关闭那个应用：在 App 切换器中将它划掉。然后重试。")
-MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
-               "请连接 Wi-Fi，或在 siboot V 页面尝试蜂窝数据模式（beta）。")
-MOBILE_DATA_WIREGUARD = ("这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
-                         "请连接 Wi-Fi：WireGuard 在飞行模式下会停止，蜂窝数据模式用不了它。")
-REFUSED_ON_MOBILE_DATA = ("这台 iPhone 正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
-                          "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。")
+
+
+def route_message(code):
+    """A route code in words for the page; '' for None or an unknown code."""
+    this = devicekind.this()
+    return {
+        NO_VPN: "Loopback 未开启。请在 WireGuard 中开启它，然后重试。",
+        WIREGUARD_TAKEN: ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，"
+                          "siboot V 因此无法应答。请关闭那个应用：在 App 切换器中将它划掉。然后重试。"),
+        MOBILE_DATA: (this + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
+                      "请连接 Wi-Fi，或在 siboot V 页面尝试蜂窝数据模式（beta）。"),
+        MOBILE_DATA_WIREGUARD: (this + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。"
+                                "请连接 Wi-Fi：WireGuard 在飞行模式下会停止，蜂窝数据模式用不了它。"),
+    }.get(code, "")
+
+
+def refused_on_mobile_data(host, port):
+    return (devicekind.this() + "正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
+            "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。") % (host, port)
 NO_ANSWER = "设备停止应答了。请将 Loopback 关闭再开启，然后重试。"
 NOT_FOUND = "设备的配对服务没有应答。请重启设备，然后重试。"
 MOVED = "设备的配对服务换位置了。请重试。"
 SEARCHING = "正在查找设备的配对服务（%d%%）。"
-LOCKDOWN_CLOSED = ("这台 iPhone 在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
-                   "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
-                   "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot V 中导入那个文件。")
+def lockdown_closed():
+    return (devicekind.this() + "在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
+            "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
+            "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot V 中导入那个文件。")
 LOCKDOWN_REFUSED = "lockdownd 拒绝了连接：%s"
 
 
@@ -75,7 +91,7 @@ class RefusedOnMobileData(NoRoute):
 
 class NotPaired(OpenError):
     def __str__(self):
-        return "这台设备不再接受 siboot V 的配对，请重新配对"
+        return devicekind.this() + "不再接受 siboot V 的配对，请重新配对"
 
 
 class LockdownClosed(OpenError):
@@ -365,7 +381,7 @@ def endpoint(progress=lambda pct: None):
         links = netinfo.links()
         if links.mobile_only:
             log("device: on mobile data, not Wi-Fi (%s): not searching the other ports" % links.summary())
-            raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (LOOPBACK, port))
+            raise RefusedOnMobileData(refused_on_mobile_data(LOOPBACK, port))
         tried.append(port)
     for port in advertised_ports():
         if port not in tried and knock(LOOPBACK, port, 5) == ANSWERED:
@@ -507,7 +523,7 @@ class Tunnel:
                 # Direct, not the loopback hang-up LOCKDOWN_CLOSED names:
                 # app.py falls back to the loopback routes on any OpenError.
                 raise OpenError("直连 lockdownd 时连接被挂断：%s" % e)
-            raise LockdownClosed(LOCKDOWN_CLOSED)
+            raise LockdownClosed(lockdown_closed())
         except lockdown.Refused as e:
             log("device: %s" % e)
             if where.source:
@@ -515,7 +531,7 @@ class Tunnel:
             links = netinfo.links()
             if links.mobile_only:
                 log("device: on mobile data, not Wi-Fi (%s)" % links.summary())
-                raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (where.host, where.port))
+                raise RefusedOnMobileData(refused_on_mobile_data(where.host, where.port))
             raise OpenError(LOCKDOWN_REFUSED % e)
         except socket.timeout:
             if where.source:
@@ -548,7 +564,7 @@ class Tunnel:
             links = netinfo.links()
             if links.mobile_only:
                 log("device: on mobile data, not Wi-Fi (%s)" % links.summary())
-                raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (host, pairing_port))
+                raise RefusedOnMobileData(refused_on_mobile_data(host, pairing_port))
             # It answered a moment ago (endpoint): the next time it is looked for again.
             _forget_port()
             raise OpenError(MOVED)

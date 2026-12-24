@@ -1395,12 +1395,12 @@ class MobileDataMode(unittest.TestCase):
         siboot, stages = self.install()
         run = siboot.snapshot()["run"]
         self.assertEqual(stages, [])
-        self.assertEqual(run["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertEqual(run["error"], app_mod.session_mod.route_message(app_mod.session_mod.MOBILE_DATA_WIREGUARD))
         self.assertEqual(run["guide"]["title"], "Join Wi-Fi")
         self.assertEqual(self.dials, [])
         # A tool started by a tap: not offered either; the route check says why.
         self.task(siboot, lambda a: a.device())
-        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.route_message(app_mod.session_mod.MOBILE_DATA_WIREGUARD))
         self.assertIn("Mobile Data Mode: not offered for Reading the iPhone: WireGuard stops in Airplane Mode.",
                       self.logged)
 
@@ -1414,7 +1414,7 @@ class MobileDataMode(unittest.TestCase):
             if not siboot.busy():
                 break
             time.sleep(0.05)
-        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.NO_VPN)
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.route_message(app_mod.session_mod.NO_VPN))
         self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device()))
         for _ in range(200):
             q = siboot.snapshot()["question"]
@@ -1494,7 +1494,7 @@ class MobileDataMode(unittest.TestCase):
         siboot = app_mod.App()
         siboot.headless = True
         self.assertEqual(self.task(siboot, lambda a: a.device_for_tool()), [])
-        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.MOBILE_DATA)
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.route_message(app_mod.session_mod.MOBILE_DATA))
 
     def test_pairing_needs_wifi(self):
         siboot = app_mod.App()

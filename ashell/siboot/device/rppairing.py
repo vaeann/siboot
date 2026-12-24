@@ -7,7 +7,7 @@ import base64
 import json
 import socket
 
-from .. import crypto
+from .. import crypto, devicekind
 from ..pairing import tlv8
 
 # In a VerifyError when nothing answered at all (session.py tells it apart).
@@ -20,7 +20,7 @@ class NotPaired(Exception):
     """The device no longer knows this host: pair again."""
 
     def __str__(self):
-        return "这台设备不再接受 siboot V 的配对，请重新配对"
+        return devicekind.this() + "不再接受 siboot V 的配对，请重新配对"
 
 
 class VerifyError(Exception):

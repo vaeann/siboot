@@ -41,7 +41,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import app as app_mod
-from . import ashell, catalog, state
+from . import ashell, catalog, devicekind, state
 from .apple import anisette
 from .device import wireguard
 from .log import line as log
@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     f.write(piece)
                 except OSError:
-                    failure = "无法保存文件（iPhone 存储空间满了吗？）。"
+                    failure = "无法保存文件（%s 存储空间满了吗？）。" % devicekind.word()
                     break
                 received += len(piece)
         if failure is None and not catalog.is_zip(part):
@@ -454,7 +454,7 @@ def action(app, r, web):
             url = _s(r, "url").strip()
             return task("install", "正在下载 IPA", lambda x: x.custom_from_link(url))
         if a == "apps":
-            return task("apps", "正在读取 iPhone", lambda x: x.load_apps())
+            return task("apps", "正在读取 " + devicekind.word(), lambda x: x.load_apps())
         if a == "refresh":
             only = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None
             return task("apps", "正在刷新", lambda x: x.refresh(only))
@@ -535,10 +535,8 @@ def action(app, r, web):
             return task("settings", "开发者模式", lambda x: x.developer_mode(on))
         if a == "check":
             if r.get("now") is True:
-                # Turn on Loopback's Check again: answered when it's done.
-                why = app.check_loopback()
-                on = app.snapshot_device()["vpn"] is True
-                return {"ok": True, "on": on, "message": "" if on else why}
+                # Check connection: direct first, answered when it's done.
+                return dict(ok=True, **app.check_connection())
             app.check_network()
             return ok
         if a == "mobile_note":
@@ -554,8 +552,8 @@ def action(app, r, web):
             path = os.path.join(state.exports(), "siboot V 图标.png")
             with open(path, "wb") as f:
                 f.write(pkgutil.get_data(__package__, "assets/SibootLogo.png"))
-            return {"ok": True, "message": "图标已保存到「文件」：我的 iPhone › %s › siboot"
-                                           % ashell.app_name()}
+            return {"ok": True, "message": "图标已保存到「文件」：%s › %s › siboot"
+                                           % (devicekind.mine(), ashell.app_name())}
         if a == "ignore_update":
             app.ignore_update()
             return ok
@@ -573,8 +571,8 @@ def action(app, r, web):
         if a == "save_wireguard":
             path = wireguard.write_config(state.exports())
             log("loopback: %s saved for WireGuard" % os.path.basename(path))
-            return {"ok": True, "message": "已保存到「文件」：我的 iPhone › %s › siboot › %s"
-                                           % (ashell.app_name(), os.path.basename(path))}
+            return {"ok": True, "message": "已保存到「文件」：%s › %s › siboot › %s"
+                                           % (devicekind.mine(), ashell.app_name(), os.path.basename(path))}
         if a == "bridge_bar":
             # The page's size changed: SwiftUI may have shown the navigator
             # bar again over a-Shell's browser (bridge.py's fallback).
@@ -601,4 +599,4 @@ def save_file(name, data):
         raise app_mod.Failure("文件没有完整收到。")
     with open(os.path.join(state.exports(), name), "wb") as f:
         f.write(content)
-    return "已保存到「文件」：我的 iPhone › %s › siboot › %s" % (ashell.app_name(), name)
+    return "已保存到「文件」：%s › %s › siboot › %s" % (devicekind.mine(), ashell.app_name(), name)

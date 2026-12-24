@@ -32,7 +32,7 @@ import time
 import urllib.parse
 import uuid
 
-from .. import ashell, awake, http, state
+from .. import ashell, awake, devicekind, http, state
 from ..log import line as log
 from . import services
 from .xpc import I64, FileTransfer, RemoteXpc
@@ -329,7 +329,7 @@ def ensure_ddi(session, client, progress):
     if not uses_cryptex(session):
         return mount_personalized(session, client, progress)
     identity, payloads = _ddi_files(client, progress)
-    progress("正在请 Apple 为这台设备签署磁盘映像")
+    progress("正在请 Apple 为%s签署磁盘映像" % devicekind.this())
     chip = cryptexd(session, "read-personalization-id", {})
     if not isinstance(chip, dict):
         raise JitError("cryptexd 没有发送个性化标识")
@@ -424,7 +424,7 @@ def personalized_request(manifest, identifiers, ecid, nonce):
         except JitError:
             continue
     if identity is None:
-        raise JitError("磁盘映像里没有适用于这台设备的构建（主板 %#x，芯片 %#x）" % (board, chip))
+        raise JitError("磁盘映像里没有适用于%s的构建（主板 %#x，芯片 %#x）" % (devicekind.this(), board, chip))
     req = {"@HostPlatformInfo": "mac", "@VersionInfo": "libauthinstall-1033.0.2",
            "@UUID": str(uuid.uuid4()).upper(), "@ApImg4Ticket": True, "@BBTicket": True,
            "ApBoardID": board, "ApChipID": chip, "ApECID": ecid, "ApNonce": nonce, "ApProductionMode": True,
@@ -467,7 +467,7 @@ def mount_personalized(session, client, progress):
     manifest = plistlib.loads(_fetch(client, "BuildManifest.plist", PERSONALIZED_DDI))
     image = _fetch(client, "Image.dmg", PERSONALIZED_DDI)
     trustcache = _fetch(client, "Image.dmg.trustcache", PERSONALIZED_DDI)
-    progress("正在请 Apple 为这台设备签署磁盘映像")
+    progress("正在请 Apple 为%s签署磁盘映像" % devicekind.this())
     s = services.ServiceConn.open(session, IMAGE_MOUNTER)
     try:
         try:

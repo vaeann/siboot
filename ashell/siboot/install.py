@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import catalog, der, state
+from . import catalog, der, devicekind, state
 from .apple import portal as portal_mod
 from .device import services
 from .log import line as log
@@ -119,7 +119,7 @@ def certificate(ctx):
 def shared(ctx):
     """The certificate, this iPhone registered with the team, and the team's
     App IDs, at the same time."""
-    ctx.status("正在注册这台 iPhone 并获取证书")
+    ctx.status("正在注册%s并获取证书" % devicekind.this())
     team = ctx.team.id
     with ThreadPoolExecutor(3) as pool:
         cert = pool.submit(certificate, ctx)
@@ -128,7 +128,7 @@ def shared(ctx):
         try:
             device.result()
         except portal_mod.PortalError as e:
-            raise InstallError("Apple 未能注册这台 iPhone（%s）。" % e)
+            raise InstallError("Apple 未能注册%s（%s）。" % (devicekind.this(), e))
         return Shared(cert.result(), app_ids.result())
 
 

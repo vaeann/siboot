@@ -9,6 +9,7 @@ import struct
 import time
 import uuid
 
+from .. import devicekind
 from ..log import line as log
 from . import lockdown
 
@@ -432,7 +433,7 @@ def install_profile(session, profile):
         s.close()
     status = reply.get("Status")
     if status != 0:
-        raise ServiceError("iPhone 拒绝了描述文件（状态 %r）" % (status,))
+        raise ServiceError("%s 拒绝了描述文件（状态 %r）" % (devicekind.word(), status))
 
 
 def profiles(session):
@@ -445,7 +446,7 @@ def profiles(session):
         s.close()
     status = reply.get("Status")
     if isinstance(status, int) and status != 0:
-        raise ServiceError("iPhone 没有列出它的描述文件（状态 %d）" % status)
+        raise ServiceError("%s 没有列出它的描述文件（状态 %d）" % (devicekind.word(), status))
     payload = reply.get("Payload")
     return [bytes(p) for p in payload if isinstance(p, bytes)] if isinstance(payload, list) else []
 

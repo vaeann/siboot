@@ -29,6 +29,7 @@ import socket
 import threading
 import time
 
+from . import devicekind
 from .ashell import app_name
 from .device import session as session_mod
 from .log import line as log
@@ -43,9 +44,17 @@ NEEDS = {
                 "sign-in and signing"),
     "apple": ("接下来，siboot V 要登录 Apple，这需要联网。", "sign-in"),
     "download": ("接下来，siboot V 要下载应用，这需要联网。", "the download"),
-    "disk image": ("接下来，siboot V 要下载开发者磁盘镜像并让 Apple 为这台 iPhone 签名，这需要联网。",
-                   "the disk image"),
+    "disk image": (None, "the disk image"),  # its sentence names the device: needs()
 }
+
+def needs(why):
+    """NEEDS[why], with the disk image's sentence naming this device."""
+    sentence, log_words = NEEDS[why]
+    if sentence is None:
+        sentence = ("接下来，siboot V 要下载开发者磁盘镜像并让 Apple 为%s签名，这需要联网。"
+                    % devicekind.this())
+    return sentence, log_words
+
 
 # What a popup waits for, shown under its steps.
 WAIT_AIRPLANE = "正在等待飞行模式…"
@@ -225,7 +234,7 @@ class Mode:
             return
         a = self.action()
         a.airplane += 1
-        sentence, words = NEEDS[need]
+        sentence, words = needs(need)
         started = time.monotonic()
         self._log("asking for Airplane Mode off, for %s." % words)
 
@@ -269,7 +278,7 @@ class Mode:
         self._set(note=False)
         answer = self.app.ask(
             "mobile", "试试蜂窝数据模式？",
-            "这台 iPhone 正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
+            devicekind.this() + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
             notes=["蜂窝数据模式用飞行模式绕过这个问题：siboot V 连接时你打开飞行模式，需要联网时再关掉。"
                    "什么时候开关，siboot V 会告诉你。"],
             button="试试蜂窝数据模式", stage="offer",

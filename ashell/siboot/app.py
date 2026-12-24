@@ -13,7 +13,8 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, lcapps, loopback, mobiledata, sources, state
+from . import (VERSION, ashell, catalog, devicekind, handoff, held, install, lcapps, loopback,
+               mobiledata, sources, state)
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -25,18 +26,27 @@ STEPS = ("network", "pair", "connect", "signin", "download", "sign", "install", 
 PENDING, ACTIVE, WAITING, DONE, FAILED = "pending", "active", "waiting", "done", "failed"
 
 DEVMODE_OFF = "开发者模式未打开。"
-NO_DEVICE = "这台 iPhone 还没配对。请在「工具 › 配对」里配对。"
+
+
+def no_device():
+    return devicekind.this() + "还没配对。请在「工具 › 配对」里配对。"
 # Below iOS 27 Settings has no Pair with siboot: a pairing file made on a
 # computer is imported instead (pairing/imported.py), as SideInstaller asks.
 NEEDS_PAIRING_FILE = "iOS %s 不能与自身配对：那需要 iOS 27。请在「工具 › 配对」里导入在电脑上制作的配对文件。"
-IMPORTED_REFUSED = ("这台 iPhone 不接受你导入的配对文件（%s）：它属于另一台 iPhone，或者这台 iPhone 此后被抹掉、"
-                    "或重置了对电脑的信任。请在电脑上重新制作一个再导入。")
-IMPORT_GUIDE = {"title": "导入配对文件", "action": ["打开「工具 › 配对」", "#tools/pairing"], "steps": [
-    "在电脑上，将这台 iPhone 插上并解锁，然后打开 idevice_pair。",
-    "选择“Remote pairing”（iOS 26.4 及更高版本需要它；更低版本可用“Lockdown”），点“Create”，再点"
-    "“Save to file…”。iOS 26.4 以下也可以用 jitterbugpair 或 StikDebug 的配对文件。",
-    "把文件放到这台 iPhone 的「文件」里（隔空投送、iCloud 云盘）。",
-    "在 siboot V 里打开「工具 › 配对」，点「导入配对文件」。"]}
+def imported_refused(name):
+    this = devicekind.this()
+    return (this + "不接受你导入的配对文件（%s）：它属于另一台设备，或者" % name + this +
+            "此后被抹掉、或重置了对电脑的信任。请在电脑上重新制作一个再导入。")
+
+
+def import_guide():
+    this = devicekind.this()
+    return {"title": "导入配对文件", "action": ["打开「工具 › 配对」", "#tools/pairing"], "steps": [
+        "在电脑上，将" + this + "插上并解锁，然后打开 idevice_pair。",
+        "选择“Remote pairing”（iOS 26.4 及更高版本需要它；更低版本可用“Lockdown”），点“Create”，再点"
+        "“Save to file…”。iOS 26.4 以下也可以用 jitterbugpair 或 StikDebug 的配对文件。",
+        "把文件放到" + this + "的「文件」里（隔空投送、iCloud 云盘）。",
+        "在 siboot V 里打开「工具 › 配对」，点「导入配对文件」。"]}
 BUSY = "siboot V 正忙。等它完成后再试。"
 PAIRING_NEEDS_WIFI = ("配对需要 Wi-Fi：siboot V 通过 Wi-Fi 让「设置」看到它。连上 Wi-Fi 配对一次；"
                       "之后蜂窝数据模式（beta）就能在蜂窝数据下使用。")
@@ -70,10 +80,12 @@ class Cancelled(Failure):
 
 
 def unpaired_device():
-    """What the page knows of the iPhone before a pairing. `imported`: the
+    """What the page knows of the device before a pairing. `imported`: the
     pairing file's name when siboot connects with one imported. `records`:
-    which pairing records the current pairing holds, for Tools › Pairing."""
-    return {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None, "vpn": None,
+    which pairing records the current pairing holds, for Tools › Pairing.
+    `kind`: iPhone/iPad/设备, for every word that names the device."""
+    return {"paired": False, "name": "", "udid": "", "model": "", "kind": devicekind.current(),
+            "ios": "", "devmode": None, "vpn": None,
             "via": None, "mobile": None, "imported": "",
             "records": {"lockdown": False, "remote": False}}
 
@@ -87,7 +99,7 @@ def record_kinds(record):
 def not_paired():
     """Why there's no device yet: not paired, or (below iOS 27, which can't
     pair with itself) no pairing file imported."""
-    return NO_DEVICE if flow.can_self_pair() else NEEDS_PAIRING_FILE % ashell.ios_text()
+    return no_device() if flow.can_self_pair() else NEEDS_PAIRING_FILE % ashell.ios_text()
 
 
 class NotPairedYet(Exception):
@@ -198,7 +210,7 @@ def sign_failure(e):
         guide = {"title": "验证 Apple ID 的邮箱", "action": None, "steps": [
             "在 account.apple.com 验证你的邮箱。", "然后重新安装。"]}
     elif "register this iphone" in m or "8220" in m:
-        guide = {"title": "Apple 不肯注册这台 iPhone", "action": None, "steps": [
+        guide = {"title": "Apple 不肯注册" + devicekind.this(), "action": None, "steps": [
             "一个团队每年可注册 100 台设备。", "稍后再试，或者换一个 Apple ID。"]}
     else:
         guide = None
@@ -278,8 +290,9 @@ class App:
         }
         record = flow.load_record()
         if record is not None:
+            kind = devicekind.remember(record.peer.model)
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported=record.imported or "",
+                                    model=record.peer.model, kind=kind, imported=record.imported or "",
                                     records=record_kinds(record))
         account = gsa.Account.load()
         if account is not None:
@@ -597,7 +610,7 @@ class App:
     def check_route(self):
         why = self.note_route(session_mod.route())
         if why:
-            raise session_mod.NoRoute(why)
+            raise session_mod.NoRoute(session_mod.route_message(why))
 
     def check_loopback(self):
         """Turn on Loopback's Check again: one quick try, then the whole
@@ -605,6 +618,24 @@ class App:
         if not session_mod.override_endpoint() and not session_mod.vpn_up(tries=1, quiet=True):
             return self.note_route(session_mod.not_up_why())
         return self.note_route(session_mod.route())
+
+    def check_connection(self):
+        """Check connection (Settings, Turn on Loopback's Check again):
+        direct first, freshly computed; when it can go direct the loopback
+        isn't probed at all. Else the loopback check as before. What the
+        page toasts: {direct, on, message}."""
+        direct = self._compute_direct_status()
+        if direct == "ready":
+            return {"direct": direct, "on": True, "message": "免回环直连可用，不用开回环"}
+        if direct == "hotspot":
+            return {"direct": direct, "on": True,
+                    "message": "免回环可用，纯蜂窝时开关一次个人热点"}
+        why = self.check_loopback()
+        d = self.snapshot_device()
+        if d["vpn"] is True:
+            return {"direct": direct, "on": True,
+                    "message": "回环已开启" + (" · " + d["via"] if d["via"] else "")}
+        return {"direct": direct, "on": False, "message": session_mod.route_message(why)}
 
     def snapshot_device(self):
         with self.lock:
@@ -624,7 +655,7 @@ class App:
                                                                      session_mod.loopback_kind() or "siboot V 分辨不出的应用"))
                 return True
             why = session_mod.not_up_why()
-            return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
+            return WAITING_LOOPBACK if why == session_mod.NO_VPN else session_mod.route_message(why)
 
         self.hold(dict(kind="loopback", title="打开回环"), poll, cancelled)
 
@@ -670,6 +701,17 @@ class App:
                 return value
             self._direct_computing = True
         try:
+            value = self._compute_direct_status()
+        finally:
+            with self._direct_lock:
+                self._direct_computing = False
+        return value
+
+    def _compute_direct_status(self):
+        """`_direct_status` without the cache: compute now, keep the answer
+        for the polls. Check connection asks for this, so its toast is
+        about the network as it is, not as it was five seconds ago."""
+        try:
             state = self._direct_state(flow.load_record())
             if state is None or state[0].offline:
                 value = "none"
@@ -683,7 +725,6 @@ class App:
             value = "none"
         with self._direct_lock:
             self._direct_cache = (time.monotonic(), value)
-            self._direct_computing = False
         return value
 
     def _try_direct(self, record, source):
@@ -790,11 +831,13 @@ class App:
                         return v
                 return ""
 
+            model = field("ProductType", "ProductType") or record.peer.model
+            kind = devicekind.remember(model)
             with self.lock:
                 d = self.i["device"]
                 d.update(devmode=dm, paired=True, udid=field("UniqueDeviceID", "UniqueDeviceID") or s.udid,
                          name=field("DeviceName", "DeviceName") or record.peer.name,
-                         model=field("ProductType", "ProductType") or record.peer.model,
+                         model=model, kind=kind,
                          ios=field("ProductVersion", "OSVersion"), imported=record.imported or "")
             # What JIT's choice needs (TXM or not): the model and iOS, as RSD says them.
             self.facts = {k: s.properties.get(k) for k in ("ProductType", "OSVersion")}
@@ -883,7 +926,7 @@ class App:
         if links.known and not links.wifi:
             log("配对：不在 Wi-Fi 上（%s）" % links.summary())
             raise Failure(PAIRING_NEEDS_WIFI, {"title": "配对需要 Wi-Fi", "action": None, "steps": [
-                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot V 只需配对这台 iPhone 一次；之后"
+                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot V 只需配对" + devicekind.this() + "一次；之后"
                 "蜂窝数据模式（beta）就能在蜂窝数据下使用。"]})
 
     def pair_now(self):
@@ -892,9 +935,9 @@ class App:
         running behind Settings). Below iOS 27 Settings has no Pair with
         siboot: a pairing file is imported instead."""
         if not flow.can_self_pair():
-            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
+            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), import_guide())
         self.pairing_network()
-        go = self.ask("pairing", "配对这台 iPhone", button="开始配对", steps=[
+        go = self.ask("pairing", "配对" + devicekind.this(), button="开始配对", steps=[
             "点「开始配对」，然后打开「设置 › 隐私与安全性 › 开发者模式」。",
             "点底部的「与 siboot V 配对」。",
             "输入你的密码，然后输入 siboot V 的配对码。",
@@ -935,9 +978,11 @@ class App:
             with self.lock:
                 self.i["pairing"] = None
         self.drop_session()
+        kind = devicekind.remember(record.peer.model)
         with self.lock:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported="", records=record_kinds(record))
+                                    model=record.peer.model, kind=kind, imported="",
+                                    records=record_kinds(record))
             self.i["targets"] = None
         return record
 
@@ -1031,7 +1076,7 @@ class App:
 
     def context(self, apple, team):
         with self.lock:
-            udid, name = self.i["device"]["udid"], self.i["device"]["name"] or "iPhone"
+            udid, name = self.i["device"]["udid"], self.i["device"]["name"] or devicekind.word()
         return install.Context(self.portal(apple), team, udid, name, self.choose, self.status, self.progress)
 
     # ------------------------------------------------------------ Install
@@ -1327,7 +1372,7 @@ class App:
                 self.wait_for_loopback("安装已取消。")
                 self.set_step("network", ACTIVE)
                 continue
-            raise Failure(why, route_guide(why))
+            raise Failure(session_mod.route_message(why), route_guide(why))
         self.set_step("network", DONE)
 
         # 2 · Get pairing file, 3 · Open the device link.
@@ -1335,7 +1380,7 @@ class App:
         while True:
             if flow.load_record() is None:
                 if not flow.can_self_pair():
-                    raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
+                    raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), import_guide())
                 self.set_step("pair", WAITING)
                 self.pair_now()
                 paired_now = True
@@ -1362,11 +1407,11 @@ class App:
                 if record is not None and record.imported:
                     # Only an iPhone that pairs with itself gets past a refused file.
                     if not flow.can_self_pair():
-                        raise Failure(IMPORTED_REFUSED % record.imported, IMPORT_GUIDE)
-                    log("安装：这台 iPhone 不接受导入的配对文件；正在与自身配对")
+                        raise Failure(imported_refused(record.imported), import_guide())
+                    log("安装：%s不接受导入的配对文件；正在与自身配对" % devicekind.this())
                     imported.clear()
                 else:
-                    log("安装：这台 iPhone 不再接受保存的配对；正在重新配对")
+                    log("安装：%s不再接受保存的配对；正在重新配对" % devicekind.this())
                     try:
                         os.remove(flow.record_path())
                     except OSError:
@@ -1374,17 +1419,17 @@ class App:
                 self.set_step("connect", PENDING)
                 continue
             if isinstance(last, session_mod.LockdownClosed):
-                raise Failure(str(last), IMPORT_GUIDE)
+                raise Failure(str(last), import_guide())
             if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
                 raise Failure(str(last))
-            raise Failure("连不上这台 iPhone（%s）。请检查回环后再试。" % last)
+            raise Failure("连不上%s（%s）。请检查回环后再试。" % (devicekind.this(), last))
         with self.lock:
             devmode, ios = self.i["device"]["devmode"], self.i["device"]["ios"]
         if devmode is False:
             raise Failure(DEVMODE_OFF, {"title": "打开开发者模式", "action": [
                 "在「设置」中显示开发者模式", "devmode_show"], "steps": [
                 "打开「设置 › 隐私与安全性 › 开发者模式」。",
-                "iPhone 会重启。解锁后点「打开」。",
+                devicekind.word() + " 会重启。解锁后点「打开」。",
                 "在 %s 里输入 sibootv，然后重新安装。" % ashell.app_name()]})
         need = catalog.minimum_ios(build)
         have = catalog.version_numbers(ios)
@@ -1500,7 +1545,7 @@ class App:
         (`by_siboot`), which can all be refreshed: a new profile needs no IPA,
         and signing again uses the one siboot kept."""
         s = self.device_for_tool()
-        self.status("正在读取 iPhone 上的应用和描述文件")
+        self.status("正在读取 %s 上的应用和描述文件" % devicekind.word())
         apps = services.installed_apps(s)
         try:
             profiles = [bundle.profile_plist(p) for p in services.profiles(s)]
@@ -1553,7 +1598,7 @@ class App:
         record = flow.load_record()
         for entry in entries:
             if on_device and entry.bundle_id not in on_device:
-                log("续签：%s 已不在这台 iPhone 上；正在忘记它" % entry.bundle_id)
+                log("续签：%s 已不在%s上；正在忘记它" % (entry.bundle_id, devicekind.this()))
                 install.save([e for e in install.installed() if e.bundle_id != entry.bundle_id])
                 continue
             self.status("正在续签 %s" % entry.name)
@@ -1757,7 +1802,7 @@ class App:
             was = self.i["device"]
             self.i["device"] = dict(unpaired_device(), paired=True, udid=k.udid, imported=record.imported,
                                     records=record_kinds(record),
-                                    **{n: was.get(n) for n in ("vpn", "via", "mobile")})
+                                    **{n: was.get(n) for n in ("vpn", "via", "mobile", "kind")})
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
         log("配对：已导入 %s（%d 字节，%s 记录%s%s）" % (
             record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
@@ -1771,7 +1816,7 @@ class App:
 
     def pair_again(self):
         if not flow.can_self_pair():
-            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
+            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), import_guide())
         self.pairing_network()
         self.check_route()
         record = self.pair_now()
@@ -1868,8 +1913,8 @@ class App:
                 except Exception:
                     size = 0
                 mb = "（%d MB）" % (size // 1000000) if size > 0 else ""
-                if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在这台 iPhone 上。siboot V "
-                                    "只下载一次%s。" % mb, "下载"):
+                if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在%s上。siboot V "
+                                    "只下载一次%s。" % (devicekind.this(), mb), "下载"):
                     raise Cancelled("JIT 已取消。")
             # Downloaded or not, Apple signs it for this iPhone.
             self.mobile.require_internet("disk image")
@@ -1887,7 +1932,7 @@ class App:
              if e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
              or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
         if lc is None:
-            raise Failure("这台 iPhone 上没有 LiveContainer：请先在「安装」标签页安装它。")
+            raise Failure("%s上没有 LiveContainer：请先在「安装」标签页安装它。" % devicekind.this())
         return lc
 
     def load_lc_apps(self):
@@ -2044,7 +2089,7 @@ class App:
                 raise Failure("iOS 只允许在没有密码时这样做（%s）。请改为在「设置」中显示它。" % e)
             raise
         if turn_on:
-            return "iPhone 正在重启。解锁后点「打开」。"
+            return devicekind.word() + " 正在重启。解锁后点「打开」。"
         return "开发者模式现在位于「设置 › 隐私与安全性」。"
 
     def update_siboot(self):

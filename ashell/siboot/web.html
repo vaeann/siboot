@@ -210,6 +210,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .record-mark { display: inline-flex; vertical-align: -3px; margin-left: 5px; }
 .record-mark .icon { width: 16px; height: 16px; stroke-width: 2.6; }
 .record-mark.on { color: var(--positive); }
+.record-mark.warn { color: var(--warning); }
 .record-mark.off { color: var(--muted); }
 .row.record-missing .v { color: var(--muted); }
 
@@ -746,6 +747,17 @@ const ui = {
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
 /** The app siboot runs in, as the iPhone names it (Files, Settings): a-Shell or a-Shell mini. */
 const APP = () => (S && S.app_name) || 'a-Shell';
+/** This device's kind for words that name it: iPhone, iPad, or 设备 until a
+ * model identifier has said (the backend's device.kind, else its model). */
+const deviceKind = () => {
+  const d = (S && S.device) || {};
+  if (d.kind === 'iPhone' || d.kind === 'iPad') return d.kind;
+  if ((d.model || '').startsWith('iPhone')) return 'iPhone';
+  if ((d.model || '').startsWith('iPad')) return 'iPad';
+  return '设备';
+};
+const thisDevice = () => deviceKind() === '设备' ? '这台设备' : '这台 ' + deviceKind();
+const myDevice = () => deviceKind() === '设备' ? '我的设备' : '我的 ' + deviceKind();
 /** A stop the user asked for (Cancel, a popup closed): no error to show. */
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
@@ -1219,7 +1231,7 @@ function installHeader() {
   else if (S.direct === 'ready') dot = dotLine('免回环直连可用', 'positive');
   else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒开关热点', 'warning');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
-  else dot = dotLine(d.paired ? '已配对 with ' + (d.name || '这台 iPhone') : '尚未配对', 'muted');
+  else dot = dotLine(d.paired ? '已配对 with ' + (d.name || thisDevice()) : '尚未配对', 'muted');
   return [brand('SibootLogo', 'siboot V', dot), updateBanner()];
 }
 
@@ -1316,9 +1328,9 @@ function requirement() {
     h('div', {class: 'btns'}, importPairingButton({small: true})))));
   const loopback = S.device.vpn === false && S.direct !== 'ready' && S.direct !== 'hotspot' && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
     h('div', {class: 'strong'}, '开启回环'),
-    meta('siboot V 通过回环连接这台 iPhone，回环是 WireGuard 中的一个 VPN。'),
+    meta('siboot V 通过回环连接' + thisDevice() + '，回环是 WireGuard 中的一个 VPN。'),
     h('div', {class: 'btns'}, secondary('设置回环', loopbackLocal, {small: true, icon: 'link'}),
-      secondary('重新检查', () => act('check', null, true), {small: true, icon: 'refresh'})))));
+      secondary('重新检查', checkConnection, {small: true, icon: 'refresh'})))));
   return [pairing, loopback].filter(Boolean);
 }
 
@@ -1444,7 +1456,7 @@ function myAppsBody() {
                                               : '免费 Apple ID 的应用有效期为 7 天，续签后重新计时。');
   if (!S.device.paired) {
     return [taskBox('apps'), S.installed.length
-      ? card(meta('重新配对这台 iPhone，即可查看 siboot V 安装的应用。'),
+      ? card(meta('重新配对' + thisDevice() + '，即可查看 siboot V 安装的应用。'),
           h('div', {class: 'btns'}, secondary('配对', () => go('tools/pairing'), {icon: 'link'})))
       : card(meta('siboot V 安装的应用会显示在这里，并标明剩余有效期。'),
           h('div', {class: 'btns'}, secondary('前往安装', () => go('install'), {icon: 'install'})))];
@@ -1453,7 +1465,7 @@ function myAppsBody() {
     return [taskBox('apps'), card(lasts, h('div', {class: 'btns'}, primary('加载应用', () => act('apps'), {disabled: busy()})))];
   }
   if (!mine.length) {
-    return [taskBox('apps'), card(meta('siboot V 安装的应用都不在这台 iPhone 上。'),
+    return [taskBox('apps'), card(meta('siboot V 安装的应用都不在' + thisDevice() + '上。'),
       h('div', {class: 'btns'}, secondary('前往安装', () => go('install'), {icon: 'install'}),
         secondary('重新加载', () => act('apps'), {disabled: busy()})))];
   }
@@ -1614,8 +1626,8 @@ function pairingBody() {
   const d = S.device, t = S.targets, own = S.self_pair, records = d.records || {};
   return [
     taskBox('pairing'),
-    card(sectionTitle('phone', '这台 iPhone'),
-      d.paired ? h('div', {class: 'rows'}, kv('名称', d.name || 'iPhone'), kv('机型', d.model), kv('iOS', d.ios), kv('UDID', d.udid),
+    card(sectionTitle('phone', thisDevice()),
+      d.paired ? h('div', {class: 'rows'}, kv('名称', d.name || deviceKind()), kv('机型', d.model), kv('iOS', d.ios), kv('UDID', d.udid),
                    kv('配对文件', d.imported),
                    pairingRecordRow('Lockdown记录', records.lockdown,
                                     '可免回环直连', '未包含，不能免回环直连'),
@@ -1623,7 +1635,7 @@ function pairingBody() {
                                     '可开回环连接', '未包含，不能开回环连接'))
                : meta(own ? '尚未配对。' : 'iOS ' + S.this_ios + ' 无法与自身配对：那需要 iOS 27。请改为导入电脑制作的配对文件。'),
       h('div', {class: 'btns'},
-        own && primary(d.paired ? '重新配对' : '配对这台 iPhone', () => act('pair_again'), {disabled: busy()}),
+        own && primary(d.paired ? '重新配对' : '配对' + thisDevice(), () => act('pair_again'), {disabled: busy()}),
         importPairingButton({primary: !own}),
         d.paired && secondary('导出配对文件', async () => {
           const j = await act('export_pairing');
@@ -1671,7 +1683,7 @@ function jitBody() {
     taskBox('jit'),
     card(meta('适用于模拟器和其他需要 JIT 的应用。在快捷指令中：sibootv openjit 加上应用的 Bundle ID。'),
       h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载应用', () => act('jit_apps'), {disabled: busy()})),
-      list && list.length && !S.jit_txm && meta('这台 iPhone 没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
+      list && list.length && !S.jit_txm && meta(thisDevice() + '没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
       list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
             S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, '附加后即释放')),
@@ -1807,7 +1819,7 @@ function aboutBody() {
     icon('out', 'accent')));
   return [
     brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'),
-    card(h('p', null, 'siboot 可以在这台 iPhone 上安装 SideInstaller、SideStore、LiveContainer、Madeira、AltStore 或任意 IPA，' +
+    card(h('p', null, 'siboot 可以在' + thisDevice() + '上安装 SideInstaller、SideStore、LiveContainer、Madeira、AltStore 或任意 IPA，' +
                       '无需电脑，并带有 SideInstaller 的工具。'),
       meta('它在 ' + APP() + ' 中运行，并在其浏览器中显示此页面。siboot 工作时请保持 ' + APP() + ' 打开：iOS 会停止后台运行的它。' +
            '配对时，画中画会让它继续运行。' +
@@ -1895,7 +1907,7 @@ function settingsBody() {
       h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: '自定义服务器 URL', value: ui.anisetteUrl,
         inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
         secondary('使用', useAnisette))),
-    card(sectionTitle('phone', 'iPhone'),
+    card(sectionTitle('phone', deviceKind()),
       h('div', {class: 'rows'},
         kv('已配对', d.paired ? d.name || d.imported || '是' : '否'),
         kv('本机回环', S.direct === 'ready' ? '免回环'
@@ -1908,8 +1920,8 @@ function settingsBody() {
       h('div', {class: 'btns'},
         d.devmode !== true && secondary('在「设置」中显示开发者模式', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('打开开发者模式', () => localPopup({title: '要打开开发者模式吗？', ok: '打开',
-          message: '仅在未设置锁屏密码时有效。iPhone 将重新启动。', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary('检查回环', () => act('check'), {disabled: busy()}),
+          message: '仅在未设置锁屏密码时有效。' + deviceKind() + ' 将重新启动。', onok: () => act('devmode_on')}), {disabled: busy()}),
+        secondary('检查连接', checkConnection, {disabled: busy()}),
         secondary('设置回环', loopbackLocal),
         d.paired && secondary('忘记配对', () => localPopup({title: '要忘记配对吗？', ok: '忘记', danger: true,
           message: S.self_pair ? 'siboot V 下次会重新配对。' : 'siboot V 需要重新导入配对文件。',
@@ -2140,7 +2152,7 @@ function pairingPopup() {
                           : show && h('p', {class: 'msg'}, '你在「设置」中时，画中画可让 siboot V 继续运行。'),
                   notes(['没有「与 siboot V 配对」？请从「开发者模式」返回，再重新打开它。',
                          '请打开 Wi-Fi，并在「设置 › 隐私与安全性 › 本地网络」中打开 ' + APP() + '。',
-                         '仍然没有？请重新启动 iPhone，然后再次配对。'])],
+                         '仍然没有？请重新启动 ' + deviceKind() + '，然后再次配对。'])],
     actions: [show, secondary('取消', () => { stopPip(); act(S.run.running ? 'cancel' : 'cancel_task'); })]});
 }
 
@@ -2173,15 +2185,50 @@ function mobilePopup(q) {
 // the App Store: WireGuard does it now, with siboot answering it itself
 // (loopback.py).
 
+/** Check connection (Settings, the Install tab, Turn on Loopback): direct
+ * first, the loopback as before when direct can't; the answer toasts. In
+ * Turn on Loopback the loopback coming on closes the popup with its own
+ * toast, so that one answer isn't toasted twice. */
+async function checkConnection() {
+  const j = await act('check', {now: true});
+  if (!j.ok || !j.message) return;
+  if (ui.local && ui.local.loopback && j.on && j.direct === 'none') return;
+  toast(j.message, !j.on);
+}
+
+/** Why direct can't, for Turn on Loopback's first line; '' when it can. */
+function directReason() {
+  if (S.direct === 'ready' || S.direct === 'hotspot') return '';
+  if (!(S.device.records || {}).lockdown)
+    return '当前配对文件没有 Lockdown 记录，不能免回环。';
+  return '当前网络下不能免回环：连上 Wi-Fi，或纯蜂窝时开关一次个人热点。';
+}
+
+/** The direct popup's body: direct works, no loopback software needed. */
+function directBody() {
+  const ready = S.direct === 'ready';
+  const row = (name, value, tone, mark) => h('div', {class: 'row', 'data-k': name},
+    h('span', {class: 'k'}, name),
+    h('span', {class: 'v'}, value, h('span', {class: 'record-mark ' + tone}, icon(mark))));
+  return [
+    h('p', {class: 'msg'}, thisDevice() + '支持免回环直连，不用开回环软件。' +
+                           '安装和续签会直接连接本机；直连失败时会自动退回回环。'),
+    h('div', {class: 'rows'},
+      row('Lockdown记录', '可免回环直连', 'on', 'check'),
+      ready ? row('当前网络', 'Wi-Fi', 'on', 'check')
+            : row('当前网络', '纯蜂窝 · 需开关热点', 'warn', 'warn')),
+  ];
+}
+
 /** The Turn on Loopback popup's body; `waiting`: what siboot waits for, when it's siboot's question. */
-function loopbackBody(waiting) {
+function loopbackBody(waiting, reason) {
   const L = S.loopback;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    h('p', {class: 'msg'}, 'siboot V 通过一个把连接送回这台 iPhone 的 VPN 连接它。' +
+    h('p', {class: 'msg'}, (reason || '') + 'siboot V 通过一个把连接送回' + thisDevice() + '的 VPN 连接它。' +
                            'LocalDevVPN 以前就是做这个的，但它已从 App Store 下架：请改用 WireGuard。'),
     steps(['从 App Store 获取 WireGuard。',
-           '轻点「保存 ' + L.conf + '」。在 WireGuard 中轻点 +，再轻点「从文件或压缩包创建」，然后在「我的 iPhone › ' +
+           '轻点「保存 ' + L.conf + '」。在 WireGuard 中轻点 +，再轻点「从文件或压缩包创建」，然后在「' + myDevice() + ' › ' +
            APP() + ' › siboot」中选择它。',
            '在 WireGuard 中打开回环，然后返回此处。']),
     h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
@@ -2192,15 +2239,20 @@ function loopbackBody(waiting) {
   ];
 }
 
-/** Turn on Loopback from a tap (the Install tab, Settings). Opened while Loopback is off, it closes by itself once it's on. */
+/** Turn on Loopback from a tap (the Install tab, Settings). When direct
+ * works it shows the direct popup instead, with the loopback setup one tap
+ * behind it; opened while Loopback is off, it closes by itself once it's on. */
 function loopbackLocal() {
-  const check = async () => {
-    const j = await act('check', {now: true});
-    if (j.ok && !j.on) toast(j.message, true);
-  };
+  let setup = false;
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    build: () => popup({icon: 'link', title: '开启回环', body: loopbackBody(null),
-      actions: [primary('重新检查', check, {icon: 'refresh'}), secondary('关闭', closeLocal)]})});
+    build: () => !setup && (S.direct === 'ready' || S.direct === 'hotspot')
+      ? popup({icon: 'check', tone: 'positive', title: '免回环', body: directBody(),
+          actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),
+                    secondary('设置回环', () => { setup = true; render(); }),
+                    secondary('关闭', closeLocal)]})
+      : popup({icon: 'link', title: '开启回环', body: loopbackBody(null, directReason()),
+          actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),
+                    secondary('关闭', closeLocal)]})});
 }
 
 function connectingPopup() {
