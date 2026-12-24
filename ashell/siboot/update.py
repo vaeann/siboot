@@ -130,7 +130,7 @@ def check():
             want = published_sha256(r.text())
             if not want or want == mine:
                 return None
-            m = re.search(r"^VERSION=([^\s]+)\s*$", r.text(), re.M)
+            m = re.search(r'^VERSION="?([^"\s]+)"?\s*$', r.text(), re.M)
             return (m.group(1) if m else VERSION, want)
     except Exception:
         return None

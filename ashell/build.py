@@ -58,7 +58,7 @@ def stamp(sha, v):
     with open(INSTALL, encoding="utf-8") as f:
         text = f.read()
     text, n = re.subn(r"^SHA256=[0-9a-f]{64}$", "SHA256=" + sha, text, flags=re.M)
-    text, m = re.subn(r"^VERSION=\S+$", "VERSION=" + v, text, flags=re.M)
+    text, m = re.subn(r"^VERSION=.*$", 'VERSION="' + v + '"', text, flags=re.M)
     if n != 1 or m != 1:
         sys.exit("install.sh has no SHA256= or VERSION= line")
     with open(INSTALL, "w", encoding="utf-8") as f:
