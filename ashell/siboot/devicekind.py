@@ -77,6 +77,13 @@ def this():
     return "这台设备" if kind == UNKNOWN else "这台 " + kind
 
 
+def this_spaced():
+    """this() with the space Chinese leaves after an English word, for a
+    Chinese word following it: 这台 iPhone 支持… / 这台设备支持…"""
+    kind = current()
+    return "这台设备" if kind == UNKNOWN else "这台 " + kind + " "
+
+
 def mine():
     """我的 iPhone / 我的 iPad / 我的设备: the Files app location's name."""
     kind = current()

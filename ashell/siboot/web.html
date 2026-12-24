@@ -757,6 +757,7 @@ const deviceKind = () => {
   return '设备';
 };
 const thisDevice = () => deviceKind() === '设备' ? '这台设备' : '这台 ' + deviceKind();
+const thisDeviceSpaced = () => deviceKind() === '设备' ? '这台设备' : '这台 ' + deviceKind() + ' ';
 const myDevice = () => deviceKind() === '设备' ? '我的设备' : '我的 ' + deviceKind();
 /** A stop the user asked for (Cancel, a popup closed): no error to show. */
 const cancelled = error => /cancelled\.$/i.test(error || '');
@@ -1465,7 +1466,7 @@ function myAppsBody() {
     return [taskBox('apps'), card(lasts, h('div', {class: 'btns'}, primary('加载应用', () => act('apps'), {disabled: busy()})))];
   }
   if (!mine.length) {
-    return [taskBox('apps'), card(meta('siboot V 安装的应用都不在' + thisDevice() + '上。'),
+    return [taskBox('apps'), card(meta('siboot V 安装的应用都不在' + thisDeviceSpaced() + '上。'),
       h('div', {class: 'btns'}, secondary('前往安装', () => go('install'), {icon: 'install'}),
         secondary('重新加载', () => act('apps'), {disabled: busy()})))];
   }
@@ -1683,7 +1684,7 @@ function jitBody() {
     taskBox('jit'),
     card(meta('适用于模拟器和其他需要 JIT 的应用。在快捷指令中：sibootv openjit 加上应用的 Bundle ID。'),
       h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载应用', () => act('jit_apps'), {disabled: busy()})),
-      list && list.length && !S.jit_txm && meta(thisDevice() + '没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
+      list && list.length && !S.jit_txm && meta(thisDeviceSpaced() + '没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
       list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
             S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, '附加后即释放')),
@@ -1819,7 +1820,7 @@ function aboutBody() {
     icon('out', 'accent')));
   return [
     brand('SibootLogo', 'siboot V', null, '在终端里运行的 SideInstaller'),
-    card(h('p', null, 'siboot 可以在' + thisDevice() + '上安装 SideInstaller、SideStore、LiveContainer、Madeira、AltStore 或任意 IPA，' +
+    card(h('p', null, 'siboot 可以在' + thisDeviceSpaced() + '上安装 SideInstaller、SideStore、LiveContainer、Madeira、AltStore 或任意 IPA，' +
                       '无需电脑，并带有 SideInstaller 的工具。'),
       meta('它在 ' + APP() + ' 中运行，并在其浏览器中显示此页面。siboot 工作时请保持 ' + APP() + ' 打开：iOS 会停止后台运行的它。' +
            '配对时，画中画会让它继续运行。' +
@@ -2044,7 +2045,8 @@ function drawOverlay() {
     sig = shape = 'mobile-connecting';
     build = connectingPopup;
   } else if (ui.local) {
-    sig = shape = 'local' + ui.local.id;
+    shape = 'local' + ui.local.id;
+    sig = shape + (ui.local.sig ? ':' + ui.local.sig() : '');
     build = () => localBuild(ui.local);
   } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
     sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);
@@ -2211,7 +2213,7 @@ function directBody() {
     h('span', {class: 'k'}, name),
     h('span', {class: 'v'}, value, h('span', {class: 'record-mark ' + tone}, icon(mark))));
   return [
-    h('p', {class: 'msg'}, thisDevice() + '支持免回环直连，不用开回环软件。' +
+    h('p', {class: 'msg'}, thisDeviceSpaced() + '支持免回环直连，不用开回环软件。' +
                            '安装和续签会直接连接本机；直连失败时会自动退回回环。'),
     h('div', {class: 'rows'},
       row('Lockdown记录', '可免回环直连', 'on', 'check'),
@@ -2225,7 +2227,7 @@ function loopbackBody(waiting, reason) {
   const L = S.loopback;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    h('p', {class: 'msg'}, (reason || '') + 'siboot V 通过一个把连接送回' + thisDevice() + '的 VPN 连接它。' +
+    h('p', {class: 'msg'}, (reason || '') + 'siboot V 通过一个把连接送回' + thisDeviceSpaced() + '的 VPN 连接它。' +
                            'LocalDevVPN 以前就是做这个的，但它已从 App Store 下架：请改用 WireGuard。'),
     steps(['从 App Store 获取 WireGuard。',
            '轻点「保存 ' + L.conf + '」。在 WireGuard 中轻点 +，再轻点「从文件或压缩包创建」，然后在「' + myDevice() + ' › ' +
@@ -2245,6 +2247,7 @@ function loopbackBody(waiting, reason) {
 function loopbackLocal() {
   let setup = false;
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
+    sig: () => setup + ':' + S.direct,
     build: () => !setup && (S.direct === 'ready' || S.direct === 'hotspot')
       ? popup({icon: 'check', tone: 'positive', title: '免回环', body: directBody(),
           actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),

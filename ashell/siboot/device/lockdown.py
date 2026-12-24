@@ -227,7 +227,7 @@ class Client:
                 raise HungUp("lockdownd hung up at StartSession (%s)" % e) from e
             error = reply.get("Error")
             if error == "InvalidHostID":
-                raise NotPaired(devicekind.this() + "不认识这个配对文件（InvalidHostID）")
+                raise NotPaired(devicekind.this_spaced() + "不认识这个配对文件（InvalidHostID）")
             if error:
                 raise LockdownError("lockdownd 拒绝了会话：%s" % error)
             if reply.get("EnableSessionSSL") is True:

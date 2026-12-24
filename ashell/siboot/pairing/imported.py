@@ -31,7 +31,7 @@ SESSION_KEYS = ("HostID", "SystemBUID")
 def not_a_pairing_file(filename):
     return ("%s 不是配对文件。请选择电脑制作的文件：包含%s配对信息的 "
             ".mobiledevicepairing 或 .plist（jitterbugpair、idevice_pair、pymobiledevice3）。"
-            % (filename, devicekind.this()))
+            % (filename, devicekind.this_spaced()))
 
 
 class Kind:

@@ -119,7 +119,7 @@ def certificate(ctx):
 def shared(ctx):
     """The certificate, this iPhone registered with the team, and the team's
     App IDs, at the same time."""
-    ctx.status("正在注册%s并获取证书" % devicekind.this())
+    ctx.status("正在注册%s并获取证书" % devicekind.this_spaced())
     team = ctx.team.id
     with ThreadPoolExecutor(3) as pool:
         cert = pool.submit(certificate, ctx)

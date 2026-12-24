@@ -52,7 +52,7 @@ def needs(why):
     sentence, log_words = NEEDS[why]
     if sentence is None:
         sentence = ("接下来，siboot V 要下载开发者磁盘镜像并让 Apple 为%s签名，这需要联网。"
-                    % devicekind.this())
+                    % devicekind.this_spaced())
     return sentence, log_words
 
 
@@ -278,7 +278,7 @@ class Mode:
         self._set(note=False)
         answer = self.app.ask(
             "mobile", "试试蜂窝数据模式？",
-            devicekind.this() + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
+            devicekind.this_spaced() + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
             notes=["蜂窝数据模式用飞行模式绕过这个问题：siboot V 连接时你打开飞行模式，需要联网时再关掉。"
                    "什么时候开关，siboot V 会告诉你。"],
             button="试试蜂窝数据模式", stage="offer",

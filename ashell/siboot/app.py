@@ -29,18 +29,18 @@ DEVMODE_OFF = "开发者模式未打开。"
 
 
 def no_device():
-    return devicekind.this() + "还没配对。请在「工具 › 配对」里配对。"
+    return devicekind.this_spaced() + "还没配对。请在「工具 › 配对」里配对。"
 # Below iOS 27 Settings has no Pair with siboot: a pairing file made on a
 # computer is imported instead (pairing/imported.py), as SideInstaller asks.
 NEEDS_PAIRING_FILE = "iOS %s 不能与自身配对：那需要 iOS 27。请在「工具 › 配对」里导入在电脑上制作的配对文件。"
 def imported_refused(name):
-    this = devicekind.this()
+    this = devicekind.this_spaced()
     return (this + "不接受你导入的配对文件（%s）：它属于另一台设备，或者" % name + this +
             "此后被抹掉、或重置了对电脑的信任。请在电脑上重新制作一个再导入。")
 
 
 def import_guide():
-    this = devicekind.this()
+    this = devicekind.this_spaced()
     return {"title": "导入配对文件", "action": ["打开「工具 › 配对」", "#tools/pairing"], "steps": [
         "在电脑上，将" + this + "插上并解锁，然后打开 idevice_pair。",
         "选择“Remote pairing”（iOS 26.4 及更高版本需要它；更低版本可用“Lockdown”），点“Create”，再点"
@@ -926,7 +926,7 @@ class App:
         if links.known and not links.wifi:
             log("配对：不在 Wi-Fi 上（%s）" % links.summary())
             raise Failure(PAIRING_NEEDS_WIFI, {"title": "配对需要 Wi-Fi", "action": None, "steps": [
-                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot V 只需配对" + devicekind.this() + "一次；之后"
+                "连接 Wi-Fi 并保持回环打开。", "再试一次。siboot V 只需配对" + devicekind.this_spaced() + "一次；之后"
                 "蜂窝数据模式（beta）就能在蜂窝数据下使用。"]})
 
     def pair_now(self):
@@ -1408,10 +1408,10 @@ class App:
                     # Only an iPhone that pairs with itself gets past a refused file.
                     if not flow.can_self_pair():
                         raise Failure(imported_refused(record.imported), import_guide())
-                    log("安装：%s不接受导入的配对文件；正在与自身配对" % devicekind.this())
+                    log("安装：%s不接受导入的配对文件；正在与自身配对" % devicekind.this_spaced())
                     imported.clear()
                 else:
-                    log("安装：%s不再接受保存的配对；正在重新配对" % devicekind.this())
+                    log("安装：%s不再接受保存的配对；正在重新配对" % devicekind.this_spaced())
                     try:
                         os.remove(flow.record_path())
                     except OSError:
@@ -1598,7 +1598,7 @@ class App:
         record = flow.load_record()
         for entry in entries:
             if on_device and entry.bundle_id not in on_device:
-                log("续签：%s 已不在%s上；正在忘记它" % (entry.bundle_id, devicekind.this()))
+                log("续签：%s 已不在%s上；正在忘记它" % (entry.bundle_id, devicekind.this_spaced()))
                 install.save([e for e in install.installed() if e.bundle_id != entry.bundle_id])
                 continue
             self.status("正在续签 %s" % entry.name)
@@ -1914,7 +1914,7 @@ class App:
                     size = 0
                 mb = "（%d MB）" % (size // 1000000) if size > 0 else ""
                 if not self.confirm("下载开发者磁盘镜像？", "JIT 需要它在%s上。siboot V "
-                                    "只下载一次%s。" % (devicekind.this(), mb), "下载"):
+                                    "只下载一次%s。" % (devicekind.this_spaced(), mb), "下载"):
                     raise Cancelled("JIT 已取消。")
             # Downloaded or not, Apple signs it for this iPhone.
             self.mobile.require_internet("disk image")
@@ -1932,7 +1932,7 @@ class App:
              if e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
              or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
         if lc is None:
-            raise Failure("%s上没有 LiveContainer：请先在「安装」标签页安装它。" % devicekind.this())
+            raise Failure("%s上没有 LiveContainer：请先在「安装」标签页安装它。" % devicekind.this_spaced())
         return lc
 
     def load_lc_apps(self):

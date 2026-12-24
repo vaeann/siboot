@@ -20,7 +20,7 @@ class NotPaired(Exception):
     """The device no longer knows this host: pair again."""
 
     def __str__(self):
-        return devicekind.this() + "不再接受 siboot V 的配对，请重新配对"
+        return devicekind.this_spaced() + "不再接受 siboot V 的配对，请重新配对"
 
 
 class VerifyError(Exception):

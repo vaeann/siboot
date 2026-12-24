@@ -49,7 +49,7 @@ NO_ROUTE = "无法连接设备。请连接 Wi-Fi，并在 WireGuard 中开启 Lo
 
 def route_message(code):
     """A route code in words for the page; '' for None or an unknown code."""
-    this = devicekind.this()
+    this = devicekind.this_spaced()
     return {
         NO_VPN: "Loopback 未开启。请在 WireGuard 中开启它，然后重试。",
         WIREGUARD_TAKEN: ("WireGuard 已开启，但另一个应用（SideStore 或 SideInstaller）在应答它，"
@@ -62,14 +62,14 @@ def route_message(code):
 
 
 def refused_on_mobile_data(host, port):
-    return (devicekind.this() + "正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
+    return (devicekind.this_spaced() + "正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
             "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。") % (host, port)
 NO_ANSWER = "设备停止应答了。请将 Loopback 关闭再开启，然后重试。"
 NOT_FOUND = "设备的配对服务没有应答。请重启设备，然后重试。"
 MOVED = "设备的配对服务换位置了。请重试。"
 SEARCHING = "正在查找设备的配对服务（%d%%）。"
 def lockdown_closed():
-    return (devicekind.this() + "在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
+    return (devicekind.this_spaced() + "在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
             "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
             "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot V 中导入那个文件。")
 LOCKDOWN_REFUSED = "lockdownd 拒绝了连接：%s"
@@ -91,7 +91,7 @@ class RefusedOnMobileData(NoRoute):
 
 class NotPaired(OpenError):
     def __str__(self):
-        return devicekind.this() + "不再接受 siboot V 的配对，请重新配对"
+        return devicekind.this_spaced() + "不再接受 siboot V 的配对，请重新配对"
 
 
 class LockdownClosed(OpenError):
