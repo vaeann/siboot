@@ -207,11 +207,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
-.record-mark { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; }
-.record-mark .icon { width: 15px; height: 15px; stroke-width: 2.4; }
-.record-mark.on { background: var(--positive); color: #fff; }
-.record-mark.off { background: var(--seg); color: var(--muted); }
-.row.record-missing .strong { color: var(--muted); }
+.record-mark { display: inline-flex; vertical-align: -3px; margin-left: 5px; }
+.record-mark .icon { width: 16px; height: 16px; stroke-width: 2.6; }
+.record-mark.on { color: var(--positive); }
+.record-mark.off { color: var(--muted); }
+.row.record-missing .v { color: var(--muted); }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
@@ -1137,7 +1137,7 @@ function render() {
   } else if (r === 'about') {
     fill('top', J(['top', busy()]), topBar);
     fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [h('h1', {class: 'page-title'}, '设置'), updateBanner()]);
-    fill('body', J([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
+    fill('body', J([S.account, S.anisette, S.anisette_servers, S.device, S.direct, S.downloads, ui.log,
                     taskFor('settings'), taskFor('about'), S.version, busy(), S.loopback.wireguard && S.loopback.wireguard.error,
                     ui.homeHelp, (S.settings || {}).theme]), settingsBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
@@ -1605,8 +1605,9 @@ function pairingFileHelp() {
 
 function pairingRecordRow(name, present, yes, no) {
   return h('div', {class: 'row' + (present ? '' : ' record-missing'), 'data-k': name},
-    h('span', {class: 'record-mark ' + (present ? 'on' : 'off')}, icon(present ? 'check' : 'close')),
-    h('div', {class: 'grow text'}, h('div', {class: 'strong'}, name), meta(present ? yes : no)));
+    h('span', {class: 'k'}, name),
+    h('span', {class: 'v'}, present ? yes : no,
+      h('span', {class: 'record-mark ' + (present ? 'on' : 'off')}, icon(present ? 'check' : 'close'))));
 }
 
 function pairingBody() {
@@ -1616,9 +1617,9 @@ function pairingBody() {
     card(sectionTitle('phone', '这台 iPhone'),
       d.paired ? h('div', {class: 'rows'}, kv('名称', d.name || 'iPhone'), kv('机型', d.model), kv('iOS', d.ios), kv('UDID', d.udid),
                    kv('配对文件', d.imported),
-                   pairingRecordRow('经典记录（Lockdown）', records.lockdown,
+                   pairingRecordRow('Lockdown记录', records.lockdown,
                                     '可免回环直连', '未包含，不能免回环直连'),
-                   pairingRecordRow('远程记录（RemotePairing）', records.remote,
+                   pairingRecordRow('RemotePairing记录', records.remote,
                                     '可开回环连接', '未包含，不能开回环连接'))
                : meta(own ? '尚未配对。' : 'iOS ' + S.this_ios + ' 无法与自身配对：那需要 iOS 27。请改为导入电脑制作的配对文件。'),
       h('div', {class: 'btns'},
@@ -1897,7 +1898,9 @@ function settingsBody() {
     card(sectionTitle('phone', 'iPhone'),
       h('div', {class: 'rows'},
         kv('已配对', d.paired ? d.name || d.imported || '是' : '否'),
-        kv('回环', d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
+        kv('本机回环', S.direct === 'ready' ? '免回环'
+          : S.direct === 'hotspot' ? '免回环 · 需开关热点'
+          : d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', '另一个应用正在响应它'),
         (d.mobile || S.mobile.on) && kv('蜂窝数据模式', S.mobile.on ? '已开启（测试版）' : '开始操作时提供'),
         kv('开发者模式', d.devmode == null ? '未检查' : d.devmode ? '已开启' : '已关闭')),
