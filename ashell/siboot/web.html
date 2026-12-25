@@ -141,9 +141,12 @@ a { color: var(--accent); text-decoration: none; }
    up with the card's right edge. */
 .log-actions { display: flex; flex: none; margin: -10px -10px -10px 0; }
 .icon-btn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0;
-            background: none; border: 0; border-radius: var(--r-control); color: var(--accent); }
-.icon-btn .icon { width: 22px; height: 22px; }
-.icon-btn:active { background: var(--control); }
+            background: none; border: 0; border-radius: var(--r-control); color: var(--accent);
+            transition: background .12s var(--ease); -webkit-tap-highlight-color: transparent; }
+.icon-btn .icon { width: 22px; height: 22px; transition: transform .12s var(--ease); }
+.icon-btn:active:not(:disabled) { background: rgb(var(--tint) / .2); }
+.icon-btn:active:not(:disabled) .icon { transform: scale(.86); }
+.icon-btn.danger:active:not(:disabled) { background: rgb(var(--negative-rgb) / .16); }
 .icon-btn:disabled { opacity: .35; }
 .section-title .icon-btn.danger .icon { color: var(--negative); }
 .section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
@@ -475,7 +478,7 @@ const ICONS = {
   updown: 'M8 9.5l4-4 4 4M8 14.5l4 4 4-4',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
-  refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15',
+  refresh: 'M20.5 15a9 9 0 1 1-2.1-9.4L23 10M23 4v6h-6',
   file: 'M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5',
   link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
   share: 'M12 14.5V3.5M7.5 7.5 12 3l4.5 4.5M5 11.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7.5',
@@ -496,12 +499,14 @@ const ICONS = {
   antenna: 'M12 10.4V21M12 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM9 6a4.2 4.2 0 0 0 0 6M15 6a4.2 4.2 0 0 1 0 6' +
            'M6.2 3.5a7.8 7.8 0 0 0 0 11M17.8 3.5a7.8 7.8 0 0 1 0 11',
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
-  copy: 'M10 3.5h8a2 2 0 0 1 2 2v8M6 9.5h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z',
-  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
-  'eye-off': 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' +
-             'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 4l16 16',
-  trash: 'M4.5 6.5h15M9.5 6V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6' +
-         'M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12M10 10.5v6M14 10.5v6',
+  copy: 'M11 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z' +
+        'M6 7h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z',
+  eye: 'M2 12c2.5-4.2 6-6.5 10-6.5S19.5 7.8 22 12c-2.5 4.2-6 6.5-10 6.5S4.5 16.2 2 12z' +
+       'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z',
+  'eye-off': 'M2 12c2.5-4.2 6-6.5 10-6.5S19.5 7.8 22 12c-2.5 4.2-6 6.5-10 6.5S4.5 16.2 2 12z' +
+             'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3.8 3.8l16.4 16.4',
+  trash: 'M4 6.5h16M9 6.5V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v1.5' +
+         'M6.2 6.5l.9 12.2a2 2 0 0 0 2 1.8h5.8a2 2 0 0 0 2-1.8l.9-12.2M10 10.5v6M14 10.5v6',
 };
 
 /** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
@@ -856,6 +861,7 @@ async function poll() {
 function pollSoon() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 80); }
 
 async function act(action, args, quiet) {
+  armTaskPip(action);
   actions++;
   acting++;
   try {
@@ -943,13 +949,14 @@ async function copyText(text) {
 // a play() outside one (BariStore, device-proven).
 const pipCv = document.getElementById('pipcv'), pipCtx = pipCv.getContext('2d'), pipVid = document.getElementById('pipvid');
 let pipWanted = '', pipSince = 0, pipWentHidden = false, pipShown = false, pipSeen = false;
+let pipFinalAt = 0, pipClosed = false;   // task strip: when it showed done/failed; the user closed it by hand
 pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not played
 const pipLogo = new Image();
 pipLogo.src = 'assets/SibootLogo.png?v=5';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
-const PIP = {mist: {top: '#f9e3ea', page: '#f7eef1', glow: '232,162,180', text: '#33222a', soft: 'rgba(80,52,62,.72)', good: '#178a54', bad: '#cf2e35'},
-             warm: {top: '#32242a', page: '#241a1e', glow: '196,106,132', text: '#fbf3f6', soft: 'rgba(245,226,233,.68)', good: '#3ecf8e', bad: '#ff6b6b'},
-             cocoa: {top: '#3a2a24', page: '#2a1e1a', glow: '209,138,95', text: '#fdf4ee', soft: 'rgba(248,232,220,.68)', good: '#3ecf8e', bad: '#ff6b6b'}};
+const PIP = {mist: {top: '#f9e3ea', page: '#f7eef1', glow: '232,162,180', text: '#33222a', soft: 'rgba(80,52,62,.72)', good: '#178a54', bad: '#cf2e35', accent: '#b84a6e', track: 'rgba(184,74,110,.18)'},
+             warm: {top: '#32242a', page: '#241a1e', glow: '196,106,132', text: '#fbf3f6', soft: 'rgba(245,226,233,.68)', good: '#3ecf8e', bad: '#ff6b6b', accent: '#e8a2b4', track: 'rgba(232,162,180,.22)'},
+             cocoa: {top: '#3a2a24', page: '#2a1e1a', glow: '209,138,95', text: '#fdf4ee', soft: 'rgba(248,232,220,.68)', good: '#3ecf8e', bad: '#ff6b6b', accent: '#eda27e', track: 'rgba(237,162,126,.22)'}};
 const pipTheme = () => PIP[themeNow] || PIP.mist;
 
 /** What the Picture in Picture shows: lines [text, px, colour, weight]. */
@@ -988,8 +995,63 @@ function pipWrap(text, width, max) {
   return out;
 }
 
+/** The canvas is 640×352 for pairing/certs, an 800×220 strip for a task. */
+function pipSize(task) {
+  const w = task ? 800 : 640, h = task ? 220 : 352;
+  if (pipCv.width !== w || pipCv.height !== h) {
+    pipCv.width = w; pipCv.height = h;
+    pipVid.srcObject = pipCv.captureStream(8);   // the track follows the new size
+  }
+}
+
+/** A task's strip: logo, status, percent, progress bar (preview 画中画横条实际状态). */
+function pipStrip() {
+  const c = pipCtx, W = pipCv.width, H = pipCv.height, t = pipTheme();
+  const run = S && S.run, task = S && S.task;
+  const live = run && run.running ? run : task && task.running ? task : null;
+  const done = !live && ((run && run.done) || (task && task.result));
+  const error = !live && !done && ((run && run.error && !cancelled(run.error)) || (task && task.error));
+  const bg = c.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, t.top); bg.addColorStop(1, t.page);
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  const glow = c.createRadialGradient(W * .12, 0, 0, W * .12, 0, W * .7);
+  glow.addColorStop(0, `rgba(${t.glow},.5)`); glow.addColorStop(1, `rgba(${t.glow},0)`);
+  c.fillStyle = glow; c.fillRect(0, 0, W, H);
+  if (pipLogo.complete && pipLogo.naturalWidth) {
+    c.save(); c.beginPath();
+    if (c.roundRect) c.roundRect(36, 44, 132, 132, 32); else c.rect(36, 44, 132, 132);
+    c.clip(); c.drawImage(pipLogo, 36, 44, 132, 132); c.restore();
+  }
+  const colour = done ? t.good : error ? t.bad : t.accent;
+  let text = done ? '✓ 已完成' : error ? '✕ ' + String(error)
+    : (live && (live.status || live.title)) || '正在处理…';
+  const pct = done ? 100 : live && live.progress != null ? live.progress : null;
+  c.textBaseline = 'middle'; c.textAlign = 'left';
+  c.font = `700 44px ${PIP_FONT}`; c.fillStyle = error ? t.bad : t.text;
+  const right = pct == null ? W - 40 : W - 170;
+  while (text.length > 1 && c.measureText(text).width > right - 204) text = text.slice(0, -1);
+  if (text !== (done ? '✓ 已完成' : error ? '✕ ' + String(error) : (live && (live.status || live.title)) || '正在处理…')) text += '…';
+  c.fillText(text, 204, 82);
+  if (pct != null) {
+    c.textAlign = 'right'; c.fillStyle = colour;
+    c.fillText(pct + '%', W - 40, 82);
+  }
+  const bx = 204, bw = W - 40 - bx, by = 140, bh = 20;
+  c.fillStyle = t.track;
+  c.beginPath(); if (c.roundRect) c.roundRect(bx, by, bw, bh, 10); else c.rect(bx, by, bw, bh); c.fill();
+  c.fillStyle = colour;
+  let fx = bx, fw;
+  if (done) fw = bw;
+  else if (error) { fw = bw * .3; fx = bx + bw * .35; }
+  else if (pct != null) fw = bw * Math.max(pct, 2) / 100;
+  else { fw = bw * .3; fx = bx + (bw - fw) * (0.5 + 0.5 * Math.sin(Date.now() / 450)); }
+  c.beginPath(); if (c.roundRect) c.roundRect(fx, by, fw, bh, 10); else c.rect(fx, by, fw, bh); c.fill();
+  c.fillStyle = t.page; c.globalAlpha = (Date.now() / 500 | 0) % 2 ? 1 : .99; c.fillRect(W - 1, H - 1, 1, 1); c.globalAlpha = 1;
+}
+
 /** siboot's look: its navy, its logo and name at the top left, the system font. */
 function pipDraw() {
+  if (pipWanted === 'task') return pipStrip();
   const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
   const bg = c.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, pipTheme().top); bg.addColorStop(1, pipTheme().page);
@@ -1023,13 +1085,29 @@ function toPip() {
 }
 /** Called straight from a tap: kind "pair" or "certs". */
 function startPip(kind) {
-  pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false;
+  pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false; pipFinalAt = 0; pipClosed = false;
+  pipSize(false);
   pipDraw(); toPip(); pipVid.play().catch(() => {});
+}
+/** A busy task's strip, armed inside the tap that starts it (keepalive switch on,
+ *  pairing/certs not using the Picture in Picture): the video plays muted and
+ *  autopictureinpicture floats it when siboot leaves the front; if iOS floats it
+ *  at once (or opens its full-screen player, which the handler below turns into
+ *  Picture in Picture), that is accepted and it can be closed by hand. */
+const PIP_TASKS = new Set(['install', 'refresh', 'update', 'jit', 'write_pairing', 'revoke', 'export_cert']);
+function armTaskPip(action) {
+  if (!S || (S.settings || {}).keepalive === false) return;
+  if (pipWanted === 'pair' || pipWanted === 'certs') return;   // they keep it
+  const login = action === 'answer' && S.question && S.question.kind !== 'pairing';
+  if (!PIP_TASKS.has(action) && !login) return;
+  pipWanted = 'task'; pipSince = Date.now(); pipWentHidden = false; pipSeen = false; pipFinalAt = 0; pipClosed = false;
+  pipSize(true);
+  pipDraw(); pipVid.play().catch(() => {});
 }
 function stopPip() {
   if (!pipWanted) return;
-  pipWanted = '';
-  pipVid.pause();
+  pipWanted = ''; pipFinalAt = 0;
+  pipVid.pause(); pipSize(false);
   try {
     if (inPip()) {
       if (pipVid.webkitPresentationMode === 'picture-in-picture') pipVid.webkitSetPresentationMode('inline');
@@ -1042,7 +1120,7 @@ function inPip() {
   return pipShown || pipVid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === pipVid;
 }
 pipVid.addEventListener('enterpictureinpicture', () => { pipShown = pipSeen = true; render(); });
-pipVid.addEventListener('leavepictureinpicture', () => { pipShown = false; render(); });
+pipVid.addEventListener('leavepictureinpicture', () => { pipShown = false; if (pipWanted === 'task' && document.hidden) pipClosed = true; render(); });
 // An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
 // wanted, out of it otherwise.
 pipVid.addEventListener('webkitpresentationmodechanged', () => {
@@ -1059,20 +1137,44 @@ pipVid.addEventListener('webkitpresentationmodechanged', () => {
 function keepPlaying() { if (pipWanted && inPip() && pipVid.paused) pipVid.play().catch(() => {}); }
 pipVid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (pipWanted) pipWentHidden = true; keepPlaying(); setTimeout(keepPlaying, 500); }
-  else pipFollow();
+  if (document.hidden) {
+    if (pipWanted) pipWentHidden = true;
+    if (pipWanted === 'task' && !pipClosed && !inPip()) toPip();   // autopictureinpicture may already have
+    keepPlaying(); setTimeout(keepPlaying, 500);
+  } else {
+    if (pipWanted === 'task' && inPip()) {   // back in front: fold it, keep it armed while the task runs
+      try {
+        if (pipVid.webkitPresentationMode === 'picture-in-picture') pipVid.webkitSetPresentationMode('inline');
+        else if (document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
+      } catch (e) { /* gone already */ }
+    }
+    pipFollow();
+  }
 });
 setInterval(keepPlaying, 1000);
 
 /** The Picture in Picture ends once its wait is over and the user is back in a-Shell: until then it keeps a-Shell
  *  running (iOS closes it itself when a-Shell comes back to the front). */
 function pipFollow() {
-  if (!pipWanted || !S || document.hidden || Date.now() - pipSince < 3000) return;
+  if (!pipWanted || !S) return;
+  if (pipWanted === 'task') {
+    if (busy()) { pipFinalAt = 0; return; }
+    const run = S.run, task = S.task;
+    const done = (run && run.done) || (task && task.result);
+    const error = (run && run.error && !cancelled(run.error)) || (task && task.error);
+    if (Date.now() - pipSince < 3000) return;   // the task may not have started; an old done/error is not its
+    if (!done && !error) { if (Date.now() - pipSince > 8000) stopPip(); return; }   // never started
+    if (!pipFinalAt) pipFinalAt = Date.now();
+    // Done folds after ~4 s; failed stays ~30 s so it can be seen, then folds too.
+    if (Date.now() - pipFinalAt > (error ? 30000 : 4000)) stopPip();
+    return;
+  }
+  if (document.hidden || Date.now() - pipSince < 3000) return;
   const waiting = pipWanted === 'pair' ? !!S.pairing || (S.question && S.question.kind === 'pairing') : !pipWentHidden;
   if (!waiting && (pipWentHidden || !busy())) stopPip();
 }
 /** Its button, in the popup that waits, once it had time to open (or after it closed). */
-const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
+const offerPip = () => !!pipWanted && pipWanted !== 'task' && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
 
 /** What changed since the last poll that the page reacts to on its own. */
 function track(old, next) {
