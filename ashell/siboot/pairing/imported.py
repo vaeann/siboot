@@ -1,17 +1,20 @@
-"""A pairing file made on a computer, imported from Files: what an iPhone
+"""A pairing file made on a computer, imported from Files: what a device
 that can't pair with itself (below iOS 27: Settings has no Pair with siboot
-there) connects with, as SideInstaller imports one (Engine.importPairingFile,
-PairingFileKind). It may hold either record, or both:
+there) connects with, and on any iOS the way to connect with no VPN, as
+SideInstaller imports one (Engine.importPairingFile, PairingFileKind). It may
+hold either record, or both, as iLoader's (Manage Pairing File, Export) does:
 
+* Lockdown (`HostCertificate`, `HostPrivateKey`, `DeviceCertificate`, with
+  `HostID` and `SystemBUID`): iLoader, jitterbugpair, idevice_pair's
+  "Lockdown", pymobiledevice3, idevicepair; what StikDebug and SideStore
+  users have. Opens CoreDeviceProxy through lockdownd (device/lockdown.py):
+  with no VPN, on Wi-Fi or Personal Hotspot (Ann's direct_socket: bound to
+  lo0, sourced from the Wi-Fi or bridge address, aimed at ::ffff:0.0.0.0),
+  or through the loopback, where lockdownd hangs up from iOS 26.4 on.
 * RemotePairing (`public_key`, `private_key`, `identifier`): idevice_pair's
   "Remote pairing", iLoader, or another siboot's or SideInstaller's export.
-  Reaches the iPhone's RemotePairing service through the loopback on iOS 17.4
-  and later; from iOS 26.4 on the only kind that does.
-* Lockdown (`HostCertificate`, `HostPrivateKey`, `DeviceCertificate`, with
-  `HostID` and `SystemBUID`): jitterbugpair, idevice_pair's "Lockdown",
-  pymobiledevice3, idevicepair; what StikDebug and SideStore users have.
-  Opens CoreDeviceProxy through lockdownd (device/lockdown.py), which hangs
-  up on the loopback from iOS 26.4 on.
+  Reaches the device's RemotePairing service through the loopback alone, on
+  iOS 17.4 and later; from iOS 26.4 on the only kind that opens there.
 
 Kept as it came (imported.plist), with its name (imported-name), so apps are
 given the same file and Export saves it back."""
@@ -30,7 +33,7 @@ LOCKDOWN_KEYS = ("HostCertificate", "HostPrivateKey", "DeviceCertificate")
 SESSION_KEYS = ("HostID", "SystemBUID")
 def not_a_pairing_file(filename):
     return ("%s 不是配对文件。请选择电脑制作的文件：包含%s配对信息的 "
-            ".mobiledevicepairing 或 .plist（jitterbugpair、idevice_pair、pymobiledevice3）。"
+            ".mobiledevicepairing 或 .plist（iLoader、idevice_pair、jitterbugpair、pymobiledevice3）。"
             % (filename, devicekind.this_spaced()))
 
 

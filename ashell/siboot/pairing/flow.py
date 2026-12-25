@@ -4,7 +4,7 @@ Settings to connect. The code is made when the iPhone asks for it (after
 "Pair with siboot" and the passcode), as Open Minis and rootshell did, and
 shown in the page's Picture in Picture over Settings: a-Shell posts no
 notifications, and the Picture in Picture is also what keeps a-Shell running
-behind Settings. Up to three tries, each with a new code."""
+behind Settings. Up to five tries, each with a new code."""
 
 import os
 import threading
@@ -15,7 +15,9 @@ from ..log import line as log
 from . import announcer, identity, imported, ways
 
 DISPLAY_NAME = "siboot V"
-TRIES = 3
+# Wrong codes in a row that end it: a mistyped digit, or the device's
+# passcode typed for the code, shouldn't.
+TRIES = 5
 WAIT_FOR_DEVICE = 10 * 60
 # The first sends happen with a-Shell in front (the tap on Pair), where iOS
 # asks for Local Network access; nothing sent by then means it was refused.
@@ -64,11 +66,30 @@ def lockdown_works():
     return v is not None and v < LOCKDOWN_CLOSED_IOS
 
 
+def opens_directly(record):
+    """Whether siboot V connects with no VPN, on Wi-Fi or Personal Hotspot
+    (session.direct_endpoints): with a lockdown record in the pairing file,
+    which a computer makes. A device that paired with itself has none. With
+    no pairing yet: below iOS 27, where a file is imported, so that nothing
+    is asked for before it's known."""
+    if record is None:
+        return not can_self_pair()
+    return record.lockdown is not None
+
+
+def backup_opens(record):
+    """Whether the loopback opens a tunnel with `record` on this iOS: with
+    RemotePairing keys, or while lockdownd still takes it (`lockdown_works`)."""
+    return record.host is not None or lockdown_works()
+
+
 def routes(record):
-    """The ways `record` opens a tunnel, the likeliest first: RemotePairing
-    with its RemotePairing keys, lockdown with a lockdown record (an imported
-    file); with both, lockdown first below iOS 26.4, where lockdownd still
-    takes the loopback (SideInstaller's DeviceConnection.connect)."""
+    """The ways `record` opens a tunnel through the loopback, the likeliest
+    first: RemotePairing with its RemotePairing keys, lockdown with a lockdown
+    record (an imported file); with both, lockdown first below iOS 26.4, where
+    lockdownd still takes the loopback (SideInstaller's
+    DeviceConnection.connect). With no VPN, lockdown is the one way
+    (`opens_directly`)."""
     out = [REMOTE] if record.host is not None else []
     if record.lockdown is not None:
         out.insert(0 if lockdown_works() else len(out), LOCKDOWN)
@@ -147,7 +168,8 @@ def run(on_event, cancelled=None):
             on_event("paired", ann.record.peer.name)
             return ann.record
         if seen["wrong"] >= TRIES:
-            raise Failed("尝试三次后配对失败")
+            raise Failed("在「设置」里输入的不是 siboot V 显示的配对码，已经连错 %d 次。"
+                         "它不是设备的解锁密码：siboot V 每次都会显示一个新的 6 位配对码。" % TRIES)
         raise Failed(_why(ann.error) if ann.error else "配对已停止")
     finally:
         ann.stop()

@@ -47,8 +47,21 @@ WAYS = {
 }
 
 # What siboot announces through: one name, three independent paths, so
-# one that a network refuses does not matter.
+# one that a network refuses does not matter. On a Wi-Fi that gives this
+# iPhone no IPv4 address (Net.ip None), the IPv6 ones.
 DEFAULT = ("uni-wifi", "bc-subnet", "uni6")
+IPV6_ONLY = ("uni6", "uni6-global")
+
+
+def for_log(addr):
+    """Where a device connected from (a socket address), for the log, which
+    users share. IPv4 (`::ffff:a.b.c.d` as the :: listener sees it) and IPv6
+    link-local are local to the network, and shown; any other IPv6 address
+    can be public, so only its kind is (SideInstaller's for_log)."""
+    host = str(addr[0]).split("%")[0]
+    if host.lower().startswith("::ffff:") and "." in host:
+        return host[7:]
+    return "an IPv6 address" if ":" in host and not host.lower().startswith("fe80") else host
 
 
 def err_text(e):
@@ -58,17 +71,36 @@ def err_text(e):
 
 
 class Net:
-    """This device's Wi-Fi as `netinfo.discover()` found it."""
+    """This device's Wi-Fi as `netinfo.discover()` found it. `ip` is None on
+    one that runs IPv6 alone (`wifi6`): Settings then dials siboot at an
+    address of `v6_global` (SideInstaller's PairingController listens on ::
+    for the same reason)."""
 
     def __init__(self, info):
-        wifi = info.get("wifi") or {}
+        wifi = info.get("wifi") or info.get("wifi6") or {}
         self.ip = wifi.get("addr")
         self.broadcast = wifi.get("broadcast")
         self.iface = wifi.get("iface") or "en0"
         self.ifindex = wifi.get("ifindex") or 0
         self.v6 = info.get("v6")
-        self.v6_global = [a.split("%")[0] for i, a in info.get("inet6s", [])
-                          if i == self.iface and not a.lower().startswith("fe80")]
+        self.v6_global = wifi.get("addrs") or [a.split("%")[0] for i, a in info.get("inet6s", [])
+                                               if i == self.iface and not a.lower().startswith("fe80")]
+
+    @property
+    def joined(self):
+        """Whether Settings can reach a host at this device's Wi-Fi address."""
+        return bool(self.ip or self.v6_global)
+
+    def ways(self, asked):
+        """The ways of `asked` this network has, and the IPv6 ones on one
+        that runs IPv6 alone."""
+        return list(asked) if self.ip else [w for w in dict.fromkeys(tuple(asked) + IPV6_ONLY)
+                                            if WAYS[w][1]["family"] == 6]
+
+    def described(self):
+        """The addresses announced, for the log, which users share: an IPv6
+        one can be public, so it isn't shown."""
+        return "A %s" % self.ip if self.ip else "AAAA (this Wi-Fi runs IPv6 alone)"
 
 
 class Way:

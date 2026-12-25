@@ -2,7 +2,7 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f7eef1">
@@ -68,7 +68,7 @@ html[data-theme="cocoa"] {
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--page); }
+html { -webkit-text-size-adjust: 100%; background: var(--page); touch-action: manipulation; }
 body {
   margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
   background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(var(--glow) / .45), rgb(var(--glow) / 0)) no-repeat;
@@ -180,7 +180,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        border: 1px solid var(--hairline); background: var(--control); min-height: 44px; padding: 0 16px;
        font-size: 15px; font-weight: 500; text-align: center; }
 .btn.primary { width: 100%; min-height: 52px; padding: 0 20px; background: var(--blue); border-color: transparent;
-               color: #fff; font-size: 17px; font-weight: 600; }
+               color: var(--on-blue, #fff); font-size: 17px; font-weight: 600; }
 .btn.primary:disabled { background: var(--control); color: var(--muted); opacity: 1; }
 .btn.small { min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; flex: none; }
 .btn.danger { color: var(--negative); }
@@ -205,6 +205,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row:last-child { border-bottom: 0; }
 .swatch { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 1px solid var(--hairline2); }
 .row.choice.on { background: rgb(var(--tint) / .09); }
+.row.off .strong { color: var(--muted); }
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
@@ -238,7 +239,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding-top: 8px; }
 .req { display: flex; gap: 12px; align-items: flex-start; }
-.req .icon { width: 26px; height: 26px; margin-top: 1px; }
+.req > .icon { width: 26px; height: 26px; margin-top: 1px; }
 .req .text { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -376,6 +377,20 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
           word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(var(--tint) / .06);
           border: 1px solid var(--hairline); color: var(--secondary); }
+/* Settings' colors: the presets, then any other by its code or from the color picker. */
+.color-swatches { display: flex; margin: 0 -4px; }
+.color-swatch { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.color-swatch > span { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--hairline2); display: grid;
+                 place-items: center; transition: transform .22s var(--ease); }
+.color-swatch:active > span { transform: scale(.88); }
+.color-swatch .icon { width: 17px; height: 17px; stroke-width: 2.8; }
+.hexcode { display: inline-flex; align-items: center; gap: 1px; color: var(--secondary); font: 16px var(--mono); }
+.hexcode input { width: 7ch; padding: 4px 0; border: 0; outline: none; background: none; color: var(--text);
+                 font: inherit; text-transform: uppercase; }
+input[type=color] { -webkit-appearance: none; appearance: none; width: 34px; height: 34px; padding: 0; border: 0;
+                    border-radius: 50%; background: none; flex: none; cursor: pointer; }
+input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); border-radius: 50%; }
 .desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
@@ -481,6 +496,8 @@ const ICONS = {
   phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
   list: 'M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01',
+  palette: 'M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 2-.9 2-1.9 0-1.4-1.3-1.7-1.3-2.9 0-.9.7-1.7 1.8-1.7h2.2a3.8 3.8 0 0 0 3.8-3.8c0-3.9' +
+           '-3.8-6.7-8.5-6.7zM8 12.6v.01M9.4 8.5v.01M14.2 7.8v.01',
   sliders: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4M4 12h3M11 12h9M9 10v4',
   heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
   airplane: 'M12 3c.8 0 1.4.7 1.4 1.6v4.6l7.1 4.2v1.9l-7.1-2.1v4.1l2 1.5v1.6L12 19.5l-3.4.9v-1.6l2-1.5v-4.1l-7.1 2.1v-1.9' +
@@ -763,8 +780,18 @@ const ui = {
   route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false, pickOpen: false, dlOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
-  log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false,
+  log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
+  search: {}, history: null, unsaved: null,
 };
+
+// How siboot gets to this device, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
+// that needs no VPN (`device.direct`), over Wi-Fi or Personal Hotspot, and over the backup connection only when that
+// didn't work; with any other, over Wi-Fi with Loopback on.
+const TRY_OTHER = '先试试另一个网络：正在用 Wi-Fi 就改用个人热点，正在用个人热点就改用 Wi-Fi。';
+const WHY_LOOPBACK = 'iOS 只允许 siboot V 通过回环 VPN 连接这台设备。设置一次即可。';
+const reachText = d => ({direct: '免回环直连可用', backup: d.direct ? '备用连接已开启' : '已就绪',
+                         network: d.direct ? '没有 Wi-Fi 或个人热点' : 'Wi-Fi 已关闭', loopback: '回环已关闭',
+                         failed: '连接失败'})[d.reach] || '未检查';
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
 /** The app siboot runs in, as the iPhone names it (Files, Settings): a-Shell or a-Shell mini. */
@@ -804,6 +831,107 @@ function applyTheme(name) {
   document.querySelector('meta[name="theme-color"]').content = colour;
 }
 
+// ----------------------------------------------------------------- colors
+// The two colors picked in Settings (`main_color`, `secondary_color`), drawn as SideInstaller 2.7.0 does, but over
+// siboot V's own themes: nothing picked ('' in settings) is the theme as it is, 雾粉 by default. The main color fills
+// the buttons and gives text, icons and the glow their shade, moved only as far as they have to be to read on the
+// theme's cards; the secondary one gives the page, cards, popups and quiet buttons their hue, kept as light (雾粉) or
+// as dark (暖灰粉, 可可奶茶粉) as the theme's own. siboot V's 豆沙粉 pictures keep their colors either way.
+
+const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+const THEME_RGB = {
+  mist: {page: [247, 238, 241], card: [255, 255, 255], raised: [255, 255, 255], muted: [141, 107, 118], text: [51, 34, 42]},
+  warm: {page: [36, 26, 30], card: [50, 36, 42], raised: [61, 44, 52], muted: [176, 138, 150], text: [251, 243, 246]},
+  cocoa: {page: [42, 30, 26], card: [58, 42, 36], raised: [70, 52, 44], muted: [189, 154, 134], text: [253, 244, 238]},
+};
+/** The colors offered with one tap: siboot V's 豆沙粉 first, then SideInstaller's. */
+const PRESETS = [['豆沙粉', 'C2567A'], ['蓝', '2669ED'], ['紫', '824AE4'], ['粉', 'DB2C87'], ['红', 'DB2B33'],
+                 ['橙', 'F97D14'], ['黄', 'F5BF0D'], ['绿', '118A41'], ['青', '0B8589']];
+
+const rgbOf = hex => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+const mix = (c, to, percent) => c.map((v, k) => Math.round(v + (to[k] - v) * percent / 100));
+/** WCAG's relative luminance, and its contrast ratio. */
+const luminance = c => [.2126, .7152, .0722].reduce((sum, part, i) => {
+  const v = c[i] / 255;
+  return sum + part * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+}, 0);
+function contrast(a, b) {
+  const x = luminance(a), y = luminance(b);
+  return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+}
+/** `c` mixed with `to`, one percent more at a time, until it's `enough`. */
+function toward(c, to, enough) {
+  for (let percent = 0; percent < 100; percent++) {
+    const mixed = mix(c, to, percent);
+    if (enough(mixed)) return mixed;
+  }
+  return to;
+}
+const saturation = c => Math.max(...c) ? (Math.max(...c) - Math.min(...c)) / Math.max(...c) : 0;
+/** `c`'s hue, as bright and as strong as `like`: a pale color comes out weaker, a grey as a grey. */
+function toned(c, like) {
+  const low = Math.min(...c), range = Math.max(...c) - low, most = luminance(like);
+  const strength = saturation(like) * Math.min(saturation(c) / .6, 1);
+  for (let value = 255; value >= 0; value--) {
+    const t = c.map(v => Math.round(value * (1 - strength * (1 - (range ? (v - low) / range : 1)))));
+    if (luminance(t) <= most) return t;
+  }
+  return BLACK;
+}
+
+let colorShades = null;   // the main color's shades, for the Picture in Picture
+let painted = '';
+/** Draws the page in the colors picked, when they changed: those siboot sent the page with, then its state's. */
+function paint() {
+  const [main, secondary] = S ? [(S.settings || {}).main_color || '', (S.settings || {}).secondary_color || '']
+                              : (document.documentElement.dataset.colors || ',').split(',');
+  const now = themeNow + '|' + main + ',' + secondary;
+  if (now === painted) return;
+  painted = now;
+  colorShades = null;
+  const css = document.documentElement.style;
+  for (const k of ['--page', '--card', '--raised', '--bar', '--sheet-head', '--control', '--hairline', '--hairline2',
+                   '--muted', '--navy', '--blue', '--accent', '--tint', '--glow', '--shadow', '--scrim', '--seg',
+                   '--on-blue']) css.removeProperty(k);
+  if (!main && !secondary) return;
+  const base = THEME_RGB[themeNow] || THEME_RGB.mist, dark = themeNow !== 'mist';
+  const set = (k, c, alpha) => css.setProperty(k, alpha == null ? `rgb(${c.join(' ')})` : `rgb(${c.join(' ')} / ${alpha})`);
+  if (main) {
+    const fill = toward(rgbOf(main), dark ? WHITE : BLACK, c => contrast(c, base.card) >= 2);
+    const accent = toward(fill, dark ? WHITE : BLACK, c => contrast(c, base.card) >= 4.5);
+    const glow = mix(fill, WHITE, dark ? 15 : 45);
+    colorShades = {accent, glow};
+    set('--blue', fill);
+    set('--on-blue', contrast(fill, WHITE) >= 3 ? WHITE : dark ? base.page : base.text);
+    set('--accent', accent);
+    set('--navy', mix(fill, BLACK, 25));
+    css.setProperty('--tint', fill.join(' '));
+    css.setProperty('--glow', glow.join(' '));
+  }
+  if (secondary) {
+    const sec = rgbOf(secondary);
+    let page, card, raised, muted;
+    if (dark) {
+      page = toned(sec, base.page); card = toned(sec, base.card); raised = toned(sec, base.raised);
+      muted = toned(sec, base.muted);
+      const ice = toned(sec, [249, 185, 205]);
+      set('--control', ice, .08); set('--hairline', ice, .14); set('--hairline2', ice, .26); set('--seg', ice, .12);
+      css.setProperty('--shadow', '0 0 0'); css.setProperty('--scrim', '0 0 0');
+    } else {
+      page = mix(sec, WHITE, 90); card = mix(sec, WHITE, 94); raised = mix(sec, WHITE, 97);
+      muted = toward(mix(sec, [120, 120, 120], 25), BLACK, c => contrast(c, card) >= 4);
+      const hair = mix(sec, BLACK, 20);
+      set('--hairline', hair, .18); set('--hairline2', hair, .3); set('--seg', sec, .16);
+      css.setProperty('--shadow', sec.join(' '));
+      css.setProperty('--scrim', mix(sec, BLACK, 55).join(' '));
+    }
+    set('--page', page); set('--card', card); set('--raised', raised); set('--muted', muted);
+    set('--bar', page, dark ? .88 : .86); set('--sheet-head', page, dark ? .92 : .9);
+    document.querySelector('meta[name="theme-color"]').content =
+      '#' + page.map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+}
+
 // ---------------------------------------------------------------- talking
 
 let pollTimer = 0;
@@ -823,6 +951,7 @@ async function poll() {
     if (S && next.boot !== S.boot) { location.reload(); return; }
     // An answer that may predate a tap would undo what the tap showed.
     if (calm && since === actions) {
+      if (ui.unsaved && next.settings) Object.assign(next.settings, ui.unsaved);
       track(S, next);
       S = next;
       applyTheme((S.settings || {}).theme);
@@ -879,7 +1008,8 @@ setInterval(ping, 45000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   ping(); pollSoon(); repaint();
-  if (ui.local && ui.local.closeWhenOn) act('check', null, true);
+  // Back from Settings or WireGuard: what's on may have changed.
+  if (S && !busy()) act('check', {backup: !!(ui.local && ui.local.closeWhenOn)}, true);
 });
 // Hidden: another app came in front (siboot knows then that the app it opened did),
 // and 后台保活 starts; back in front it stops. Each word carries its time, so one
@@ -932,7 +1062,10 @@ const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
 const PIP = {mist: {top: '#f9e3ea', page: '#f7eef1', glow: '232,162,180', text: '#33222a', soft: 'rgba(80,52,62,.72)', good: '#178a54', bad: '#cf2e35', accent: '#b84a6e', track: 'rgba(184,74,110,.18)'},
              warm: {top: '#32242a', page: '#241a1e', glow: '196,106,132', text: '#fbf3f6', soft: 'rgba(245,226,233,.68)', good: '#3ecf8e', bad: '#ff6b6b', accent: '#e8a2b4', track: 'rgba(232,162,180,.22)'},
              cocoa: {top: '#3a2a24', page: '#2a1e1a', glow: '209,138,95', text: '#fdf4ee', soft: 'rgba(248,232,220,.68)', good: '#3ecf8e', bad: '#ff6b6b', accent: '#eda27e', track: 'rgba(237,162,126,.22)'}};
-const pipTheme = () => PIP[themeNow] || PIP.mist;
+const pipTheme = () => colorShades
+  ? Object.assign({}, PIP[themeNow] || PIP.mist,
+                  {glow: colorShades.glow.join(','), accent: `rgb(${colorShades.accent.join(' ')})`})
+  : PIP[themeNow] || PIP.mist;
 
 /** What the Picture in Picture shows: lines [text, px, colour, weight]. */
 function pipFace() {
@@ -941,7 +1074,9 @@ function pipFace() {
   if (pipWanted === 'pair') {
     const code = S && S.pairing && S.pairing.code;
     if (code) return [L('配对码', 28, pipTheme().soft, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
-    if (status.startsWith('配对码不正确')) return [L('配对码不正确', 60, pipTheme().bad), L('请再次轻点「与 siboot V 配对」。', 26, pipTheme().text, 500)];
+    if ((S && S.pairing && S.pairing.left) || status.startsWith('配对码不正确')) {
+      return [L('配对码不正确', 60, pipTheme().bad), L('请再次轻点「与 siboot V 配对」，获取新代码。', 26, pipTheme().text, 500)];
+    }
     if (S && !S.pairing) {
       return S.device.paired ? [L('✓ 已配对', 76, pipTheme().good), L('回到 ' + APP() + '。', 26, pipTheme().soft, 500)]
                              : [L('未配对', 56, pipTheme().bad), L('请查看 siboot V 了解原因。', 26, pipTheme().soft, 500)];
@@ -1068,8 +1203,10 @@ function track(old, next) {
   if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
+  if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
+  if (old.app_ids && !next.app_ids) delete ui.loaded['tools/entitlements'];
   if (next.run.running) ui.runPopup = false;
-  else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
+  else if (old.run.running && (next.run.error ? !cancelled(next.run.error) : stepsLeft(next.run.done))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
   if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
@@ -1141,6 +1278,7 @@ function skeleton(names, dir) {
 }
 
 function render() {
+  paint();
   drawTabbar();
   drawOverlay();
   if (!S) {
@@ -1156,20 +1294,23 @@ function render() {
   if (entering) {
     const dir = built === 'waiting' || built === null ? 'fade' : direction(built, r);
     built = r;
+    ui.search = {};
     if (r === 'install') skeleton(['top', 'header', 'app', 'req', 'surface', 'advanced', 'footer'], dir);
     else if (r === 'tools') skeleton(['top', 'title', 'grid'], dir);
     else if (r === 'about') skeleton(['top', 'header', 'body', 'footer'], dir);
     else skeleton(['top', 'header', 'body'], dir);
-    autoload(r);
   }
+  if (entering || ui.reach !== S.device.reach) autoload(r);
+  // A source that couldn't be fetched is fetched again as Sources opens.
+  if (entering && r === 'tools/sources' && !S.refreshing && S.sources.some(s => s.error)) act('sources_refresh', null, true);
   const J = JSON.stringify;
   const jobs = [];
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', J(['top', busy()]), topBar);
-    fill('header', J([S.device, S.direct, S.run.running, S.update_available, taskFor('about'), busy()]), installHeader);
+    fill('header', J([S.device, S.self_pair, S.direct, S.update_available, taskFor('about'), busy()]), installHeader);
     fill('app', J([S.choice, S.builds, S.custom, S.downloads, S.run.running, taskFor('install'), ui.picker, ui.upload, ui.keptOpen, busy()]), appCard);
-    fill('req', J([S.device.vpn, S.device.paired, S.direct, S.self_pair, S.lockdown_works, S.run.running, busy(), ui.importing]), requirement);
+    fill('req', J([S.device, S.self_pair, S.direct, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
@@ -1186,19 +1327,21 @@ function render() {
     fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [h('h1', {class: 'page-title'}, '设置'), updateBanner()]);
     fill('body', J([S.account, S.anisette, S.anisette_servers, S.device, S.direct, S.downloads, ui.log,
                     taskFor('settings'), taskFor('about'), S.version, busy(), S.loopback.wireguard && S.loopback.wireguard.error,
-                    ui.homeHelp, ui.dlOpen, (S.settings || {}).theme]), settingsBody);
+                    ui.homeHelp, ui.dlOpen, S.settings]), settingsBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
     fill('top', 'back', () => topBar('软件源', 'tools/sources'));
     fill('header', J([key, S.catalog.some(a => a.key === key)]), () => sourceAppHeader(key));
-    fill('body', J([key, S.catalog, S.installed, S.task, busy()]), () => sourceAppBody(key));
+    loadHistory(key);
+    fill('body', J([key, S.catalog, S.installed, S.task, busy(), ui.history]), () => sourceAppBody(key));
   } else {
     const tool = TOOLS.find(t => r === 'tools/' + t.id);
     fill('top', 'back', () => topBar('工具', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.installed, S.sources,
-                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, ui.importing, [...ui.caps]]), TOOL_BODIES[tool.id]);
+                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, ui.importing, [...ui.caps], S.lc_apps,
+                    ui.search]), TOOL_BODIES[tool.id]);
   }
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
   if (dirty.length) {
@@ -1212,15 +1355,17 @@ function render() {
 const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'jit_apps', entitlements: 'app_ids',
                        sources: 'catalog'})[id];
 
-/** A tool's list is read when its page opens, once, when that needs no question. */
+/** A tool's list is read when its page opens, once, when that needs no question: this device's while it's in reach
+ *  (SideInstaller's readsDeviceQuietly), else as soon as it is. */
 function autoload(r) {
+  ui.reach = S.device.reach;
   if (ui.loaded[r] || busy()) return;
-  const d = S.device, a = S.account;
+  const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
-  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && d.paired);
-  if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && d.paired);
-  if (r === 'tools/pairing') load('targets', S.targets == null && d.paired);
+  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && near);
+  if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && near);
+  if (r === 'tools/pairing') load('targets', S.targets == null && near);
   if (r === 'tools/certs') load('certs', S.certs == null && a.email);
   if (r === 'tools/entitlements') load('app_ids', S.app_ids == null && a.email);
 }
@@ -1260,13 +1405,19 @@ function drawTabbar() {
 
 function installHeader() {
   const d = S.device;
+  const known = d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : '';
   let dot;
-  if (d.vpn === true && d.mobile) dot = dotLine('正在使用蜂窝数据', 'warning');
-  else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : '回环已开启', 'positive');
+  if (!d.paired && !S.self_pair) dot = dotLine('尚未有配对文件', 'muted');
+  else if (d.reach === 'backup' && d.mobile) dot = dotLine('正在使用蜂窝数据', 'warning');
+  else if (d.reach === 'direct') dot = dotLine(known ? known + ' · 免回环' : '免回环直连可用', 'positive');
+  else if (d.reach === 'backup') dot = dotLine(known || reachText(d), 'positive');
+  else if (d.reach) dot = dotLine(reachText(d), d.reach === 'network' ? 'warning' : 'negative');
+  else if (d.vpn === true && d.mobile) dot = dotLine('正在使用蜂窝数据', 'warning');
+  else if (d.vpn === true) dot = dotLine(known || '回环已开启', 'positive');
   else if (S.direct === 'ready') dot = dotLine('免回环直连可用', 'positive');
   else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒开关热点', 'warning');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
-  else dot = dotLine(d.paired ? '已配对 with ' + (d.name || thisDevice()) : '尚未配对', 'muted');
+  else dot = dotLine(d.paired ? '已配对 ' + (d.name || thisDevice()) : '尚未配对', 'muted');
   return [brand('SibootLogo', 'siboot V', dot), updateBanner()];
 }
 
@@ -1320,7 +1471,7 @@ function importControl() {
       icon('chevron', 'chev muted')) : null,
     ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
       h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
-        h('div', {class: 'meta'}, [f.build === 'custom' ? '自定义' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+        h('div', {class: 'meta'}, [f.build === 'custom' ? '临时包' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
       secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
         if (j && j.ok) { ui.keptOpen = false; render(); } },
                 {small: true, disabled: busy()})))),
@@ -1354,19 +1505,33 @@ function upload(file) {
   x.send(file);
 }
 
+/** What to put right before an install: the pairing file below iOS 27 (which connection it takes depends on it), then
+ *  what this device can't be reached without, as SideInstaller's ConnectionNote says it. Nothing while it's reached. */
 function requirement() {
   if (S.run.running) return null;
-  // Below iOS 27 a pairing file must be imported first (SideInstaller's pairing card).
-  const pairing = !S.self_pair && !S.device.paired && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, '导入配对文件'),
-    meta('iOS ' + S.this_ios + ' 无法与自身配对，因此 siboot V 需要用电脑制作的配对文件连接。' + pairingFileHelp()),
-    h('div', {class: 'btns'}, importPairingButton({small: true})))));
-  const loopback = S.device.vpn === false && S.direct !== 'ready' && S.direct !== 'hotspot' && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, '开启回环'),
-    meta('siboot V 通过回环连接' + thisDevice() + '，回环是 WireGuard 中的一个 VPN。'),
-    h('div', {class: 'btns'}, secondary('设置回环', loopbackLocal, {small: true, icon: 'link'}),
-      secondary('重新检查', checkConnection, {small: true, icon: 'refresh'})))));
-  return [pairing, loopback].filter(Boolean);
+  const d = S.device;
+  const note = (ic, tone, title, text, ...buttons) => card(h('div', {class: 'req'}, icon(ic, tone), h('div', {class: 'text'},
+    h('div', {class: 'strong'}, title), meta(text), h('div', {class: 'btns'}, buttons))));
+  const again = secondary('重新检查', checkConnection, {small: true, icon: 'refresh'});
+  if (!S.self_pair && !d.paired) {
+    return note('warn', 'negative', '导入配对文件',
+      'iOS ' + S.this_ios + ' 无法与自身配对，因此 siboot V 需要用电脑制作的配对文件连接。' + PAIRING_FILE,
+      importPairingButton({small: true}));
+  }
+  if (d.reach === 'network') {
+    return note('wifi', 'warning', '连接 Wi-Fi', d.direct
+      ? 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '。附近没有 Wi-Fi？改打开个人热点即可，不需要任何设备加入。'
+      : 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '。请先加入一个网络，然后重试。', again);
+  }
+  if (d.reach === 'loopback' || (!d.reach && d.vpn === false && S.direct !== 'ready' && S.direct !== 'hotspot')) {
+    return note('link', 'warning', '开启回环', WHY_LOOPBACK,
+      secondary('设置回环', loopbackLocal, {small: true, icon: 'link'}), again);
+  }
+  if (d.reach === 'failed') {
+    return note('warn', 'negative', '无法连接' + thisDevice(), TRY_OTHER,
+      d.backup && secondary('使用备用连接', loopbackLocal, {small: true, icon: 'link'}), again);
+  }
+  return null;
 }
 
 function surface() {
@@ -1384,17 +1549,24 @@ function stepMark(state) {
   return h('span', {class: 'mark'});
 }
 
+/** Whether a finished install leaves something to do or to know: with nothing left there's no popup, as the card says
+ *  the app is installed. */
+const stepsLeft = d => !!d && !!(d.trust || d.lc_certificate || (d.notes || []).length);
+
 function progressCard(r) {
   const stopped = cancelled(r.error);
-  const title = r.running ? 'Installing ' + r.name : r.done ? r.done.title : stopped ? '已取消' : '已停止';
+  const title = r.running ? '正在安装 ' + r.name : r.done ? r.done.title : stopped ? '已取消' : '已停止';
   return card(
     h('div', {class: 'progress-head'}, h('div', {class: 'strong'}, title),
       r.running ? secondary('取消', () => act('cancel'), {small: true})
-                : !ui.runPopup && !stopped &&
-                  h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }}, '详情')),
+                : !ui.runPopup && !stopped && (r.error || stepsLeft(r.done)) &&
+                  h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }},
+                    r.error ? '详情' : '剩余步骤')),
     h('ol', {class: 'steps'}, r.steps.map(s => h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)))),
     r.running && h('div', {class: 'status'}, meta(r.status || '处理中'), bar(r.progress)),
-    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error));
+    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error),
+    r.done && r.done.open && h('div', {class: 'btns'},
+      secondary('打开 ' + r.name, () => openLink(r.done.open), {icon: 'out'})));
 }
 
 function installButton() {
@@ -1588,6 +1760,10 @@ function certsBody() {
     taskBox('certs'),
     card(h('div', {class: 'btns'}, secondary(certs ? '重新加载' : '加载证书', () => act('certs'), {disabled: busy()})),
       certs && (certs.length ? h('div', {class: 'rows'}, certs.map(row)) : meta('没有证书。'))),
+    card(sectionTitle('file', '来自其他设备'),
+      meta('在另一台 iPhone 或 iPad 上导出了这个 Apple ID 的证书？导入 .p12 文件，siboot V 在这里也用它签名，' +
+           '这样免费 Apple ID 下两台设备都不会吊销对方的证书。'),
+      h('div', {class: 'btns'}, fileButton('导入证书', importCertificate))),
     card(sectionTitle('seal', 'SideStore 的证书'),
       meta('使用 SideStore 的证书签名，这样两个应用就不会互相吊销对方的证书。'),
       secondary('使用 SideStore 的证书', askSideStore, {icon: 'seal', disabled: busy()})),
@@ -1606,6 +1782,18 @@ function exportCert() {
   });
 }
 
+/** A .p12 exported on another device, picked in Files, then its password. A wrong one is said with the popup still
+ *  open; siboot then checks that the certificate is this Apple ID's (App.import_certificate). */
+function importCertificate(file) {
+  if (file.size > 1 << 16) return toast(file.name + ' 不是 .p12 证书文件。', true);
+  readFile(file, data => localPopup({
+    art: 'CertsLogo', title: '导入证书', ok: '导入',
+    message: file.name + '。请输入导出时设置的密码；如果当时没有设置密码，请留空。',
+    input: {type: 'password', placeholder: '密码（可选）', autocomplete: 'off'},
+    check: async password => (await act('import_cert', {data, password})).ok === true,
+  }));
+}
+
 /** SideStore puts its .p12 in place of $(BASE64_CERT) and opens the link in Safari: this page's certificate
  *  route, which checks it and asks, back in a-Shell, before using it. Meanwhile the Picture in Picture keeps siboot
  *  running; siboot opens SideStore (a-Shell's browser can't). */
@@ -1615,40 +1803,47 @@ async function askSideStore() {
   if (!j.ok) stopPip();
 }
 
-/** Import pairing file, as SideInstaller has it: a pairing file a computer made, picked in Files and sent whole (a
- *  few KB, in base64). Below iOS 27, which can't pair with itself, the way to pair; from 27 on, optional. A label
- *  around the file input, as the IPA picker: no `accept`, which would grey out .mobiledevicepairing files. */
-function importPairingButton(o = {}) {
-  const label = o.label || '导入配对文件';
+/** A button that picks a small file in Files, for `picked`. A label around the file input, as the IPA picker: no
+ *  `accept`, which would grey out .mobiledevicepairing files. */
+function fileButton(label, picked, o = {}) {
   if (busy() || ui.importing) return button(label, null, Object.assign({icon: 'file', disabled: true}, o));
-  const file = h('input', {type: 'file', onchange: e => { importPairing(e.target.files[0]); e.target.value = ''; }});
+  const file = h('input', {type: 'file', onchange: e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (busy()) toast('siboot V 正忙。', true); else picked(f);
+  }});
   return h('label', {class: 'btn pick ' + (o.primary ? 'primary' : 'secondary') + (o.small ? ' small' : ''),
-                     'data-k': 'import-pairing'}, file, icon('file'), h('span', null, label));
+                     'data-k': o.key || label}, file, icon('file'), h('span', null, label));
 }
-
-function importPairing(file) {
-  if (!file) return;
-  if (busy()) return toast('siboot V 正忙。', true);
-  if (file.size > 1 << 20) return toast(file.name + ' 不是配对文件。', true);
+/** A small file whole, in base64, for `done`. */
+function readFile(file, done) {
   ui.importing = true;
   render();
   const reader = new FileReader();
   reader.onload = async () => {
-    const j = await act('import_pairing', {name: file.name, data: String(reader.result).split(',')[1] || ''});
-    ui.importing = false;
-    if (j.ok) toast(j.message);
-    render();
+    try { await done(String(reader.result).split(',')[1] || ''); } finally { ui.importing = false; render(); }
   };
   reader.onerror = () => { ui.importing = false; render(); toast('无法读取 ' + file.name + '。', true); };
   reader.readAsDataURL(file);
 }
 
-/** Where a pairing file comes from, for this iPhone's iOS. */
-function pairingFileHelp() {
-  return S.lockdown_works
-    ? '用 idevice_pair（「Remote pairing」或「Lockdown」）或 jitterbugpair 制作；StikDebug 或 SideStore 使用的配对文件也可以。将它放入「文件」App，然后在此导入。'
-    : '在电脑上的 idevice_pair 中选择「Remote pairing」，点击「Create」，再点击「Save to file…」。将它放入「文件」App，然后在此导入。';
+/** Import pairing file, as SideInstaller has it: a pairing file a computer made, picked in Files and sent whole (a
+ *  few KB, in base64). Below iOS 27, which can't pair with itself, the way to pair; from 27 on, optional. */
+const importPairingButton = (o = {}) => fileButton(o.label || '导入配对文件', importPairing,
+                                                   Object.assign({key: 'import-pairing'}, o));
+function importPairing(file) {
+  if (file.size > 1 << 20) return toast(file.name + ' 不是配对文件。', true);
+  readFile(file, async data => {
+    const j = await act('import_pairing', {name: file.name, data});
+    if (j.ok) toast(j.message);
+  });
 }
+
+/** Where a pairing file comes from. One with a lockdown record needs no VPN; iLoader's has both records, so Loopback
+ *  works with it as the backup. */
+const PAIRING_FILE = '在电脑上打开 iLoader，选择「Manage Pairing File」，再选择「Export」' +
+                     '（idevice_pair 的「Lockdown」文件和 jitterbugpair 的也可以）。将文件放入「文件」App，然后在此导入。';
 
 function pairingRecordRow(name, present, yes, no) {
   return h('div', {class: 'row' + (present ? '' : ' record-missing'), 'data-k': name},
@@ -1676,14 +1871,17 @@ function pairingBody() {
           const j = await act('export_pairing');
           if (j.ok && j.file) offerFile(j.file);
         }, {icon: 'share'})),
-      !own && meta(pairingFileHelp())),
+      own ? !(d.direct || records.lockdown) && meta('导入电脑制作的配对文件（iLoader 的，或 idevice_pair 的「Lockdown」）后，' +
+                              'siboot V 无需 VPN，通过 Wi-Fi 或个人热点即可连接。')
+          : meta(PAIRING_FILE)),
     card(sectionTitle('share', '应用'),
       meta('SideStore、StikDebug 等应用需要配对文件。'),
       t == null ? h('div', {class: 'btns'}, secondary('查找应用', () => act('targets'), {disabled: busy() || !d.paired}))
       : t.length === 0 ? [meta('你的应用中没有使用配对文件的。'),
                           h('div', {class: 'btns'}, secondary('重新扫描', () => act('targets'), {disabled: busy()}))]
       : [h('div', {class: 'rows'}, t.map(x => h('div', {class: 'row', 'data-k': x.bundle_id},
-            h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target)),
+            h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target),
+              x.copies && h('div', {class: 'meta break'}, x.bundle_id)),
             secondary('写入', () => act('write_pairing', {bundle_id: x.bundle_id}), {small: true, disabled: busy()})))),
          h('div', {class: 'btns'}, primary('写入全部', () => act('write_pairing'), {disabled: busy()}),
            secondary('重新扫描', () => act('targets'), {disabled: busy()}))]),
@@ -1712,17 +1910,32 @@ function jitScriptPick(a, key = a.bundle_id) {
   }}, opt('', '自动 (' + (JIT_NAMES[a.jit_auto] || 'Universal') + ')'), opt('universal', 'Universal'),
      opt('legacy', 'Legacy'), opt('geode', 'Geode'), opt('macios', 'maciOS'));
 }
+/** A long list of apps can be searched, by name or bundle ID (SideInstaller 2.7.0): from this many on. */
+const SEARCHABLE = 8;
+const searchField = (key, list) => list && list.length >= SEARCHABLE && textInput(key, {
+  type: 'search', value: ui.search[key] || '', placeholder: '按名称或 Bundle ID 搜索',
+  'aria-label': '按名称或 Bundle ID 搜索', enterkeyhint: 'search',
+  oninput: e => { ui.search[key] = e.target.value; render(); },
+  onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }});
+/** The rows of the apps the search leaves. */
+function foundRows(key, list, row) {
+  const said = list.length >= SEARCHABLE ? (ui.search[key] || '').trim() : '', q = said.toLowerCase();
+  const left = q ? list.filter(a => a.name.toLowerCase().includes(q) || a.bundle_id.toLowerCase().includes(q)) : list;
+  return left.length ? h('div', {class: 'rows'}, left.map(row)) : meta('没有找到「' + said + '」。');
+}
+
 function jitBody() {
   const list = S.jit_apps;
   return [
     taskBox('jit'),
     card(meta('适用于模拟器和其他需要 JIT 的应用。在快捷指令中：sibootv openjit 加上应用的 Bundle ID。'),
       h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载应用', () => act('jit_apps'), {disabled: busy()})),
-      list && list.length && !S.jit_txm && meta(thisDeviceSpaced() + '没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
-      list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
+      list && list.length > 0 && !S.jit_txm && meta(thisDeviceSpaced() + '没有 TXM：每个应用都会被附加后立即释放，在此启用 JIT 只需这样。'),
+      searchField('jit', list),
+      list && (list.length ? foundRows('jit', list, a => h('div', {class: 'row', 'data-k': a.bundle_id},
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
             S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, '附加后即释放')),
-          secondary('启用 JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
+          secondary('启用 JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
         : meta('这里没有能使用 JIT 的应用。siboot V 安装的应用可以。'))),
     lcJitCard(),
   ];
@@ -1736,12 +1949,13 @@ function lcJitCard() {
   return card(sectionTitle('bolt', '在 LiveContainer 中'),
     meta('LiveContainer 内的应用，打开时立即启用 JIT。在快捷指令中：sibootv openjit lc 加上此处显示的标识符。'),
     h('div', {class: 'btns'}, secondary(list ? '重新加载' : '加载 LiveContainer 的应用', () => act('lc_apps'), {disabled: busy()})),
-    list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
+    searchField('lc', list),
+    list && (list.length ? foundRows('lc', list, a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
         h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
           h('div', {class: 'meta break'}, a.bundle_id),
           S.jit_txm ? jitScriptPick({bundle_id: a.bundle_id, name: a.name, jit_auto: 'universal'}, 'lc:' + a.bundle_id)
                     : h('div', {class: 'meta'}, '附加后即释放')),
-        secondary('启用 JIT', () => act('jit', {lc: true, bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
+        secondary('启用 JIT', () => act('jit', {lc: true, bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
       : meta('LiveContainer 在此没有应用。其隐藏和锁定的应用，以及与 LiveContainer2 和 3 共享的应用，不会列出。')));
 }
 
@@ -1788,8 +2002,8 @@ function sourcesBody() {
   return [
     taskBox('install'),
     S.updates.length > 0 && card(sectionTitle('refresh', '更新'), h('div', {class: 'rows'}, S.updates.map(u => h('div', {class: 'row', 'data-k': u.bundle_id},
-      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, u.name), h('div', {class: 'meta'}, 'Version ' + u.version)),
-      secondary('获取', () => act('source_get', {key: u.key, index: 0}), {small: true, disabled: busy()}))))),
+      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, u.name), h('div', {class: 'meta'}, '版本 ' + u.version)),
+      secondary('获取', () => act('source_get', {key: u.key, url: u.url}), {small: true, disabled: busy()}))))),
     card(sectionTitle('list', '应用', S.refreshing && spinner()),
       S.catalog.length ? h('div', {class: 'rows'}, S.catalog.map(appRow))
                        : meta(S.refreshing ? '正在加载软件源…' : '尚无应用。')),
@@ -1812,7 +2026,7 @@ function sourcesBody() {
 function remoteIcon(url, big) {
   const ok = typeof url === 'string' && url.startsWith('https://');
   return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : 'assets/DownloadsLogo.png?v=5', alt: '', loading: 'lazy',
-                   referrerpolicy: 'no-referrer', onerror: e => { e.target.src = 'assets/DownloadsLogo.png?v=5'; }});
+                   referrerpolicy: 'no-referrer', onerror: e => { e.target.onerror = null; e.target.src = 'assets/DownloadsLogo.png?v=5'; }});
 }
 
 function sourceAppHeader(key) {
@@ -1822,9 +2036,29 @@ function sourceAppHeader(key) {
     (a.developer || a.subtitle) && h('p', {class: 'sub'}, a.developer || a.subtitle)));
 }
 
+/** The versions an app's page doesn't offer, read when it opens and again once its sources were (`catalog_at`). */
+function loadHistory(key) {
+  const a = S.catalog.find(x => x.key === key), of = key + ' ' + S.catalog_at;
+  if (!a || !a.more || (ui.history && ui.history.of === of)) return;
+  const read = ui.history = {of, versions: null};
+  act('source_history', {key}, true).then(j => {
+    if (j.ok) { read.versions = j.versions; render(); }
+    else if (ui.history === read) ui.history = null;        // asked again at the next poll
+  });
+}
+
+/** An app of a source: from each source and track the newest version this device's iOS runs, then the others. One it
+ *  can't run is greyed out, with why. */
 function sourceAppBody(key) {
   const a = S.catalog.find(x => x.key === key);
   if (!a) return card(meta('此应用已不在你的软件源中。'));
+  const older = ui.history && ui.history.of === key + ' ' + S.catalog_at ? ui.history.versions : null;
+  const version = said => v => h('div', {class: 'row' + (v.why ? ' off' : ''), 'data-k': v.url},
+    h('div', {class: 'grow text'}, h('div', {class: 'strong'}, v.version + (v.channel ? ' · ' + channelName(v.channel) : '')),
+      h('div', {class: 'meta'}, [fmtDay(v.date), fmtSize(v.size), v.source, !said && v.ios].filter(Boolean).join(' · ')),
+      said && v.why && h('div', {class: 'meta warning'}, v.why),
+      said && v.warning && h('div', {class: 'meta warning'}, v.warning)),
+    secondary('获取', () => act('source_get', {key, url: v.url}), {small: true, disabled: busy() || !!v.why}));
   const installed = S.installed.find(e => e.original_id === a.bundle_id);
   const shots = (a.screenshots || []).filter(u => typeof u === 'string' && u.startsWith('https://'));
   return [
@@ -1833,13 +2067,10 @@ function sourceAppBody(key) {
       '已安装' + (installed.version ? '：' + installed.version : ''))),
     (a.description || a.subtitle) && card(h('p', {class: 'desc'}, a.description || a.subtitle)),
     shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
-    card(sectionTitle('install', '版本'),
-      a.versions.length ? h('div', {class: 'rows'}, a.versions.map((v, i) => h('div', {class: 'row', 'data-k': v.url},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, v.version + (v.channel ? ' · ' + channelName(v.channel) : '')),
-          h('div', {class: 'meta'}, [fmtDay(v.date), fmtSize(v.size), v.source, v.min_os && 'iOS ' + v.min_os + '+'].filter(Boolean).join(' · ')),
-          v.warning && h('div', {class: 'meta warning'}, v.warning)),
-        secondary('获取', () => act('source_get', {key, index: i}), {small: true, disabled: busy()}))))
-      : meta('未列出任何版本。')),
+    card(sectionTitle('install', '最新版本'),
+      a.versions.length ? h('div', {class: 'rows'}, a.versions.map(version(true))) : meta('未列出任何版本。')),
+    a.more > 0 && (!older || older.length > 0) && card(sectionTitle('list', '版本历史', !older && spinner()),
+      older && h('div', {class: 'rows'}, older.map(version(false)))),
   ];
 }
 
@@ -1868,6 +2099,7 @@ function aboutBody() {
       credit('FrizzleM', '原作 siboot 与 SideInstaller', 'https://github.com/FrizzleM/siboot'),
       credit('BariStore', 'a-Shell 引擎（MIT）', 'https://github.com/barismd/BariStore'),
       credit('idevice', '设备协议（MIT）', 'https://github.com/jkcoxson/idevice'),
+      credit('ldprobe', '免 VPN 连接的方法', 'https://github.com/zhosix/ldprobe'),
       credit('StikDebug', 'JIT', 'https://github.com/StephenDev0/StikDebug'),
       credit('SideStore、LiveContainer、AltStore、Madeira', 'siboot V 所安装的应用', null),
       credit('a-Shell', 'siboot V 运行所在的终端', 'https://github.com/holzschu/a-shell'))),
@@ -1915,6 +2147,63 @@ function drawSheet() {
   }
 }
 
+/** A settings switch, in siboot V's own switch style. */
+const switchRow = (label, key, sub) => h('div', {class: 'row', 'data-k': key},
+  h('div', {class: 'grow text'}, h('div', {}, label), sub && h('div', {class: 'meta'}, sub)),
+  h('button', {class: 'switch' + ((S.settings || {})[key] ? ' on' : ''), type: 'button', role: 'switch',
+               'aria-checked': (S.settings || {})[key] ? 'true' : 'false', 'aria-label': label,
+               onclick: () => saveSetting({[key]: !(S.settings || {})[key]})},
+    h('span', {class: 'knob'})));
+
+/** A color as it's in Settings, six hex digits: nothing picked is the theme's own (雾粉's by default). */
+const COLOR_DEFAULT = {main_color: {mist: 'C2567A', warm: 'C46A84', cocoa: 'D18A5F'},
+                       secondary_color: {mist: 'E8A2B4', warm: 'E8A2B4', cocoa: 'EDA27E'}};
+const colorNow = key => (S.settings || {})[key] || COLOR_DEFAULT[key][themeNow];
+let colorTimer = 0;
+/** Shown at once, and kept once the picker rests: it sends a color for each move in it. 雾粉's own is kept as '',
+ *  so it's the theme's again. */
+function queueColors(picked) {
+  S.settings = Object.assign({}, S.settings, picked);
+  ui.unsaved = Object.assign({}, ui.unsaved, picked);
+  applyTheme(themeNow);
+  render();
+  clearTimeout(colorTimer);
+  colorTimer = setTimeout(async () => {
+    const saving = ui.unsaved;
+    await act('settings', {settings: saving});
+    if (ui.unsaved === saving) ui.unsaved = null;
+  }, 300);
+}
+const pickColor = (key, hex) => queueColors({[key]: hex === COLOR_DEFAULT[key].mist ? '' : hex});
+const clearColors = () => queueColors({main_color: '', secondary_color: ''});
+function colorRows(key, title) {
+  const now = colorNow(key);
+  const digits = text => text.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 6);
+  // Six digits count as they're typed; a short code ("26E") once typing ends, and anything else goes back.
+  const typed = e => {
+    const d = digits(e.target.value);
+    if (d !== e.target.value.toUpperCase()) e.target.value = d;
+    if (d.length === 6) pickColor(key, d);
+  };
+  const done = e => {
+    const d = digits(e.target.value);
+    if (d.length === 3) pickColor(key, d.replace(/./g, '$&$&'));
+    e.target.value = colorNow(key);
+  };
+  return [h('div', {class: 'subhead'}, title),
+    h('div', {class: 'color-swatches', role: 'radiogroup', 'aria-label': title, 'data-k': key}, PRESETS.map(([name, hex]) =>
+      h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(now === hex),
+                   'data-k': name, onclick: () => pickColor(key, hex)},
+        h('span', {style: `background:#${hex};color:${contrast(rgbOf(hex), WHITE) >= 3 ? '#fff' : '#33222a'}`},
+          now === hex && icon('check'))))),
+    h('div', {class: 'rows', 'data-k': key + '-custom'}, h('div', {class: 'row'}, h('span', {class: 'grow'}, '自定义'),
+      h('label', {class: 'hexcode'}, '#', h('input', {type: 'text', value: now, maxlength: 7, 'aria-label': title + '十六进制色号',
+        autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', oninput: typed, onchange: done,
+        onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }})),
+      h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title,
+                  oninput: e => pickColor(key, digits(e.target.value))})))];
+}
+
 function settingsBody() {
   const a = S.account, d = S.device;
   const radio = (label, on, pick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
@@ -1931,9 +2220,9 @@ function settingsBody() {
                   kv('类型', a.free == null ? '' : a.free ? '免费' : '付费'))
               : meta('未登录。'),
       a.email && h('div', {class: 'btns'},
-        a.team && secondary('更换团队', () => act('forget_team')),
+        a.team && secondary('更换团队', () => act('forget_team'), {disabled: busy()}),
         secondary('退出登录', () => localPopup({title: '要退出登录吗？', ok: '退出登录', danger: true,
-          message: '已安装的应用在到期前仍可继续使用。', onok: () => act('sign_out')}), {danger: true}))),
+          message: '已安装的应用在到期前仍可继续使用。', onok: () => act('sign_out')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('lock', 'Anisette 服务器'),
       meta('自动模式会依次尝试每个服务器。'),
       h('div', {class: 'rows'}, radio('自动', !S.anisette, () => act('anisette', {url: ''})),
@@ -1945,9 +2234,12 @@ function settingsBody() {
     card(sectionTitle('phone', deviceKind()),
       h('div', {class: 'rows'},
         kv('已配对', d.paired ? d.name || d.imported || '是' : '否'),
-        kv('本机回环', S.direct === 'ready' ? '免回环'
+        (d.paired || S.self_pair) && d.reach && kv('连接', reachText(d)),
+        !d.reach && kv('本机回环', S.direct === 'ready' ? '免回环'
           : S.direct === 'hotspot' ? '免回环 · 需开关热点'
           : d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
+        d.backup && kv(d.direct ? '备用连接' : '回环',
+                       d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
         h('div', {class: 'row', 'data-k': '后台保活'},
           h('div', {class: 'grow text'}, h('div', {}, '后台保活'), h('div', {class: 'meta'}, '切后台保活 10 分钟')),
           h('button', {class: 'switch' + ((S.settings || {}).keepalive === false ? '' : ' on'), type: 'button',
@@ -1958,13 +2250,21 @@ function settingsBody() {
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', '另一个应用正在响应它'),
         (d.mobile || S.mobile.on) && kv('蜂窝数据模式', S.mobile.on ? '已开启（测试版）' : '开始操作时提供'),
         kv('开发者模式', d.devmode == null ? '未检查' : d.devmode ? '已开启' : '已关闭')),
+      (d.paired || S.self_pair) && d.reach && meta(d.direct
+        ? 'siboot V 通过 Wi-Fi 或个人热点直接连接' + thisDevice() + '。' +
+          (d.backup ? '备用连接只在直连不上时使用。' : '')
+        : 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '，需要开启回环。用电脑制作的 Lockdown 配对文件则无需 VPN。'),
+      d.backup && h('div', {class: 'rows'}, switchRow('暂停以切换 VPN', 'pause_for_vpn')),
+      d.backup && meta('适用于只有通过另一个 VPN 才能连上 Apple 的情况：iOS 同时只能运行一个 VPN。通过' +
+        (d.direct ? '备用连接' : '回环') + '安装时，会先暂停，等你切到自己的 VPN 完成 Apple 登录、下载和签名；' +
+        '然后再暂停一次，等你切回回环完成安装。'),
       taskBox('settings'),
       h('div', {class: 'btns'},
         d.devmode !== true && secondary('在「设置」中显示开发者模式', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('打开开发者模式', () => localPopup({title: '要打开开发者模式吗？', ok: '打开',
           message: '仅在未设置锁屏密码时有效。' + deviceKind() + ' 将重新启动。', onok: () => act('devmode_on')}), {disabled: busy()}),
         secondary('检查连接', checkConnection, {disabled: busy()}),
-        secondary('设置回环', loopbackLocal),
+        secondary(d.direct ? '备用连接' : S.direct === 'ready' || S.direct === 'hotspot' ? '免回环' : '设置回环', loopbackLocal),
         d.paired && secondary('忘记配对', () => localPopup({title: '要忘记配对吗？', ok: '忘记', danger: true,
           message: S.self_pair ? 'siboot V 下次会重新配对。' : 'siboot V 需要重新导入配对文件。',
           onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
@@ -1994,6 +2294,10 @@ function settingsBody() {
                      onclick: () => { applyTheme(key); saveSetting({theme: key}); }},
           h('span', {class: 'swatch', style: 'background:' + THEME_SWATCH[key]}),
           h('span', {class: 'grow'}, label), themeNow === key && icon('check', 'accent'))))),
+    card(sectionTitle('palette', '配色'), colorRows('main_color', '主色'), colorRows('secondary_color', '副色'),
+      meta('卡片、弹窗和次要按钮会带上副色的色调。默认是雾粉配色。'),
+      ((S.settings || {}).main_color || (S.settings || {}).secondary_color) &&
+        h('div', {class: 'btns'}, secondary('恢复默认配色', clearColors))),
     card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},
         secondary('检查更新', () => act('update'), {disabled: busy()}),
@@ -2096,7 +2400,7 @@ function drawOverlay() {
     sig = shape = 'none';
     build = () => null;
   } else if (S.question) {
-    sig = JSON.stringify(S.question);
+    sig = JSON.stringify([S.question, ui.backupFor]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
   } else if (S.pairing) {
@@ -2182,6 +2486,7 @@ function questionPopup(q) {
                             secondary('取消', cancel)]});
   }
   if (q.kind === 'mobile') return mobilePopup(q);
+  if (q.kind === 'connection') return connectionPopup(q);
   if (q.kind === 'loopback') {
     return popup({icon: 'link', title: q.title, body: loopbackBody(q.waiting || '等待回环…'),
                   actions: secondary('取消', cancel)});
@@ -2204,11 +2509,15 @@ function pairingPopup() {
   const show = (offerPip() || (!pipWanted && !inPip())) &&
                secondary('显示画中画', () => startPip('pair'), {icon: 'out'});
   const away = stopped < 90 ? stopped + ' 秒' : Math.round(stopped / 60) + ' 分钟';
-  return popup({art: 'PairingLogo', title: code ? '在「设置」中输入此代码' : '等待「设置」',
+  // Tries left after a wrong code, until Settings asks for the new one.
+  const left = S.pairing.left;
+  return popup({art: 'PairingLogo', title: code ? '在「设置」中输入此代码' : left ? '配对码不正确' : '等待「设置」',
     body: code ? [h('div', {class: 'bigcode', 'aria-label': '代码 ' + code.split('').join(' ')}, code.slice(0, 3) + ' ' + code.slice(3)),
                   h('p', {class: 'msg'}, '画中画中也会显示。')]
-               : [steps(['打开「设置」›「隐私与安全性」›「开发者模式」。', '点按底部的「与 siboot V 配对」。',
-                         '输入锁屏密码，然后输入此处显示的代码。']),
+               : [steps(left ? ['在「设置」中再次轻点「与 siboot V 配对」。',
+                                '输入 siboot V 显示的新 6 位代码。它不是锁屏密码，旧代码已经失效。']
+                             : ['打开「设置」›「隐私与安全性」›「开发者模式」。', '点按底部的「与 siboot V 配对」。',
+                                '输入锁屏密码，然后输入此处显示的代码。']),
                   h('div', {class: 'dotline'}, spinner(), status || '正在等待'),
                   // iOS stops a-Shell once its Picture in Picture is closed: Settings then has nothing to show.
                   stopped ? h('p', {class: 'error'}, '你离开期间，iOS 已将 ' + APP() + ' 停止了 ' + away + '，因此' +
@@ -2235,7 +2544,7 @@ function mobilePopup(q) {
       body: [para(q.message, 'lead'), q.notes.map(n => para(n)),
              h('div', {class: 'tip'}, icon('wifi', 'positive'), h('span', null, q.tip))],
       actions: [primary(q.button, () => answer(q.id, true), {icon: 'airplane'}),
-                secondary('改用 Wi-Fi', () => answer(q.id, false), {icon: 'wifi'})]});
+                secondary(q.other || '改用 Wi-Fi', () => answer(q.id, false), {icon: 'wifi'})]});
   }
   const wait = q.waiting && h('div', {class: 'wait' + (q.waiting.startsWith('飞行模式已打开') ? ' warning' : '')},
                               spinner(), h('span', null, q.waiting));
@@ -2244,25 +2553,51 @@ function mobilePopup(q) {
     actions: secondary('取消', cancel)});
 }
 
-// siboot reaches this iPhone through a VPN that hands its connections to
-// 10.7.0.1 back to it (session.py). LocalDevVPN did that, and it's gone from
-// the App Store: WireGuard does it now, with siboot answering it itself
-// (loopback.py).
+// ----------------------------------------------------------- the connection
+// With a pairing file that holds a lockdown record siboot reaches this device with no VPN (session.py). Any other goes
+// through one that hands its connections to 10.7.0.1 back to it: LocalDevVPN did that, and it's gone from the App Store;
+// WireGuard does it now, with siboot answering it itself (loopback.py).
+
+const waitLine = text => text && h('div', {class: 'wait' + (text.startsWith('正在等待') ? '' : ' warning')},
+                                   spinner(), h('span', null, text));
+
+/** What siboot waits for with a pairing file that needs no VPN (App.wait_for_way): a network to join or, once it didn't
+ *  connect there, the other one to try, then the backup connection, whose steps open in place. siboot closes it by
+ *  itself once one of them is there. */
+function connectionPopup(q) {
+  const cancel = secondary('取消', () => answer(q.id, null));
+  if (q.stage === 'network') {
+    return popup({icon: 'wifi', tone: 'warning', title: '连接 Wi-Fi', body: [
+      steps(['siboot V 通过 Wi-Fi 连接' + thisDevice() + '。在「设置」App 中打开 Wi-Fi，加入一个网络。',
+             '附近没有 Wi-Fi？在「设置」App 中打开个人热点，打开「允许其他人加入」。不需要任何设备加入。',
+             '回到 ' + APP() + '。siboot V 会自动继续。']),
+      waitLine(q.waiting)], actions: cancel});
+  }
+  const open = q.backup && ui.backupFor === q.id;
+  const other = S.self_pair
+    ? '如果两个网络都连不上，请在「工具 › 配对」中让' + thisDevice() + '与自身配对：之后 siboot V 会通过回环 VPN 连接。'
+    : '如果两个网络都连不上，请导入从 iLoader 导出的配对文件：siboot V 可以用它走回环 VPN。';
+  return popup({icon: 'warn', tone: 'negative', title: '无法连接' + thisDevice(),
+    body: [h('p', {class: 'lead'}, TRY_OTHER), !q.backup && h('p', {class: 'msg'}, other), open && loopbackBody(null, true),
+           waitLine(q.waiting)],
+    actions: [q.backup && !open && secondary('使用备用连接', () => { ui.backupFor = q.id; render(); }, {icon: 'link'}),
+              secondary('重试', () => answer(q.id, 'again'), {icon: 'refresh'}), cancel]});
+}
 
 /** Check connection (Settings, the Install tab, Turn on Loopback): direct
  * first, the loopback as before when direct can't; the answer toasts. In
  * Turn on Loopback the loopback coming on closes the popup with its own
  * toast, so that one answer isn't toasted twice. */
 async function checkConnection() {
-  const j = await act('check', {now: true});
+  const j = await act('check', {now: true, backup: true});
   if (!j.ok || !j.message) return;
-  if (ui.local && ui.local.loopback && j.on && j.direct === 'none') return;
+  if (ui.local && ui.local.loopback && j.on && (j.direct == null || j.direct === 'none')) return;
   toast(j.message, !j.on);
 }
 
 /** Why direct can't, for Turn on Loopback's first line; '' when it can. */
 function directReason() {
-  if (S.direct === 'ready' || S.direct === 'hotspot') return '';
+  if (S.direct === 'ready' || S.direct === 'hotspot' || S.device.reach === 'direct') return '';
   if (!(S.device.records || {}).lockdown)
     return '当前配对文件没有 Lockdown 记录，不能免回环。';
   return '当前网络下不能免回环：连上 Wi-Fi，或纯蜂窝时开关一次个人热点。';
@@ -2270,7 +2605,7 @@ function directReason() {
 
 /** The direct popup's body: direct works, no loopback software needed. */
 function directBody() {
-  const ready = S.direct === 'ready';
+  const ready = S.direct === 'ready' || S.device.reach === 'direct';
   const row = (name, value, tone, mark) => h('div', {class: 'row', 'data-k': name},
     h('span', {class: 'k'}, name),
     h('span', {class: 'v'}, value, h('span', {class: 'record-mark ' + tone}, icon(mark))));
@@ -2284,22 +2619,29 @@ function directBody() {
   ];
 }
 
-/** The Turn on Loopback popup's body; `waiting`: what siboot waits for, when it's siboot's question. */
-function loopbackBody(waiting, reason) {
-  const L = S.loopback;
+/** Loopback's steps (SideInstaller's LoopbackSetup). `waiting`: what siboot waits for, when it's siboot's question;
+ *  `after`: shown once this device wasn't reached with no VPN; `reason`: why direct can't, when that's the way in. */
+function loopbackBody(waiting, after, reason) {
+  const L = S.loopback, direct = S.device.direct || S.direct === 'ready' || S.direct === 'hotspot' || S.device.reach === 'direct';
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    h('p', {class: 'msg'}, (reason || '') + 'siboot V 通过一个把连接送回' + thisDeviceSpaced() + '的 VPN 连接它。' +
-                           'LocalDevVPN 以前就是做这个的，但它已从 App Store 下架：请改用 WireGuard。'),
+    after ? h('p', {class: 'strong'}, '还是连不上？使用备用连接：')
+          : h('p', {class: 'lead'}, reason || (direct ? '只有 siboot V 无法直接连接' + thisDevice() + '时才需要它。' : WHY_LOOPBACK)),
+    h('p', {class: 'msg'}, (direct ? '它通过回环连接，回环是在免费的 WireGuard App 中打开的一个 VPN。'
+                                   : '回环是在免费的 WireGuard App 中打开的一个 VPN。') +
+                           '它只留在' + thisDeviceSpaced() + '上，只承载 siboot V 的连接，不承载你的上网流量。'),
     steps(['从 App Store 获取 WireGuard。',
            '轻点「保存 ' + L.conf + '」。在 WireGuard 中轻点 +，再轻点「从文件或压缩包创建」，然后在「' + myDevice() + ' › ' +
            APP() + ' › siboot」中选择它。',
            '在 WireGuard 中打开回环，然后返回此处。']),
     h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
       secondary('保存 ' + L.conf, save, {icon: 'file', small: true})),
-    notes(['WireGuard 仅在 siboot V 运行时有效，且在飞行模式下会停止，因此蜂窝数据模式无法使用它。',
-           '还装有 LocalDevVPN？连接它也可以。']),
-    waiting && h('div', {class: 'wait' + (waiting.startsWith('正在等待') ? '' : ' warning')}, spinner(), h('span', null, waiting)),
+    notes(['回环仅在 Wi-Fi 下、且 siboot V 打开时有效。',
+           'iOS 同时只能运行一个 VPN，打开回环会关闭其他 VPN。',
+           '还装有 LocalDevVPN？连接它也可以。',
+           !direct && '有电脑吗？用电脑制作的配对文件（iLoader 的，或 idevice_pair 的「Lockdown」）无需 VPN：' +
+                      '在「工具 › 配对」中导入。'].filter(Boolean)),
+    waitLine(waiting),
   ];
 }
 
@@ -2309,15 +2651,16 @@ function loopbackBody(waiting, reason) {
 function loopbackLocal() {
   let setup = false;
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    sig: () => setup + ':' + S.direct,
-    build: () => !setup && (S.direct === 'ready' || S.direct === 'hotspot')
+    sig: () => setup + ':' + S.direct + ':' + S.device.reach + ':' + S.device.direct,
+    build: () => !setup && (S.direct === 'ready' || S.direct === 'hotspot' || S.device.reach === 'direct')
       ? popup({icon: 'check', tone: 'positive', title: '免回环', body: directBody(),
           actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),
-                    secondary('设置回环', () => { setup = true; render(); }),
+                    secondary(S.device.direct ? '备用连接' : '设置回环', () => { setup = true; render(); }),
                     secondary('关闭', closeLocal)]})
-      : popup({icon: 'link', title: '开启回环', body: loopbackBody(null, directReason()),
-          actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),
-                    secondary('关闭', closeLocal)]})});
+      : popup({icon: 'link', title: S.device.direct ? '备用连接' : '开启回环',
+               body: loopbackBody(null, false, directReason()),
+               actions: [primary('重新检查', checkConnection, {icon: 'refresh'}),
+                         secondary('关闭', closeLocal)]})});
 }
 
 function connectingPopup() {
@@ -2337,9 +2680,17 @@ function localBuild(l) {
   if (l.build) return l.build();
   let field = null;
   if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
+  let checking = false;
   const ok = async () => {
     const value = field ? field.value : undefined;
-    closeLocal();
+    if (l.check) {              // it stays open until what was typed is right
+      if (checking) return;
+      checking = true;
+      const right = await l.check(value);
+      checking = false;
+      if (!right) return;
+    }
+    if (ui.local === l) closeLocal();
     if (l.onok) await l.onok(value);
   };
   if (field) field.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
@@ -2354,7 +2705,8 @@ function runPopup() {
   const open = url => openLink(url);
   if (r.done) {
     const d = r.done;
-    return popup({art: appArt(r.build), title: d.trust ? '最后一步：信任 ' + r.name : d.title,
+    return popup({art: appArt(r.build), title: d.trust ? (d.lc_certificate ? '最后几步：' : '最后一步：') + '信任 ' + r.name
+                                             : d.lc_certificate ? '最后一步：LiveContainer 的证书' : d.title,
       body: [d.trust && steps(['打开「设置」›「通用」›「VPN 与设备管理」。',
                                '点按「开发者 App」下的你的 Apple ID，然后点按「信任」。',
                                '打开 ' + r.name + '。']),
@@ -2388,7 +2740,7 @@ ping();
 act('check', null, true);
 setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
 // While Turn on Loopback is open, it's checked often: it closes once Loopback answers.
-setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', null, true); }, 3000);
+setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', {backup: true}, true); }, 3000);
 })();
 </script>
 </body>

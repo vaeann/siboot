@@ -675,6 +675,29 @@ class Bridge:
             except Exception as e:
                 log("bridge: the own view could not load the page (%s)" % e)
 
+    def reload_page(self):
+        """The page's address loaded again in the web view that shows it
+        (siboot's own, else a-Shell's browsers held): iOS may kill a
+        backgrounded page's web process and leave it white, its own code
+        gone with it, so only this side can bring it back. Whether it was
+        asked. The address is loaded afresh rather than `reload`, whose
+        page a killed process may no longer name."""
+        if self.rt is None or not self.page_url or (self.own is None and not self.views):
+            return False
+        with self.lock:
+            own, views, url = self.own, list(self.views), self.page_url
+            if own is None and not views:
+                return False
+            try:
+                if own is not None:
+                    self.rt.main(lambda: self._load(own.wv, url))
+                else:
+                    self.rt.main(lambda: [self._load(v.web_view, url) for v in views])
+            except Exception as e:
+                log("bridge: the page could not be loaded again (%s)" % e)
+                return False
+            return True
+
     def _load(self, wv, url):
         rt = self.rt
         address = rt.send(rt.cls("NSURL"), "URLWithString:", rt.string(url), argtypes=[_id])

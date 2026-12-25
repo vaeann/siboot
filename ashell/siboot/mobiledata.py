@@ -1,5 +1,7 @@
 """Mobile Data Mode (beta): SideInstaller 2.3.0's (its MobileDataMode.swift),
-in siboot.
+in siboot V. Only for a tunnel through the loopback: with a pairing file
+that needs no VPN, siboot V connects by itself with Wi-Fi or Personal
+Hotspot on, which the offer says is simpler.
 
 While this iPhone is on mobile data and not on Wi-Fi, iOS keeps its remote
 pairing listener closed, so every new tunnel the loopback would carry to it
@@ -165,7 +167,7 @@ class Mode:
             return
         links = netinfo.links()
         if links.wifi:
-            self.leave_for_wifi()
+            self.leave("Wi-Fi is on")
             return
         a = self.action()
         if not links.mobile_only:
@@ -259,13 +261,16 @@ class Mode:
             time.sleep(0.5)
         self._log("still no answer from %s; going on anyway." % INTERNET[0])
 
-    def leave_for_wifi(self):
-        """Back to the usual way: Wi-Fi is on."""
+    def leave(self, why):
+        """Back to the usual way: Wi-Fi is on, or a tunnel opened with no VPN."""
         if not self.on:
             return
         self.on = False
         self._set(on=False)
-        self._log("Wi-Fi is on, so tunnels open the usual way again.")
+        self._log("%s, so tunnels open the usual way again." % why)
+
+    def leave_for_wifi(self):
+        self.leave("Wi-Fi is on")
 
     # ------------------------------------------------------------ asking
 
@@ -276,16 +281,22 @@ class Mode:
             raise self.cancelled(a.cancelled)
         self._log("offered for %s (%s)." % (a.name, links.summary()))
         self._set(note=False)
+        # Not the hotspot where it's on and didn't do, or where the pairing
+        # file can't connect over it. (`direct` is True, or Ann's
+        # "ready"/"hotspot" status word, where the file opens directly.)
+        hotspot = self.app.snapshot_device().get("direct") in (True, "ready", "hotspot") and not links.hotspot
         answer = self.app.ask(
             "mobile", "试试蜂窝数据模式？",
             devicekind.this_spaced() + "正在使用蜂窝数据而不是 Wi-Fi，此时 iOS 不接受经回环的新连接。",
             notes=["蜂窝数据模式用飞行模式绕过这个问题：siboot V 连接时你打开飞行模式，需要联网时再关掉。"
                    "什么时候开关，siboot V 会告诉你。"],
             button="试试蜂窝数据模式", stage="offer",
-            tip="Wi-Fi 是更稳定、也更安全的方式。想用它的话，打开 Wi-Fi 后重试。")
+            tip="Wi-Fi 或个人热点更简单：打开任意一个，siboot V 就能自己连接。打开后重试。" if hotspot else
+                "Wi-Fi 是更稳定、也更安全的方式。想用它的话，打开 Wi-Fi 后重试。",
+            other="改用 Wi-Fi 或个人热点" if hotspot else "改用 Wi-Fi")
         a.accepted = answer is True
         if answer is not True:
-            # "Use Wi-Fi Instead" ends it like Cancel: the offer already said how.
+            # "改用 Wi-Fi（或个人热点）" ends it like Cancel: the offer already said how.
             self._log("declined for %s." % a.name if answer is False else "stopped from its popup.")
             raise self.cancelled(a.cancelled)
         self._log("accepted for %s." % a.name)

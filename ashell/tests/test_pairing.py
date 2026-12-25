@@ -29,6 +29,9 @@ from siboot.pairing import announcer, flow, identity, mdns, netinfo, opack, siph
 ORACLE = os.environ.get("ORACLE")
 LOOP = {"wifi": {"iface": "lo", "addr": "127.0.0.1", "mask": "255.0.0.0", "broadcast": "127.255.255.255",
                  "ifindex": 1}, "vpn": None, "v6": None, "inets": [], "inet6s": []}
+# A Wi-Fi that runs IPv6 alone, on lo0: ::1 stands in for the address it hands out.
+LOOP6 = {"wifi": None, "wifi6": {"iface": "lo0", "addrs": ["::1"], "ifindex": 0}, "vpn": None, "v6": None,
+         "inets": [], "inet6s": [("lo0", "::1")]}
 
 
 def oracle(*args):
@@ -57,13 +60,13 @@ except OSError:
 
 
 class Responder(threading.Thread):
-    """Gets what is sent to 127.0.0.1:5353, as mDNSResponder does."""
+    """Gets what is sent to 127.0.0.1:5353 (or [::1]:5353), as mDNSResponder does."""
 
-    def __init__(self):
+    def __init__(self, family=socket.AF_INET):
         super().__init__(daemon=True)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock = socket.socket(family, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("", mdns.PORT))
+        self.sock.bind(("127.0.0.1" if family == socket.AF_INET else "::1", mdns.PORT))
         self.sock.settimeout(0.2)
         self.heard = []
         self.stop = False
@@ -84,6 +87,43 @@ class Responder(threading.Thread):
             if any(r[2] == mdns.TXT and ("name=%s" % name).encode() in r[5] for r in recs):
                 out.add(recs[0][4])
         return out
+
+
+# Two exchanges of Apple's CoreUtils with a host whose secret b is known (SideInstaller 2.7.0's
+# responder.rs): the A it sent, a byte short of the group's width in the first, and both proofs.
+COREUTILS = [
+    dict(pin="757373", salt="dbdb29ee4e1a08f1c32f9d27d3ef2b2c",
+         b="3965f1e69719b588fe187a1d063f2cf75cc57a6ac3f8d35724323e9d8014d476",
+         a="60803418ae7de7b60b84b785b101b0e119da179622837fe7abe2c848ea9299191e13e80f538101af23da"
+           "9c23d5c1d97064afbe52bba4f82bccccfe2ba59f6d479068c472231885b4525d5783f6737b4de982149b"
+           "49da38f7a08d75ebf0ac6693896da043773549f35d3ac566306e9e06e7bcffb60c9dab8d774781c37a69"
+           "6c31c82a7e9e67470197dcc0defa2c81f448ad7660c77b9426992df6560996624cf229c4a849b85f7033"
+           "3a28079da151cbc1f67edd43870ae222eca428a9ce3776dd1ce7adfefe5d7b3769a39ffac3b96263789c"
+           "2c5d136679f2e00702878d9e3f550a99840e9605542e0c503dbc08140f916c258d0b663c3aa88ea75d86"
+           "b6707e0355bc004d215ea369f27d027f34ec9c081f33cf77d28dbc6b769808f2724b52130a729239bb0e"
+           "a7776b324297932f32b7a07503a0fb86bb3bc87eda4b9be11650add2b99408f116e8f9ffdcfa9bb4571c"
+           "83aa14aaf69281c28f28fe89dd0396be20fb1baf4bba220c1d3d08a05a661e3da051e87ef0d445931bed"
+           "4b9f7acb39",
+         proof="9e9465f33b885ccff91193dfb7ae14825b0858c549162a9a37a4873c47b49bf3d7fb1ca6e47b55ce7862"
+               "09c6fd5e76d45715029280a9cdbceaa45462c33f6d9e",
+         m2="3cef9d4f4e5d00d78b792f36d2ec1c775eb68baa1dc1f93459166d6ae4badcf893c884fa268de94f69ac"
+            "d2654b9ecc94421149446475c2b03ececcaa89839a9f"),
+    dict(pin="577376", salt="230027a119519c88d29618eb9317e675",
+         b="957f02cd4cd15802c5766260e4b75a8486cf70d58c0cb40f7224c2f8fb792960",
+         a="0751f6a0049294f6e42eee9369f6121a550fd73d8660c04f9c61aec576270da6aa874b180cd695913904"
+           "a1c7faf0e37601a0afe58e094bfa64a32073b2fb43a230b91ca3448786375daa42e3f7125c7f1cc2f976"
+           "8a2e7d2ad8b6a9f2334d4bf3e6fb07dd019f996d57024cbf34d9f1b447e967eb674a10d0627a4ba2f531"
+           "fcb55c69533212b2e4110ae30b4944317c79e28c4c905cd528db57427923b35ae9d6a8dbe3d05d0a2ead"
+           "dc1ebbd2a6ee4016ee680c76ba191c56f39869b5278fb4bed6f09614706aa193d75ae4edb1d925437637"
+           "4cebe47524f1130d56d87fcce3e5bb63f8091eda6dcb895c1f6195714f8110742178010e5e433ccae2b9"
+           "dc56018dc4c5a0b4aa019d633f97d01ba96709db7dcfde661e3d9f0a5052f3419fbb78c0df26a3e22062"
+           "144200cdfcd5d035649a15b9a4abc37e92ccc0df0ae825c36d49b1199ba2ce741219f0c548e5247e18e3"
+           "b2a0d191d7bc174beb72cf1c3109de902a0d69c724c8f3d518ced39c6f2990043361ff49b50ca2b6efe8"
+           "d1adf8301da0",
+         proof="f9e19931e4c5d117d6c2c7f2843723fd61036bf66e770aac5ea71fbf6ae2961fbc2826ecfc5c91eff067"
+               "0d401086e2ae224c13fd2d21cbb9cc66d3448858c6bf",
+         m2="b3ca8a5d6fbbd36bfa1b8269ff40036d72247858693bce4ae116b6f971bf7fc8182f8edf05c860450338"
+            "092edc1cf0ca2eb8d9175c35072a1061facff0dbe6da")]
 
 
 class Protocol(unittest.TestCase):
@@ -108,6 +148,24 @@ class Protocol(unittest.TestCase):
         server, client = srp.Server(srp.PAIR_SETUP, b"Pair-Setup", salt, x), srp.Client(srp.PAIR_SETUP)
         mine = client.process(b"Pair-Setup", salt, server.public(), x)
         self.assertEqual(mine.client_proof, server.process(client.public()).client_proof)
+
+    def test_srp_against_apples_coreutils(self):
+        """A shorter A (its top byte zero, about one time in 256) is hashed
+        as it was sent: one pairing in 128 failed in SideInstaller until
+        2.7.0 for padding it."""
+        for v in COREUTILS:
+            v = dict(v, **{k: bytes.fromhex(v[k]) for k in ("salt", "b", "a", "proof", "m2")})
+            for pin, right in ((v["pin"], True), ("000000", False)):
+                x = srp.x_with_user(srp.PAIR_SETUP, v["salt"], b"Pair-Setup", pin.encode())
+                server = srp.Server(srp.PAIR_SETUP, b"Pair-Setup", v["salt"], x)
+                server.b = int.from_bytes(v["b"], "big")
+                server.big_b = (server.group.k * server.v + pow(5, server.b, srp.N_3072)) % srp.N_3072
+                session = server.process(v["a"])
+                self.assertEqual(session.client_proof == v["proof"], right)
+                self.assertEqual(session.server_proof == v["m2"], right)
+        for a in (bytes(384), srp.N_3072.to_bytes(384, "big")):
+            with self.assertRaises(ValueError):
+                server.process(a)
 
     def test_chacha_and_ed25519_vectors(self):
         key, nonce = bytes(range(0x80, 0xA0)), bytes.fromhex("070000004041424344454647")
@@ -206,6 +264,38 @@ class Pairing(unittest.TestCase):
         a = announcer.Announcer(self.dir, net_info={"wifi": None})
         self.assertFalse(a.start())
         self.assertEqual(a.state, "failed")
+        self.assertIn("join Wi-Fi", flow._why(a.error))
+
+    def test_a_wifi_that_runs_ipv6_alone(self):
+        """Announced at its IPv6 address, which Settings dials; nothing of the
+        address in the log."""
+        heard, logged = Responder(socket.AF_INET6), []
+        heard.start()
+        a = announcer.Announcer(self.dir, "siboot", net_info=LOOP6, on_log=logged.append)
+        try:
+            self.assertTrue(a.start(), a.error)
+            self.assertEqual([w.id for w in a.ways], ["uni6-global"], "lo0 gives no link-local one here")
+            wait(lambda: 120 in heard.ttls("siboot"), "the announcement")
+            kinds = [r[2] for r in mdns.parse(heard.heard[0])[2]]
+            self.assertEqual((kinds.count(mdns.A), kinds.count(mdns.AAAA)), (0, 1))
+            result = mock_device.pair("::1", a.ann.port, lambda: wait(lambda: a.code, "the code") or a.code)
+            self.assertEqual(result["identifier"], a.identity.identifier)
+            wait(lambda: a.state == "paired", "paired")
+            a.wait(5)
+            wait(lambda: 0 in heard.ttls("siboot"), "the goodbye")
+            # One left announced by a run that ended at once is withdrawn too.
+            a._remember()
+            heard.heard.clear()
+            announcer.Announcer(self.dir, "Other", net_info=LOOP6).sweep()
+            wait(lambda: 0 in heard.ttls("siboot"), "the goodbye at the next start")
+        finally:
+            a.stop()
+            heard.stop = True
+            heard.sock.close()
+        text = "\n".join(logged)
+        self.assertIn("AAAA (this Wi-Fi runs IPv6 alone)", text)
+        self.assertIn("connected from an IPv6 address", text)
+        self.assertNotIn("::1", text)
 
     def made_again(self, port, listener, first_ways):
         """New sockets, the same name on the same port, and the device still pairs."""
@@ -331,7 +421,7 @@ class Flow(unittest.TestCase):
             code = next(v for k, v in events if k == "code")[0]
             self.assertIn("error", d.finish("000000" if code != "000000" else "111111"))
             d.close()
-            wait(lambda: ("wrong", 2) in events, "wrong")
+            wait(lambda: ("wrong", 4) in events, "wrong")
             mock_device.pair("127.0.0.1", port, lambda: wait(
                 lambda: [v for k, v in events if k == "code"][-1][1] == 2, "the second code")
                 or [v for k, v in events if k == "code"][-1][0])
@@ -339,6 +429,23 @@ class Flow(unittest.TestCase):
         events, out = self.run_flow(device)
         self.assertNotIn("error", out)
         self.assertEqual([k for k, _ in events], ["waiting", "code", "wrong", "code", "paired"])
+
+    def test_five_wrong_codes_end_it(self):
+        def device(port, events):
+            for n in range(1, flow.TRIES + 1):
+                d = mock_device.Device("127.0.0.1", port)
+                d.start()
+                wait(lambda: [v for k, v in events if k == "code"][-1:] and
+                     [v for k, v in events if k == "code"][-1][1] == n, "code %d" % n)
+                code = [v for k, v in events if k == "code"][-1][0]
+                self.assertIn("error", d.finish("000000" if code != "000000" else "111111"))
+                d.close()
+                wait(lambda: ("wrong", flow.TRIES - n) in events, "wrong %d" % n)
+
+        events, out = self.run_flow(device)
+        self.assertNotIn("record", out)
+        self.assertIn("5 times in a row. It isn't your iPhone's passcode", out["error"])
+        self.assertEqual([v for k, v in events if k == "wrong"], [4, 3, 2, 1, 0])
 
     def test_a_suspension_is_told(self):
         clock = Clock()
@@ -467,6 +574,22 @@ class Ways(unittest.TestCase):
         self.assertEqual(d["bc-subnet"], [("192.168.1.255", port)])
         self.assertEqual(d["uni6"], [("fe80::1", port, 0, 16)])
         self.assertEqual(d["uni6-global"], [("2a02::99b", port, 0, 0)])
+        self.assertEqual(net.ways(ways.DEFAULT), list(ways.DEFAULT), "IPv6 beside IPv4 changes nothing")
+
+    def test_a_wifi_that_runs_ipv6_alone(self):
+        info = {"wifi": None, "wifi6": {"iface": "en0", "addrs": ["2a02::99b"], "ifindex": 16}, "v6": "fe80::1",
+                "inet6s": [("en0", "fe80::1%en0"), ("en0", "2a02::99b")]}
+        net = ways.Net(info)
+        self.assertEqual((net.ip, net.joined, net.ways(ways.DEFAULT)), (None, True, ["uni6", "uni6-global"]))
+        self.assertEqual([ways.Way(net, w).destinations() for w in ways.IPV6_ONLY],
+                         [[("fe80::1", mdns.PORT, 0, 16)], [("2a02::99b", mdns.PORT, 0, 0)]])
+        self.assertNotIn("2a02", net.described())
+        self.assertFalse(ways.Net({"wifi": None}).joined)
+
+    def test_no_public_address_in_the_log(self):
+        self.assertEqual([ways.for_log((a, 5)) for a in ("192.168.1.42", "::ffff:192.168.1.42",
+                                                         "fe80::1c2:3ff:fe4a:5b6c%en0", "2607:fb90:1234:5678::9")],
+                         ["192.168.1.42", "192.168.1.42", "fe80::1c2:3ff:fe4a:5b6c", "an IPv6 address"])
 
 
 class PointerTarget(unittest.TestCase):

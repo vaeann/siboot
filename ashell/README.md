@@ -28,17 +28,21 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 Needs iOS 27 or later (iOS 17 to 26 with a pairing file made on a computer,
 [below](#below-ios-27-a-pairing-file-from-a-computer)), Wi-Fi, and, from the App Store, a-Shell (or a-Shell
 mini, much smaller) and [WireGuard](https://apps.apple.com/app/id1441195209)
-for siboot's [Loopback](#loopback-wireguard). Before the first run:
+for siboot's [Loopback](#loopback-wireguard). With a pairing file that holds a
+lockdown record, which a computer makes, siboot connects
+[with no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), over Wi-Fi or
+Personal Hotspot, and WireGuard isn't needed. Before the first run:
 
 1. **Developer Mode: On** (Settings › Privacy & Security › Developer Mode, then
    Restart). Not listed? It shows once siboot is waiting to pair, so turn it on
    then; the iPhone restarts, and the next run keeps the pairing.
 2. **Loopback:** on Wi-Fi, turn it on in WireGuard. siboot shows how when
    it's off (Settings › iPhone › **Set up Loopback** too). LocalDevVPN, taken
-   down from the App Store, still works where it's installed.
+   down from the App Store, still works where it's installed. Not needed with a
+   lockdown pairing file.
 3. **Local Network:** tap **Allow** when a-Shell asks. siboot asks before the
-   first pairing; turned down, it's under Settings › Privacy & Security › Local
-   Network › a-Shell.
+   first pairing, or the first connection with an imported file; turned down,
+   it's under Settings › Privacy & Security › Local Network › a-Shell.
 
 Then paste this line into a-Shell and press Return:
 
@@ -105,15 +109,19 @@ app:
    app to execute the commands?**: **Yes** (in the background, a-Shell's
    commands get no network).
 
+With a pairing file that [needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record),
+leave out the first two.
+
 a-Shell comes to the front and siboot answers in one line, "Refreshed
 SideStore, LiveContainer.", or why not: keep a-Shell in front until then. A
 refresh needs what an install needs (Wi-Fi, Loopback, the pairing; Mobile
 Data Mode needs the page, so on mobile data alone it says to join Wi-Fi). Most
-apps get a new profile in seconds; one signed with another certificate is
-signed and installed again. What only you can answer (a sign-in Apple asks for
-again, which team signs) stops it, and it says so: open siboot and refresh
-from **My apps**. With siboot running already, that one refreshes, and its page
-shows it.
+apps get a new profile in seconds, once siboot has checked that it can stand in
+for the one the app runs under: the same App ID, siboot's certificate, this
+iPhone and every entitlement. Any other app is signed and installed again. What
+only you can answer (a sign-in Apple asks for again, which team signs) stops
+it, and it says so: open siboot and refresh from **My apps**. With siboot
+running already, that one refreshes, and its page shows it.
 
 To have it run by itself, make that Shortcut, then Shortcuts › Automation ›
 New Automation: **Time of Day**, Daily (or **When Charger Is Connected**),
@@ -141,7 +149,8 @@ JIT needs the developer disk image. From iOS 26.4 that's the cryptex. On iOS
 17 to 26.3 it's Xcode's personalized image (17 MB, from
 doronz88/DeveloperDiskImage through jsDelivr), which the image mounter takes
 with a ticket Apple's TSS signs for this iPhone's nonce, as idevice and
-pymobiledevice3 mount it. On iOS 17 to 26, siboot reaches the iPhone with an
+pymobiledevice3 mount it. siboot shows how much of it has arrived, and
+**Cancel** stops it. On iOS 17 to 26, siboot reaches the iPhone with an
 imported pairing file ([below](#below-ios-27-a-pairing-file-from-a-computer)).
 
 **In LiveContainer** lists the apps inside LiveContainer (not its hidden or
@@ -151,6 +160,8 @@ selected one, as LiveContainer's own JIT launch does, so no LiveContainer
 screen comes in between. An app LiveContainer never ran gets its data
 container first. For a Shortcut on the Home Screen: **Execute Command**
 (a-Shell) with `siboot openjit lc` and the identifier shown there.
+
+From eight apps on, either list can be searched, by name or bundle ID.
 
 ## The app
 
@@ -178,6 +189,9 @@ tab), with what a-Shell needs:
   (Triple DES and RC2, which a-Shell's `cryptography` lacks).
 - Back from the background, the page says **Reconnecting…** while siboot makes
   its listener again; after an update it reloads by itself.
+- What a page reads by itself as it opens (the certificates, the apps on the
+  iPhone) asks for nothing, and when it fails only the log says so: its button
+  is there to load it.
 
 Each app is signed as SideInstaller signs it, and handed what SideInstaller
 hands it ([`siboot/install.py`](siboot/install.py),
@@ -188,6 +202,44 @@ still names the app's old identifier, as installd checks (IPAs with one
 installed only once it was deleted by hand), and what macOS added to it,
 `__MACOSX/` and `._` (AppleDouble) files: Nightflix's newest IPA has one beside
 its app, and the install failed on it.
+
+An app made for a newer iOS than this iPhone's stops before anything is asked
+or signed, and says which iOS it needs. When iOS refuses a fourth app (it
+allows three signed with a free Apple Account), siboot says what counts,
+expired apps too, and where to find one to delete. **Cancel** stops a download
+at once, and an install that stops leaves no signed copy behind. A finished one
+shows only what's left for you to do, such as trusting your Apple Account the
+first time; with nothing left, only the button that opens the app.
+
+### One certificate on two devices
+
+Tools › Certificates › **Import certificate** takes the .p12 that SideInstaller
+or siboot exported on another iPhone or iPad (**Export**), with its password if
+it has one, and siboot signs with it from then on. Both devices then share one
+certificate, so on a free Apple Account neither has to revoke the other's, which
+would stop the apps signed with it. siboot asks Apple first whether the
+certificate is one of this Apple Account's; when it isn't, or was revoked,
+nothing changes.
+
+### Sources
+
+Tools › Sources lists the apps of AltStore-format sources: SideInstaller's own,
+SideStore's, AltStore's and LiveContainer's, which it suggests, and any other
+you add by its link. An app offers the newest version this iPhone's iOS runs,
+going by the oldest and newest iOS its source gives, from each source and beta
+track. The others are its version history, and those this iPhone can't run are
+greyed out with the iOS they take. A source that can't be fetched says why,
+keeps the apps it had, and is fetched again the next time Sources opens
+([`siboot/sources.py`](siboot/sources.py)).
+
+### Colors
+
+Settings › **Colors** has a main and a secondary color, each from eight
+presets, a hex code or the color picker, as SideInstaller 2.7.0 has them. The
+main one goes to buttons, icons, the glow at the top of each page, siboot's own
+pictures and the Picture in Picture; the secondary one tints cards, popups and
+quiet buttons, always as dark as siboot's own. The black behind them stays. A
+main color too dark or too light to read is changed only where it has to be.
 
 ### How the page is kept to this iPhone, and to itself
 
@@ -268,7 +320,8 @@ Developer Mode page has, so siboot sends them every second while it waits,
 with a new host identity for each pairing, and withdraws them afterwards. The
 code is made when Settings asks for it and shown on the page and in the
 Picture in Picture (a-Shell can't post a notification); a mistyped code means
-a new one at the next try, three tries in all.
+a new one at the next try, five tries in all. On a Wi-Fi that runs IPv6 alone,
+siboot announces the IPv6 address it was given, and listens there too.
 
 Closing the Picture in Picture lets iOS stop a-Shell, and Settings then has
 nothing to show: "Pair with siboot" doesn't appear, or a tap on it goes
@@ -287,22 +340,20 @@ as SideInstaller's **Import pairing file** does
 pairing file** card on the Install tab, or Tools › Pairing, picks it in Files.
 A file holds one record or both:
 
-- **RemotePairing** (`public_key`, `private_key`, `identifier`): idevice_pair's
-  "Remote pairing", or iLoader's file. It works through Loopback from iOS 17.4,
-  and it's the only kind that works there from iOS 26.4.
 - **Lockdown** (`HostCertificate`, `HostID`, `SystemBUID` and the rest):
-  idevice_pair's "Lockdown", jitterbugpair, pymobiledevice3, or the file
-  StikDebug and SideStore use. siboot opens a lockdown session at
-  10.7.0.1:62078 in TLS with the file's host certificate, and answers
-  lockdownd's heartbeat for as long as a tunnel is open. Tunnels share one
-  heartbeat, since iOS keeps a single one for each pairing. Then siboot starts
-  CoreDeviceProxy, which speaks the same CDTunnel as the RemotePairing route
-  ([`siboot/device/lockdown.py`](siboot/device/lockdown.py)). From iOS 26.4
-  lockdownd hangs up on Loopback at the first request.
+  iLoader's file (**Manage Pairing File › Export**), idevice_pair's
+  "Lockdown", jitterbugpair, pymobiledevice3, or the file StikDebug and
+  SideStore use. It's the only kind that needs
+  [no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record).
+- **RemotePairing** (`public_key`, `private_key`, `identifier`): idevice_pair's
+  "Remote pairing", or iLoader's file, which holds both. It works through
+  Loopback from iOS 17.4, and it's the only kind that works there from iOS
+  26.4: lockdownd hangs up on Loopback at the first request.
 
-Below iOS 26.4 a file with both records tries lockdown first; from iOS 26.4 it
-tries RemotePairing first. If the first route fails, siboot tries the other.
-siboot gets this iPhone's iOS version from its Darwin kernel (`os.uname()`).
+Through Loopback, a file with both records tries lockdown first below iOS
+26.4, and RemotePairing first from then on; if the first fails, siboot tries
+the other. siboot gets this iPhone's iOS version from its Darwin kernel
+(`os.uname()`).
 Apps that take the pairing file get the imported one. SideStore gets each
 record as a file of its own, with the protocol this iOS takes. SideInstaller
 gets the file and its name. The iPhone refuses a file made for another iPhone,
@@ -310,9 +361,75 @@ or one made before it was erased or its trusted computers were reset; siboot
 then says to make a new one. Pairing on iOS 27 replaces an imported file, and
 **Forget** removes it.
 
+### With no VPN: a pairing file with a lockdown record
+
+SideInstaller 2.7.0's direct route. How siboot connects depends on the pairing:
+
+| Pairing | siboot connects |
+|---|---|
+| The iPhone paired with itself (iOS 27), or a file with a RemotePairing record alone | through [Loopback](#loopback-wireguard), on Wi-Fi |
+| A file with a lockdown record, on any iOS siboot runs on | by itself, over Wi-Fi or Personal Hotspot; Loopback is the backup, where it takes the file |
+
+With a lockdown record siboot connects to lockdownd (port 62078) at this
+iPhone's own address on Wi-Fi, or on Personal Hotspot (`bridge100`,
+172.20.10.1: there as soon as the hotspot is on, with nobody joined). iOS
+refuses an app a plain connection there. An IPv6 socket that carries IPv4,
+bound to `lo0`, gets through, and lockdownd sees an address on one of the
+iPhone's own networks, which is what it asks for since iOS 26.4. Then come a
+lockdown session in TLS with the file's host certificate, lockdownd's heartbeat
+(answered as long as a tunnel is open; tunnels share one, since iOS keeps a
+single one for each pairing), and CoreDeviceProxy, which speaks the same
+CDTunnel as the RemotePairing route
+([`siboot/device/lockdown.py`](siboot/device/lockdown.py)). That these socket
+calls work is [zhosix/ldprobe](https://github.com/zhosix/ldprobe)'s finding;
+siboot writes them itself, with none of its code.
+
+It opens at once or not at all, so siboot gives it 10 seconds. When it doesn't
+open on one network, siboot tries the other if it's on, then Loopback if that's
+on, else **Couldn't connect to this iPhone** asks for one of them and carries
+on by itself once it's there. Where it failed before, Loopback goes first the
+next time while it's on. On mobile data alone, **Join Wi-Fi** says to turn on
+Wi-Fi or Personal Hotspot. a-Shell needs its Local Network access for this, as
+for pairing: iOS counts the iPhone's own address on Wi-Fi as the local network,
+and blocks it without a word.
+
+SideInstaller measured it on an iPhone 16 with iOS 27.3.1 over Wi-Fi: the
+tunnel up in 0.11 seconds and alive 37 seconds later. Over Personal Hotspot
+and below iOS 27 nobody has tried it (ldprobe's issue 1 reports the hotspot
+refused on iOS 27.2), and siboot's hasn't run in a-Shell on an iPhone yet.
+
+### Signing in to Apple
+
+A sign-in has to come from what Apple takes for a Mac or a PC. siboot gets that
+identity from an anisette server, which never sees your Apple Account or its
+password. **Auto** (Settings › Anisette server) starts with the server that
+worked last, then goes through those listed there, iLoader's first, until one
+works; one you pick yourself is the only one used.
+
+Since 25 December 2026 Apple answers a sign-in that doesn't say which app it
+comes from with error -20970, "Your account information was entered
+incorrectly", without looking at the account. siboot says it's siboot.
+
+Since about 20 December 2026 Apple refuses many new identities before it looks
+at the account (error -29004, "possible environment mismatch"), eleven in twelve
+on 25 December, and never takes one it has refused. siboot then makes another
+and tries again, up to 20 on each of two servers. That takes about 40 seconds on
+average, two and a half minutes at most, and the one Apple takes is kept for the
+next sign-ins. Apple asks for a verification code again after that, as for any
+new Mac. The identity your saved sign-in belongs to stays until another has
+signed in. If all are refused, siboot says that it isn't about your Apple
+Account, and what to try.
+
+When Apple can't be reached, siboot says which it is, and why the connection
+failed: this iPhone has no internet, something blocks gsa.apple.com (a
+firewall, a DNS filter, another VPN app), or no anisette server works. It asks
+for no password then. A connection lost while signing says so too
+([`siboot/apple/gsa.py`](siboot/apple/gsa.py)).
+
 ### Loopback: WireGuard
 
-siboot reaches the iPhone it runs on through a VPN that hands every connection
+For an iPhone that paired with itself, and the backup for the rest: siboot
+reaches the iPhone it runs on through a VPN that hands every connection
 for 10.7.0.1 back to the iPhone, source and destination swapped: its pairing
 service, its device tunnel and lockdownd take them as they take a computer's.
 LocalDevVPN did that until it was taken down from the App Store (December
@@ -335,6 +452,10 @@ Install and what you start show **Turn on Loopback**, and carry on by
 themselves once it answers.
 
 ### Mobile Data Mode (beta)
+
+Only for a tunnel through Loopback: with a pairing file that
+[needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), turn on
+Personal Hotspot instead.
 
 SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
 Wi-Fi, iOS refuses every new connection the loopback carries to the iPhone's
@@ -372,15 +493,23 @@ whether `pdp_ip`'s IPv6 addresses linger in Airplane Mode, are unknowns.
 
 ### Where GitHub is blocked
 
-iOS runs one VPN at a time, and from the first step on it has to be
-Loopback. Where GitHub is blocked (mainland China, Iran), it's reached only
-through another VPN. So while Loopback isn't on yet, Install gets the app
+Where GitHub is blocked (mainland China, Iran), it's reached only through
+another VPN, and iOS runs one VPN at a time. With a pairing file that needs no
+VPN there's nothing to switch: yours stays on. Any other needs Loopback from
+the first step on. So while Loopback isn't on yet, Install gets the app
 first, over whatever VPN is on, then asks to turn on Loopback. siboot keeps
 each download: when GitHub can't be reached, it installs the copy it kept. A
 custom IPA from Files needs no download at all, and the install line itself
 falls back to jsDelivr. So does JIT's developer disk image, which comes from
 doronz88/DeveloperDiskImage on raw.githubusercontent.com (SideInstaller #179:
 GitHub answered HTTP 504).
+
+Where Apple too is only reached through that VPN, turn on Settings › iPhone ›
+**Pause to switch VPNs** (off by default). An install over Loopback then opens
+the device link, waits while you turn on your own VPN and tap Continue, signs
+in, downloads and signs, and asks for Loopback again when there's an app to
+install. It isn't needed with a pairing file that needs no VPN, and it covers
+installs, not refreshes.
 
 ## Building
 
@@ -424,7 +553,10 @@ for f in srp.rs siphash.rs pairing/opack.rs; do cp ../rootshell/src/$f tests/pee
 
 `SIBOOT_HOME` moves Documents/.siboot, and `SIBOOT_DEVICE=host:port` points
 siboot at a stand-in iPhone (it passes the Wi-Fi and Loopback check, and
-siboot starts no WireGuard server).
+siboot starts no WireGuard server). `SIBOOT_DIRECT=address:port` is where a
+lockdownd is dialled with no VPN instead of this machine's own addresses
+(empty: nowhere, which the tests set, so none knocks on a Mac's own port
+62078), and `SIBOOT_IOS=26.4` the iOS siboot takes itself to run on.
 siboot runs from its source too, its page at the address it prints:
 
 ```sh
@@ -433,6 +565,37 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.5.0** (December 2026), what SideInstaller 2.7.0 has for siboot.
+  - A pairing file with a lockdown record connects
+    [with no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), with
+    Loopback as the backup.
+  - [Sign-in](#signing-in-to-apple) gets past errors -20970 and -29004, and says
+    why Apple couldn't be reached. Against Apple itself, from a Mac on 25
+    December: a real account signed in, and seven sign-ins with made-up ones all
+    got to the account check, after 1 to 26 identities.
+  - Pairing takes five tries for the code, works on a Wi-Fi with IPv6 alone,
+    says what to do when no port answers, and writes the pairing file into
+    every copy of an app.
+  - [Installs](#the-app): [Pause to switch VPNs](#where-github-is-blocked), an
+    app made for a newer iOS stopped before it's signed, a Cancel that ends a
+    download at once, and only the steps left at the end.
+  - Tools: [a certificate from another device](#one-certificate-on-two-devices),
+    [the versions this iOS runs](#sources), a search in [JIT](#jit), and
+    [colors](#colors).
+  - Fixed since 2.4.0: iOS 27.3 read as 28.3, a tunnel's heartbeat that went on
+    after the tunnel closed, and a disk image cut short that was kept as whole.
+
+  Tested against stand-ins: a lockdownd reached through the same kind of socket
+  (at 127.0.0.1 in place of a Wi-Fi address), with networks that come and go; a
+  GrandSlam that refuses identities; a developer portal, app sources and
+  downloads that stall. SRP against two exchanges of Apple's CoreUtils, .p12
+  files made by OpenSSL the current and the older way, the page's shades against
+  SideInstaller's Swift code on 42,000 colors, and the page's new states in a
+  browser. On a Mac with Python 3.15 and `cryptography` 3.4.8: 338 tests pass,
+  none skipped (on 3.12, all but the three that need 3.13). Not yet run on an
+  iPhone. The connection with no VPN was measured in SideInstaller, on an iPhone
+  16 with iOS 27.3.1 over Wi-Fi; whether a-Shell gets the same is the first
+  thing to try.
 - **2.4.0** (December 2026), SideInstaller's Import pairing file: iOS 17 to
   26, which can't pair with themselves, connect with a pairing file made on a
   computer, RemotePairing or lockdown

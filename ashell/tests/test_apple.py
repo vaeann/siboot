@@ -58,6 +58,7 @@ class Apple:
         self.password, self.status, self.protocol, self.key_on_hash = password, status or {}, protocol, key_on_hash
         self.numbers, self.no_devices = list(numbers), no_devices
         self.calls, self.code, self.refuse_send = [], "123456", None
+        self.session_data = {"adsid": "000123", "GsIdmsToken": "token", "fn": "Test"}
         self.http = self
 
     # GrandSlam (gsa.GrandSlam's interface)
@@ -70,7 +71,7 @@ class Apple:
     def base_headers(self, as_json):
         return {}
 
-    def plist_post(self, url, body):
+    def plist_post(self, url, body, extra=None):
         r = body["Request"]
         if r["o"] == "init":
             self.email = r["u"]
@@ -89,7 +90,7 @@ class Apple:
         base = hashlib.sha256(session.premaster).digest() if self.key_on_hash else session.premaster
         key = hmac.new(base, b"extra data key:", hashlib.sha256).digest()
         iv = hmac.new(base, b"extra data iv:", hashlib.sha256).digest()[:16]
-        spd = plistlib.dumps({"adsid": "000123", "GsIdmsToken": "token", "fn": "Test"})
+        spd = plistlib.dumps(self.session_data)
         return {"M2": session.server_proof, "spd": crypto.aes_cbc(key, iv, crypto.pkcs7_pad(spd), True),
                 "Status": dict({"ec": 0}, **self.status)}
 

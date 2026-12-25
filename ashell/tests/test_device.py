@@ -343,6 +343,16 @@ class FakeReply:
     def content_length(self):
         return len(self.body)
 
+    def chunk(self):
+        piece, self.left = self.left[:4], self.left[4:]
+        return piece
+
+    def stoppable(self):
+        self.left = self.body
+
+    def close(self):
+        pass
+
 
 class FakeMirrors:
     """raw.githubusercontent.com and jsDelivr, each answering as told."""
@@ -668,9 +678,12 @@ class Finding(unittest.TestCase):
         self.assertEqual(session.endpoint(shown.append), (session.LOOPBACK, 50002))
         self.assertEqual((saved, shown), ([50001, 50002], [0, 10, 99]))
         session._sweep = lambda ports, progress: None
-        with self.assertRaises(session.OpenError) as raised:
-            session.endpoint()
-        self.assertEqual(str(raised.exception), session.NOT_FOUND)
+        for ios, text in (("27.1", session.NOT_FOUND), ("26.1", session.NOT_FOUND_IMPORTED)):
+            os.environ["SIBOOT_IOS"] = ios
+            self.addCleanup(os.environ.pop, "SIBOOT_IOS", None)
+            with self.assertRaises(session.NoService) as raised:
+                session.endpoint()
+            self.assertEqual(str(raised.exception), text)
 
 
 class Tunnel(unittest.TestCase):

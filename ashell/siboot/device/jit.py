@@ -87,7 +87,7 @@ def cryptexd(session, routine, argv, files=()):
     err = reply.get("cferr")
     if isinstance(err, dict):
         raise JitError("cryptexd %s：%s" % (routine, _d(err, "cferr_userinfo", "NSLocalizedDescription") or "错误"))
-    code = reply.get("错误")
+    code = reply.get("error")
     if code not in (0, None):
         raise JitError("cryptexd %s 失败（errno %s）" % (routine, code))
     return reply.get("argv")
@@ -213,9 +213,27 @@ def ddi_download_size(client, session=None):
     return total
 
 
-def _fetch(client, name, variant=CRYPTEX_DDI):
+def _arriving(progress, size):
+    """What `_fetch` tells as the disk image's files arrive, all of them
+    together: `size` bytes, or 0 when that isn't known."""
+    done = [0]
+
+    def arrived(n):
+        done[0] += n
+        if done[0] > 0:
+            mb = done[0] // 1000000
+            how = " · %d / %d MB" % (mb, max(size // 1000000, mb)) if size > 0 else " · %d MB" % mb
+        else:
+            how = ""
+        progress("正在下载开发者磁盘映像%s" % how, done[0] * 100 // size if size > 0 else None)
+
+    return arrived
+
+
+def _fetch(client, name, variant=CRYPTEX_DDI, arrived=lambda n: None):
     """A disk image file, downloaded once and kept in ~/.siboot/ddi (the
-    personalized image's in ddi-personalized)."""
+    personalized image's in ddi-personalized). `arrived` gets the bytes of
+    each piece, and may stop it (a cancel): nothing is kept then."""
     d = state.path(variant[1])
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, name)
@@ -228,20 +246,35 @@ def _fetch(client, name, variant=CRYPTEX_DDI):
         pass
     failed = []
     for url in ddi_urls(name, variant):
-        host = url.split("/")[2]
+        host, pieces, got = url.split("/")[2], [], 0
         try:
-            r = client.get(url, timeout=900)
+            r = client.get(url, timeout=60)
             if not r.ok:
                 r.read()
                 failed.append("%s：HTTP %d" % (host, r.status))
                 continue
-            data = r.read()
+            whole = r.content_length()
+            try:
+                r.stoppable()
+                arrived(0)
+                while True:
+                    piece = r.chunk()
+                    if not piece:
+                        break
+                    pieces.append(piece)
+                    got += len(piece)
+                    arrived(len(piece))
+                arrived(0)
+            finally:
+                r.close()
         except http.HttpError as e:
             failed.append("%s：%s" % (host, e))
-            continue
-        if data:
-            break
-        failed.append("%s：返回为空" % host)
+        else:
+            data = b"".join(pieces)
+            if data and got == (whole or got):
+                break
+            failed.append("%s：%s" % (host, "在 %d / %d 字节处中断" % (got, whole) if data else "返回为空"))
+        arrived(-got)       # the other server starts it again
     else:
         raise JitError("磁盘映像下载失败（%s）：%s" % (name, "; ".join(failed)))
     if failed:
@@ -253,15 +286,15 @@ def _fetch(client, name, variant=CRYPTEX_DDI):
     return data
 
 
-def _ddi_files(client, progress):
-    progress("正在下载开发者磁盘映像")
+def _ddi_files(client, progress, size):
+    arrived = _arriving(progress, size)
     identity = cryptex_identity(plistlib.loads(_fetch(client, "BuildManifest.plist")))
     payloads = []
     for key in PAYLOADS:
         name = _payload_name(identity, key)
         if not name:
             raise JitError("清单里没有为 %s 指定文件" % key)
-        payloads.append(_fetch(client, name))
+        payloads.append(_fetch(client, name, arrived=arrived))
     return identity, payloads
 
 
@@ -321,14 +354,16 @@ def cryptex_ticket(client, identity, chip, nonce):
     return ticket
 
 
-def ensure_ddi(session, client, progress):
+def ensure_ddi(session, client, progress, size=0):
     """Installs the developer disk image unless it already is. True when it
-    was installed now (the RSD service list then needs a fresh session)."""
+    was installed now (the RSD service list then needs a fresh session).
+    `progress(text, percent or None)`; `size`: the bytes still to download
+    (ddi_download_size), 0 when that isn't known."""
     if ddi_installed(session):
         return False
     if not uses_cryptex(session):
-        return mount_personalized(session, client, progress)
-    identity, payloads = _ddi_files(client, progress)
+        return mount_personalized(session, client, progress, size)
+    identity, payloads = _ddi_files(client, progress, size)
     progress("正在请 Apple 为%s签署磁盘映像" % devicekind.this_spaced())
     chip = cryptexd(session, "read-personalization-id", {})
     if not isinstance(chip, dict):
@@ -459,14 +494,13 @@ def _mounter_error(reply):
     return reply.get("DetailedError") or reply.get("Error") or reply.get("Status") or "无回复"
 
 
-def mount_personalized(session, client, progress):
+def mount_personalized(session, client, progress, size=0):
     """Mounts the personalized developer disk image (iOS 17 to 26.3): the
     ticket the device keeps for it, else one from Apple's TSS, then the
     image sent and mounted with its trust cache. True once it's on."""
-    progress("正在下载开发者磁盘映像")
-    manifest = plistlib.loads(_fetch(client, "BuildManifest.plist", PERSONALIZED_DDI))
-    image = _fetch(client, "Image.dmg", PERSONALIZED_DDI)
-    trustcache = _fetch(client, "Image.dmg.trustcache", PERSONALIZED_DDI)
+    arrived = _arriving(progress, size)
+    manifest, image, trustcache = (_fetch(client, name, PERSONALIZED_DDI, arrived) for name in PERSONALIZED_FILES)
+    manifest = plistlib.loads(manifest)
     progress("正在请 Apple 为%s签署磁盘映像" % devicekind.this_spaced())
     s = services.ServiceConn.open(session, IMAGE_MOUNTER)
     try:
@@ -502,7 +536,7 @@ def mount_personalized(session, client, progress):
             pct = (at + step) * 100 // len(image)
             if pct // 10 != shown:
                 shown = pct // 10
-                progress("正在发送开发者磁盘映像 %d%%" % min(pct, 100))
+                progress("正在发送开发者磁盘映像 %d%%" % min(pct, 100), pct)
         reply = s.recv(300)
         if reply.get("Status") != "Complete":
             raise JitError("映像挂载服务没有接收磁盘映像：%s" % _mounter_error(reply))
@@ -552,7 +586,7 @@ class AppService:
         reply = self.x.recv()
         output = _d(reply, "CoreDevice.output")
         if not isinstance(output, dict):
-            raise JitError("设备拒绝了%s：%r" % (what, _d(reply, "CoreDevice.错误")))
+            raise JitError("设备拒绝了%s：%r" % (what, _d(reply, "CoreDevice.error")))
         return output
 
     def launch(self, bundle_id, stopped, arguments=()):

@@ -12,6 +12,7 @@ import uuid
 
 from .. import crypto, der, http, state
 from ..log import line as log
+from . import anisette
 
 MACHINE_NAME = "siboot V"
 CERTS_FULL = 7460           # submitDevelopmentCSR's code when the team has no room for a certificate
@@ -25,6 +26,19 @@ class PortalError(Exception):
 
     def __str__(self):
         return self.message if self.code == 0 else "%s（Apple 错误码 %d）" % (self.message, self.code)
+
+
+class Lost(PortalError):
+    """A request that got no answer: no connection, or none in time. Apple
+    refused nothing, and trying again is the fix."""
+
+    def __str__(self):
+        return self.words("")
+
+    def words(self, doing):
+        return ("siboot V 与 Apple 的连接断了%s。这不是%s你的 Apple ID 的问题：请检查网络连接，然后重试。"
+                "用移动数据时，Wi-Fi 更可靠。（%s）"
+                % (doing, "应用或" if doing else "", self.message))
 
 
 class DevCert:
@@ -173,6 +187,8 @@ class Portal:
     def _headers(self):
         try:
             a = self.gs.portal_headers()
+        except anisette.AnisetteError as e:
+            raise (PortalError if e.reached else Lost)(str(e)) from e
         except Exception as e:
             raise PortalError(str(e)) from e
         h = self.gs.base_headers(False)
@@ -194,7 +210,7 @@ class Portal:
             r = self.gs.http.post(url, headers=self._headers(), body=plistlib.dumps(body, fmt=plistlib.FMT_XML))
             text = r.read()
         except http.HttpError as e:
-            raise PortalError("开发者服务：%s" % e) from e
+            raise Lost("developerservices2.apple.com: %s" % e) from e
         try:
             reply = plistlib.loads(text)
             if not isinstance(reply, dict):
@@ -332,6 +348,8 @@ class Portal:
                                                         "name": clean_name("siboot V %s" % group)})
             return _s(r["applicationGroup"], "applicationGroup") if isinstance(r.get("applicationGroup"), dict) \
                 else None
+        except Lost:
+            raise
         except PortalError as e:
             log("portal: cannot create group %s: %s" % (group, e))
             return None
@@ -342,11 +360,15 @@ class Portal:
         if app.features.get("APG3427HIY") is not True:
             try:
                 self.update_features(team, app, {"APG3427HIY": True})
+            except Lost:
+                raise
             except PortalError:
                 return False
         try:
             self.call("assignApplicationGroupToAppId", team, {"appIdId": app.id, "applicationGroups": group_id})
             return True
+        except Lost:
+            raise
         except PortalError:
             return False
 
@@ -380,7 +402,7 @@ class Portal:
                                    body=json.dumps(body, separators=(",", ":")))
             text = r.read()
         except http.HttpError as e:
-            raise PortalError(str(e)) from e
+            raise Lost("developerservices2.apple.com: %s" % e) from e
         if r.ok:
             return
         # Apple's own words, from the JSON:API errors when it sends some.

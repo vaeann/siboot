@@ -165,7 +165,8 @@ def run(progress):
         progress("正在下载 siboot V")
         part = os.path.join(app_dir(), "download.part")
         try:
-            size, got = catalog.fetch(base + "/ashell/bin/siboot.zip", part, lambda done, total: None)
+            size, got = catalog.fetch(base + "/ashell/bin/siboot.zip", part,
+                                      lambda done, total: progress("Downloading siboot"))
         except catalog.CatalogError as e:
             last = str(e)
             continue

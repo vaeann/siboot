@@ -1,16 +1,18 @@
 """Tools › Sources, as SideInstaller has it: AltStore-format sources (an
 AltSource, or SideStore's with beta tracks), FrizzleM's own first (with
 SideInstaller in it; it can't be removed), any other the user adds by its
-link, and SideStore's, AltStore's and LiveContainer's suggested. Their apps,
-versions and release notes show there, and an app installs as a custom IPA
-does. Parsing and fetching from BariStore's store."""
+link, and SideStore's, AltStore's and LiveContainer's suggested. Their apps
+and versions show there, and an app installs as a custom IPA does. Of an app's
+versions the newest one this iPhone's iOS runs is offered, and the rest are
+its history (SideInstaller 2.7.0). Parsing and fetching from BariStore's
+store."""
 
 import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import VERSION, http, state
+from . import VERSION, catalog, http, state
 from .log import line as log
 
 # FrizzleM's own source, which every copy starts with and can't remove:
@@ -124,16 +126,17 @@ def screenshots(a):
 
 
 def parse_source(doc, source):
-    """Parses an AltSource document (versions[] or the legacy flat fields),
-    with the beta tracks of SideStore's format (`releaseChannels`: a track
-    name and its releases, newest first). (name, apps)"""
+    """Parses an AltSource document (versions[], newest first, or the legacy
+    flat fields), with the beta tracks of SideStore's format
+    (`releaseChannels`: a track name and its releases, newest first).
+    (name, apps)"""
     name = _text(doc, "name") or source["name"]
 
     def version(v, channel):
         return {"source": name, "source_url": source["url"], "channel": channel, "version": _text(v, "version"),
                 "date": _text(v, "date"), "url": _text(v, "downloadURL"), "size": _size(v),
                 "sha256": _text(v, "sha256"), "min_os": _text(v, "minOSVersion"),
-                "notes": _text(v, "localizedDescription"),
+                "max_os": _text(v, "maxOSVersion"), "notes": _text(v, "localizedDescription"),
                 "warning": "这是测试版通道（%s）：预发布版本可能不稳定。" % channel if channel else ""}
 
     apps = []
@@ -147,21 +150,22 @@ def parse_source(doc, source):
         for t in a.get("releaseChannels") or [] if isinstance(a.get("releaseChannels"), list) else []:
             releases = t.get("releases") if isinstance(t, dict) else None
             track = _text(t, "track").strip().lower()
-            if track and isinstance(releases, list) and releases and isinstance(releases[0], dict):
-                tracks.append((track, releases[0]))
+            releases = [v for v in releases if isinstance(v, dict)] if isinstance(releases, list) else []
+            if track and releases and not any(t == track for t, _ in tracks):
+                tracks.append((track, releases))
         listed = a.get("versions") if isinstance(a.get("versions"), list) else []
-        versions = [version(v, "") for v in listed[:1] if isinstance(v, dict)]
+        versions = [version(v, "") for v in listed if isinstance(v, dict)]
         if not versions:
-            versions = [version(v, "") for t, v in tracks if t == "stable"]
+            versions = [version(v, "") for t, releases in tracks if t == "stable" for v in releases]
         if not versions and _text(a, "downloadURL"):
             versions.append({"source": name, "source_url": source["url"], "channel": "",
                              "version": _text(a, "version"), "date": _text(a, "versionDate"),
                              "url": _text(a, "downloadURL"), "size": _size(a), "sha256": "",
-                             "min_os": _text(a, "minOSVersion"), "notes": _text(a, "versionDescription"),
-                             "warning": ""})
-        for t, v in tracks:
-            if t != "stable" and not any(x["channel"] == t for x in versions):
-                versions.append(version(v, t))
+                             "min_os": _text(a, "minOSVersion"), "max_os": _text(a, "maxOSVersion"),
+                             "notes": _text(a, "versionDescription"), "warning": ""})
+        for t, releases in tracks:
+            if t != "stable":
+                versions += [version(v, t) for v in releases]
         versions = [v for v in versions if v["url"]]
         if not versions:
             continue
@@ -171,6 +175,52 @@ def parse_source(doc, source):
                      "tint": _text(a, "tintColor"), "category": _text(a, "category").lower(),
                      "screenshots": screenshots(a), "versions": versions})
     return name, apps
+
+
+def ios_range(v):
+    """The iOS versions a listed version takes, as its source says: "iOS
+    18.0+"; "" for all."""
+    low, high = v.get("min_os") or "", v.get("max_os") or ""
+    if not high:
+        return "iOS %s+" % low if low else ""
+    return "iOS %s–%s" % (low, high) if low else "iOS ≤ %s" % high
+
+
+def _shown(app, v, ios, major):
+    """A listed version for the page; `why` it can't be installed on `ios`,
+    "" when it can as far as its source says."""
+    out = {k: v.get(k) or "" for k in ("version", "date", "url", "size", "channel", "source", "warning")}
+    out["why"] = catalog.ios_problem(app["name"], ios, v.get("min_os"), v.get("max_os"), major) or ""
+    out["ios"] = ios_range(v) if out["why"] else ""
+    return out
+
+
+def _split(app, ios, major):
+    """An app's versions as (offered, the others): from each source and track
+    the newest that runs on `ios`, or the newest of all when none does."""
+    groups = {}
+    for v in app["versions"]:
+        groups.setdefault((v.get("source_url"), v.get("channel")), []).append(v)
+    runs = lambda v: catalog.ios_problem("", ios, v.get("min_os"), v.get("max_os"), major) is None
+    offered = [next((v for v in listed if runs(v)), listed[0]) for listed in groups.values()]
+    return offered, [v for v in app["versions"] if not any(v is o for o in offered)]
+
+
+def shown(apps, ios, major):
+    """The catalog as the page lists it: each app with the versions offered on
+    iOS `ios` (`major`: only its first number is sure) and how many `more`
+    there are. The page asks for those when it opens the app (`history`): its
+    state, sent every second or so, stays small."""
+    out = []
+    for a in apps:
+        offered, others = _split(a, ios, major)
+        out.append(dict(a, versions=[_shown(a, v, ios, major) for v in offered], more=len(others)))
+    return out
+
+
+def history(app, ios, major):
+    """The versions of an app that `shown` leaves out."""
+    return [_shown(app, v, ios, major) for v in _split(app, ios, major)[1]]
 
 
 def refresh():
@@ -201,28 +251,28 @@ def refresh():
         else:
             log("sources: %s: %s" % (s["url"], doc))
             s["error"] = doc
-            apps = [a for a in cached if any(v["source_url"] == s["url"] for v in a["versions"])]
+            apps = [dict(a, versions=its) for a, its in (
+                (a, [v for v in a["versions"] if v.get("source_url") == s["url"]]) for a in cached) if its]
         for app in apps:
             have = merged.get(app["key"])
             if have is None:
                 merged[app["key"]] = app
                 continue
-            for v in app["versions"]:
-                if not any(x["source_url"] == v["source_url"] and x["channel"] == v["channel"]
-                           for x in have["versions"]):
-                    have["versions"].append(v)
+            had = {(v["source_url"], v["channel"]) for v in have["versions"]}
+            have["versions"] = have["versions"] + [v for v in app["versions"]
+                                                   if (v["source_url"], v["channel"]) not in had]
             for k in ("icon", "screenshots", "category"):
                 if not have[k]:
                     have[k] = app[k]
-    catalog = [merged[k] for k in sorted(merged)]
+    found = [merged[k] for k in sorted(merged)]
     try:
         os.makedirs(state.home(), exist_ok=True)
         with open(state.path("catalog.json"), "w", encoding="utf-8") as f:
-            json.dump(catalog, f)
+            json.dump(found, f)
     except OSError:
         pass
     save_sources(listed)
-    return catalog, listed
+    return found, listed
 
 
 def cached_catalog():

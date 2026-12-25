@@ -15,6 +15,9 @@ sys.path.insert(0, ROOT)
 
 # Every test writes under its own home, never ~/.siboot.
 os.environ["SIBOOT_HOME"] = tempfile.mkdtemp(prefix="siboot-test-home-")
+# No test dials this computer's own port 62078: one that needs the way with no
+# VPN names a stand-in here (session.direct_endpoints).
+os.environ["SIBOOT_DIRECT"] = ""
 
 from siboot import crypto  # noqa: E402
 from siboot.sign import codesign  # noqa: E402

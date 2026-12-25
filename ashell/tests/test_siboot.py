@@ -1215,18 +1215,45 @@ class Tools(unittest.TestCase):
         siboot = app_mod.App()
         t = self.task(siboot, "pairing", lambda a: a.load_targets())
         self.assertEqual(siboot.snapshot()["targets"], [{"target": "Feather", "bundle_id": "com.example.feather",
-                                                         "name": "Feather"}])
+                                                         "name": "Feather", "copies": False}])
         t = self.task(siboot, "pairing", lambda a: a.write_pairing())
-        self.assertEqual((t["result"], written), ("Written to Feather. Reopen it to use it.",
+        self.assertEqual((t["result"], written), ("已写入 Feather。重新打开它即可使用。",
                                                   [("Feather", "com.example.feather")]))
         asked = []
         self.patch(services, "developer_mode", lambda s: False)
         self.patch(services, "developer_mode_request", lambda s, action: asked.append(action))
         t = self.task(siboot, "settings", lambda a: a.developer_mode(False))
-        self.assertEqual((t["result"], asked), ("Developer Mode is now in Settings › Privacy & Security.",
+        self.assertEqual((t["result"], asked), ("开发者模式现在位于「设置 › 隐私与安全性」。",
                                                 [services.SHOW_DEVELOPER_MODE]))
         t = self.task(siboot, "jit", lambda a: a.load_jit_apps())
         self.assertEqual(siboot.snapshot()["jit_apps"], [])
+
+    def test_pairing_into_every_copy(self):
+        # Two copies of one app, and one that can't be written into: the rest get it all the same.
+        self.patch(services, "installed_apps", lambda s: [
+            {"CFBundleIdentifier": bid, "CFBundleDisplayName": name} for bid, name in (
+                ("com.a.feather", "Feather"), ("com.b.feather", "Feather"), ("com.ksign", "Ksign"))])
+        written, broken = [], ["com.ksign"]
+
+        def write_into(s, target, bid, rec):
+            if bid in broken:
+                raise services.ServiceError("the app's Documents can't be reached.")
+            written.append(bid)
+
+        self.patch(handoff, "write_into", write_into)
+        self.patch(app_mod.flow, "load_record", lambda: record())
+        siboot = app_mod.App()
+        self.task(siboot, "pairing", lambda a: a.load_targets())
+        self.assertEqual([(t["bundle_id"], t["copies"]) for t in siboot.snapshot()["targets"]],
+                         [("com.a.feather", True), ("com.b.feather", True), ("com.ksign", False)])
+        t = self.task(siboot, "pairing", lambda a: a.write_pairing())
+        self.assertEqual(t["error"], "没能写入 Ksign：the app's Documents can't be reached。配对文件已写入 "
+                         "Feather (com.a.feather), Feather (com.b.feather)。")
+        self.assertEqual(written, ["com.a.feather", "com.b.feather"])
+        t = self.task(siboot, "pairing", lambda a: a.write_pairing("com.b.feather"))
+        self.assertEqual(t["result"], "已写入 Feather (com.b.feather)。重新打开它即可使用。")
+        t = self.task(siboot, "pairing", lambda a: a.write_pairing("com.ksign"))
+        self.assertEqual(t["error"], "没能写入 Ksign：the app's Documents can't be reached。")
 
 
 # ---------------------------------------------------------------- Mobile Data Mode

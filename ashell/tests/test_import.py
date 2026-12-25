@@ -257,9 +257,11 @@ class Ios(unittest.TestCase):
         u = lambda release: mock.patch.object(os, "uname", return_value=os.uname_result(
             ("Darwin", "iPhone", release, "", "iPhone14,2")))
         for release, want in (("23.4.0", (17, 4)), ("24.5.0", (18, 5)), ("25.3.0", (26, 3)), ("25.4.0", (26, 4)),
-                              ("26.1.0", (27, 1))):
+                              ("26.1.0", (27, 1)), ("27.3.0", (27, 3))):
             with u(release):
                 self.assertEqual(ashell.ios_version(), want, release)
+        with u("27.3.0"):
+            self.assertEqual(ashell.about_device(), "iPhone14,2, iOS 27.3", "the log's first line")
         with mock.patch.object(os, "uname", return_value=os.uname_result(("Linux", "h", "6.1", "", "x"))):
             self.assertIsNone(ashell.ios_version())
 
@@ -418,7 +420,7 @@ class LockdownRoute(unittest.TestCase):
         d = self.lockdownd(hang_up=True)
         with self.assertRaises(session.LockdownClosed) as e:
             session.Tunnel(self.record(), session.LockdownAt("127.0.0.1", d.port))
-        self.assertIn("Remote pairing", str(e.exception))
+        self.assertIn("with no VPN", str(e.exception), "the way out: not a new file")
 
     def test_nothing_listens(self):
         s = socket.create_server(("127.0.0.1", 0))
@@ -500,7 +502,7 @@ class Page(unittest.TestCase):
     def test_import_from_the_page(self):
         os.environ["SIBOOT_IOS"] = "18.5"
         s = self.app.snapshot()
-        self.assertEqual((s["self_pair"], s["lockdown_works"], s["this_ios"]), (False, True, "18.5"))
+        self.assertEqual((s["self_pair"], s["this_ios"]), (False, "18.5"))
         with self.assertRaises(app_mod.Failure) as e:
             self.app.pair_again()
         self.assertIn("iOS 18.5 can't pair with itself", str(e.exception))
@@ -522,10 +524,28 @@ class Page(unittest.TestCase):
         self.assertEqual(self.app.snapshot()["device"]["imported"], "")
         self.assertIsNone(flow.load_record())
 
-    def test_a_lockdown_only_file_on_26_4_is_taken_with_a_word(self):
+    def test_what_an_import_says_and_forgets(self):
+        """A file with a lockdown record needs no VPN; one without connects
+        through Loopback. What didn't open with the file before may with this
+        one, and iOS is asked for the local network, which pairing would do."""
         os.environ["SIBOOT_IOS"] = "26.4"
-        said = self.app.import_pairing("old.plist", base64.b64encode(as_file(KEYS.record())).decode())
-        self.assertIn("refuses through Loopback", said)
+        asked = threading.Event()
+        session.direct_ended(False, [session.DirectAt("en0", "192.168.1.20", 62078)])
+        with mock.patch.object(app_mod.netinfo, "ask_local_network", asked.set):
+            said = self.app.import_pairing("old.plist", base64.b64encode(as_file(KEYS.record())).decode())
+            self.assertTrue(asked.wait(2))
+            self.assertIn("with no VPN: over Wi-Fi or Personal Hotspot", said)
+            self.assertFalse(session.direct_failed([session.DirectAt("en0", "192.168.1.20", 62078)]))
+            d = self.app.snapshot()["device"]
+            self.assertEqual((d["direct"], d["backup"]), (True, False), "the loopback takes no lockdown record here")
+            _, remote = remote_keys()
+            said = self.app.import_pairing("remote.plist", base64.b64encode(as_file(remote)).decode())
+            self.assertIn("through Loopback", said)
+            d = self.app.snapshot()["device"]
+            self.assertEqual((d["direct"], d["backup"]), (False, True))
+            self.app.import_pairing("both.plist", base64.b64encode(as_file(dict(KEYS.record(), **remote))).decode())
+            d = self.app.snapshot()["device"]
+            self.assertEqual((d["direct"], d["backup"]), (True, True))
 
     def test_page_says_which_records_the_pairing_holds(self):
         _, remote = remote_keys()
@@ -782,7 +802,7 @@ class PersonalizedImage(unittest.TestCase):
         self.assertFalse(jit.ddi_installed(dev))
         asked, said = [], []
         with mock.patch.object(jit, "_tss", lambda client, req: asked.append(req) or {"ApImg4Ticket": b"TICKET"}):
-            self.assertTrue(jit.ensure_ddi(dev, None, said.append))
+            self.assertTrue(jit.ensure_ddi(dev, None, lambda text, pct=None: said.append(text)))
         self.assertEqual(dev.seen.get("errors"), None)
         self.assertEqual(asked[0]["ApECID"], 0x1A2B3C4D5E)
         self.assertEqual(asked[0]["ApNonce"], b"\x05" * 20)

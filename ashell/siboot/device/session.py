@@ -29,7 +29,7 @@ import uuid
 
 from .. import devicekind, state
 from ..log import line as log
-from ..pairing import mdns, netinfo
+from ..pairing import flow, mdns, netinfo
 from . import lockdown, rppairing, tls_psk, wireguard, xpc
 from .tcp import Reassembler, Stack, TcpError
 
@@ -65,13 +65,26 @@ def refused_on_mobile_data(host, port):
     return (devicekind.this_spaced() + "正在使用蜂窝数据，此时 iOS 会关闭配对端口，所以 %s:%d "
             "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。") % (host, port)
 NO_ANSWER = "设备停止应答了。请将 Loopback 关闭再开启，然后重试。"
-NOT_FOUND = "设备的配对服务没有应答。请重启设备，然后重试。"
-MOVED = "设备的配对服务换位置了。请重试。"
+# With a pairing file that needs no VPN (`direct_endpoints`).
+NO_NETWORK = "siboot V 经 Wi-Fi 连接这台设备。请加入一个 Wi-Fi，或打开个人热点，然后重试。"
+OTHER_NETWORK = "试试另一个网络：在 Wi-Fi 上就开个人热点，在个人热点上就连 Wi-Fi。"
+NOT_REACHED = "siboot V 连不上这台设备。" + OTHER_NETWORK
+NOT_REACHED_BACKUP = (NOT_REACHED + "如果还是不行，设置备用连接：在 siboot V 的「设置」里，"
+                      "「备用连接」下面。")
+# No port answered as the pairing service: on a device that pairs with
+# itself, and on one with an imported pairing file.
+NOT_FOUND = ("这台设备的配对服务没有任何端口在应答。请关闭其他配对或侧载应用，在「工具 › 配对」里"
+             "重新配对，然后重试。如果还是不行，重启设备，并确认开着的 VPN 是 Loopback。")
+NOT_FOUND_IMPORTED = ("这台设备的配对服务没有任何端口在应答。请确认开着的 VPN 是 Loopback、"
+                      "开发者模式已开启（设置 › 隐私与安全性 › 开发者模式），然后重试。"
+                      "如果还是不行，重启设备。")
+MOVED = "这台设备的配对服务换到另一个端口了。请重试。"
 SEARCHING = "正在查找设备的配对服务（%d%%）。"
 def lockdown_closed():
     return (devicekind.this_spaced() + "在连接刚打开时就挂断了。从 iOS 26.4 起，经 Loopback 传入的 lockdown 配对文件"
-            "（如此文件）都会这样，再做一份同类的也没有用。远程配对文件可以：在电脑上打开 idevice_pair，"
-            "选择“Remote pairing”，点“Create”，再点“Save to file…”，然后在 siboot V 中导入那个文件。")
+            "（如此文件）都会这样，再做一份同类的也没有用。这份文件可以免回环直连：打开 Wi-Fi 或个人热点后重试。"
+            "远程配对文件也可以：在电脑上打开 idevice_pair，选择“Remote pairing”，点“Create”，"
+            "再点“Save to file…”，然后在 siboot V 中导入那个文件。")
 LOCKDOWN_REFUSED = "lockdownd 拒绝了连接：%s"
 
 
@@ -82,6 +95,11 @@ class OpenError(Exception):
 class NoRoute(OpenError):
     """The loopback doesn't answer, or the iPhone is on mobile data alone:
     the message says which."""
+
+
+class NoService(OpenError):
+    """The loopback answers, but no port as the pairing service, or not the
+    one that did a moment ago."""
 
 
 class RefusedOnMobileData(NoRoute):
@@ -137,6 +155,46 @@ def lockdown_endpoint(source=None):
     if source:
         return LockdownAt(source[1], lockdown.PORT, source)
     return LockdownAt(LOOPBACK, lockdown.PORT)
+
+
+# lockdownd with no VPN, at this device's own address on `iface`: the same
+# direct attempt as LockdownAt with `source` (iface, host), named as
+# upstream names it for the app's dialling order.
+DirectAt = collections.namedtuple("DirectAt", "iface host port")
+
+
+def direct_endpoints():
+    """Where lockdownd is reached with no VPN: this device's own addresses
+    a direct connection can be sourced from (netinfo.direct_state: Wi-Fi,
+    then the Personal Hotspot bridge), the likeliest first. [] with
+    neither on. Only a pairing file with a lockdown record opens anything
+    there (flow.opens_directly). SIBOOT_DIRECT=address:port points at a
+    mock in tests; empty, there are none, as with a stand-in device."""
+    v = os.environ.get("SIBOOT_DIRECT")
+    if v is not None:
+        host, _, port = v.rpartition(":")
+        return [DirectAt("lo0", host, int(port))] if host and port.isdigit() else []
+    if override_endpoint():
+        return []
+    return [DirectAt(iface, address, lockdown.PORT)
+            for iface, address in netinfo.direct_state()[1]]
+
+
+_failed_from = []       # the endpoints no tunnel opened from the last time
+
+
+def direct_ended(opened, tried=()):
+    """Keeps whether a tunnel with no VPN opened from `tried`."""
+    global _failed_from
+    _failed_from = [] if opened else list(tried)
+
+
+def direct_failed(now):
+    """Whether none did the last time from any address this device has now
+    (`now`): another Wi-Fi, or the hotspot coming on, starts afresh. The
+    backup goes first then while it's on, and the page offers it: dialling
+    the same address in vain can take ten seconds each time."""
+    return bool(now) and set(now) <= set(_failed_from)
 
 
 def tcp_echo(host, wait):
@@ -396,7 +454,7 @@ def endpoint(progress=lambda pct: None):
     found = _sweep(ports, report)
     log("device: searched %d ports in %.0f s" % (len(ports), time.monotonic() - started))
     if found is None:
-        raise OpenError(NOT_FOUND)
+        raise NoService(NOT_FOUND if flow.can_self_pair() else NOT_FOUND_IMPORTED)
     log("device: the pairing service answers on %d" % found)
     _save_port(found)
     return LOOPBACK, found
@@ -491,29 +549,52 @@ def _connects(ports, window, rate, wait, silent, answered, done):
 
 
 class Tunnel:
-    """The CDTunnel to the device and our TCP stack on it, by one of two
-    routes. `where` the RemotePairing service's (host, port), as `endpoint`
-    found it: pair-verify, createListener, then TLS-PSK. `where` a
-    LockdownAt (`lockdown_endpoint`): a lockdown session with the record's
-    lockdown keys, then CoreDeviceProxy in TLS, under lockdownd's heartbeat
-    (lockdown.py)."""
+    """The CDTunnel to the device and our TCP stack on it. `where` the
+    RemotePairing service's (host, port), as `endpoint` found it:
+    pair-verify, createListener, then TLS-PSK. `where` a LockdownAt
+    (`lockdown_endpoint`) or a DirectAt (`direct_endpoints`): a lockdown
+    session with the record's lockdown keys, direct with no VPN when it
+    carries a source, else through the loopback, then CoreDeviceProxy in
+    TLS, under lockdownd's heartbeat (lockdown.py).
+
+    Direct, the setup has a time limit (lockdown.Limit, DIRECT_LIMIT
+    seconds), RSD's first answer included: `settled` ends it."""
 
     def __init__(self, record, where):
-        self.heartbeat = None
+        self.heartbeat = self.limit = None
+        if isinstance(where, DirectAt):
+            where = LockdownAt(where.host, where.port, (where.iface, where.host))
         if isinstance(where, LockdownAt):
-            self.route = "lockdown"
-            reader, writer = self._open_lockdown(record, where)
+            self.route = "direct" if where.source else "lockdown"
+            if where.source:
+                self.limit = lockdown.Limit()
+            try:
+                reader, writer = self._open_lockdown(record, where)
+                self._start(reader, writer)
+            except OpenError as e:
+                self.settled()
+                if self.limit is not None and self.limit.over and not isinstance(e, NotPaired):
+                    raise OpenError("免回环直连 %d 秒内没建好隧道（%s）" % (self.limit.seconds, e)) from e
+                raise
+            except BaseException:
+                self.settled()
+                raise
         else:
             self.route = "RemotePairing"
             reader, writer = self._open_rppairing(record, where)
-        self._start(reader, writer)
+            self._start(reader, writer)
+
+    def settled(self):
+        """The tunnel answers, or won't be used: no time limit from here on."""
+        if self.limit is not None:
+            self.limit.end()
 
     def _open_lockdown(self, record, where):
         if record.lockdown is None:
             raise OpenError("这份配对没有 lockdown 记录")
         try:
             stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown,
-                                                                where.source)
+                                                                where.source, self.limit)
         except lockdown.NotPaired as e:
             log("device: %s" % e)
             raise NotPaired()
@@ -567,7 +648,7 @@ class Tunnel:
                 raise RefusedOnMobileData(refused_on_mobile_data(host, pairing_port))
             # It answered a moment ago (endpoint): the next time it is looked for again.
             _forget_port()
-            raise OpenError(MOVED)
+            raise NoService(MOVED)
         except rppairing.VerifyError as e:
             if rppairing.NO_ANSWER in str(e):
                 log("device: %s" % e)
@@ -675,6 +756,14 @@ class Tunnel:
 
     def close(self):
         self.closed = True
+        self.settled()
+        if getattr(self, "sock", None) is not None:
+            # First: on Darwin close() alone leaves `_read` blocked in recv,
+            # and the connection open, until the device ends it.
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         for c in (getattr(self, "sock", None), getattr(self, "control", None)):
             if c is not None:
                 try:
@@ -689,20 +778,23 @@ class Tunnel:
 
 class Session:
     def __init__(self, record, where):
+        if isinstance(where, DirectAt):
+            where = LockdownAt(where.host, where.port, (where.iface, where.host))
         # Direct (no loopback): (record, LockdownAt) for the classic
         # lockdown services an install uses (services.install_direct);
         # None on both loopback routes.
         self.direct = (record, where) if isinstance(where, LockdownAt) and where.source else None
         self.tunnel = Tunnel(record, where)
-        # On the lockdown route lockdownd's heartbeat is answered already, and
+        # On the lockdown routes lockdownd's heartbeat is answered already, and
         # another (JIT's, over RSD) would end it (SideInstaller's
         # startDebugHeartbeat).
-        self.on_lockdown = self.tunnel.route == "lockdown"
+        self.on_lockdown = self.tunnel.route in ("direct", "lockdown")
         try:
             self.discover()
         except OpenError:
             self.close()
             raise
+        self.tunnel.settled()
         udid = self.properties.get("UniqueDeviceID")
         self.udid = udid if isinstance(udid, str) and udid else record.peer.udid
 

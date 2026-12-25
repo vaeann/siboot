@@ -132,6 +132,26 @@ h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot V 已收到 Si
 <p><a href="/%s/#certs">在此打开 siboot V</a></p></body></html>"""
 
 
+def page():
+    """web.html, with the saved theme and the colors picked in Settings on
+    its <html>: the first thing it draws is in them already, no mist flash
+    before state."""
+    s = state.settings()
+    theme = s["theme"]
+    scheme, colour = {"warm": ("dark", "#241a1e"), "cocoa": ("dark", "#2a1e1a")}.get(
+        theme, ("light", "#f7eef1"))
+    page = pkgutil.get_data(__package__, "web.html").decode("utf-8")
+    for lang in ("zh-Hans", "en"):
+        page = page.replace('<html lang="%s">' % lang,
+                            '<html lang="%s" data-theme="%s" data-colors="%s,%s">'
+                            % (lang, theme, s["main_color"], s["secondary_color"]), 1)
+    page = page.replace('<meta name="color-scheme" content="light">',
+                        '<meta name="color-scheme" content="%s">' % scheme, 1)
+    page = page.replace('<meta name="theme-color" content="#f7eef1">',
+                        '<meta name="theme-color" content="%s">' % colour, 1)
+    return page.encode("utf-8")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"       # every answer closes its connection
     timeout = HEAD_WAIT
@@ -202,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
         route, query = r
         web = self.server.web
         app = web.app
+        if route in ("/", "/api/state"):
+            web.page_seen = time.time()     # the page's heartbeat (`Web._page_alive`)
         if route == "/":
             # The page loads: in the fallback its web view is found now, so
             # the navigator bar is hidden over it (bridge.py). Off the
@@ -209,17 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             bridge = self.server.web.bridge
             if bridge is not None and bridge.own is None:
                 threading.Thread(target=bridge.start, args=(web.url(),), daemon=True, name="bridge").start()
-            # The saved theme in the first frame: no mist flash before state.
-            page = pkgutil.get_data(__package__, "web.html").decode("utf-8")
-            theme = state.settings()["theme"]
-            scheme, colour = {"warm": ("dark", "#241a1e"), "cocoa": ("dark", "#2a1e1a")}.get(
-                theme, ("light", "#f7eef1"))
-            page = page.replace('<html lang="zh-Hans">', '<html lang="zh-Hans" data-theme="%s">' % theme, 1)
-            page = page.replace('<meta name="color-scheme" content="light">',
-                                '<meta name="color-scheme" content="%s">' % scheme, 1)
-            page = page.replace('<meta name="theme-color" content="#f7eef1">',
-                                '<meta name="theme-color" content="%s">' % colour, 1)
-            return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, page(), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
             if name not in ART:
@@ -257,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403)
         route, _ = r
         app = self.server.web.app
+        if route in ("/api/visible", "/api/use"):
+            self.server.web.page_seen = time.time()
         if route == "/api/upload":
             return self._json(self._upload(app))
         if route in ("/api/hidden", "/api/visible"):
@@ -285,8 +299,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404)
 
     def _upload(self, app):
-        """An IPA picked from Files: written to downloads/Custom.ipa a few MB
-        at a time (never all in memory), then read for what it is."""
+        """An IPA picked from Files: written to downloads/Custom.part a few MB
+        at a time (never all in memory), then read for what it is, and kept
+        in place of the last import when it's an app (App.set_custom)."""
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -297,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "message": app_mod.BUSY}
         d = catalog.downloads_dir()
         os.makedirs(d, exist_ok=True)
-        part, dest = os.path.join(d, "Custom.part"), os.path.join(d, "Custom.ipa")
+        part = os.path.join(d, app_mod.CUSTOM_PART)
         self.connection.settimeout(BODY_WAIT)
         received, failure = 0, None
         with open(part, "wb") as f:
@@ -320,12 +335,13 @@ class Handler(BaseHTTPRequestHandler):
         if failure:
             os.remove(part)
             return {"ok": False, "message": failure}
+        # The last import, if still uninstalled, is kept with the downloads
+        # before this one takes its place (set_custom reads the new file
+        # first and only then replaces Custom.ipa).
         app.rescue_custom()
-        os.replace(part, dest)
         try:
-            return {"ok": True, "custom": app.set_custom(dest)}
+            return {"ok": True, "custom": app.set_custom(part)}
         except Exception as e:
-            os.remove(dest)
             return {"ok": False, "message": str(e)}
 
 
@@ -333,12 +349,15 @@ class Web:
     """The page's server at 127.0.0.1:`port`, under `key`."""
 
     every, late = 3, 8      # watch: seconds between checks; a check this late means a-Shell was stopped
+    page_dead, page_grace = 15, 6   # no page heartbeat this long: white; after a stop, this long to answer
 
     def __init__(self, app, port, key, on_quit, bridge=None):
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
         self.bridge = bridge
         self.server = None
         self.stopped = threading.Event()
+        self.page_seen = 0.0    # when the page last asked (it polls state every 0.6–5 s)
+        self.resumed = 0.0      # when watch last found a-Shell had been stopped
 
     def url(self):
         return "http://127.0.0.1:%d/%s/" % (self.port, self.key)
@@ -372,27 +391,45 @@ class Web:
         while not self.stopped.wait(self.every):
             if time.time() - last > self.late:
                 misses = 0          # late by far: a-Shell was stopped; judge from now on
+                self.resumed = time.time()
             answered = self.answers()
             last = time.time()      # after the check: one that hung is not a gap
             if answered:
                 misses = 0
-                continue
-            misses += 1
-            log("web: the page's address didn't answer (%d)" % misses)
-            if misses >= 2:
-                log("web: making the page's listener again")
-                try:
-                    self.server.shutdown()
-                    self.server.server_close()
-                except OSError:
-                    pass
-                for _ in range(20):
+            else:
+                misses += 1
+                log("web: the page's address didn't answer (%d)" % misses)
+                if misses >= 2:
+                    log("web: making the page's listener again")
                     try:
-                        self.start()
-                        break
+                        self.server.shutdown()
+                        self.server.server_close()
                     except OSError:
-                        time.sleep(0.5)
-                misses = 0
+                        pass
+                    for _ in range(20):
+                        try:
+                            self.start()
+                            break
+                        except OSError:
+                            time.sleep(0.5)
+                    misses = 0
+            self._page_alive()
+
+    def _page_alive(self):
+        """The page white after long in the background (iOS killed its web
+        process; a-Shell and siboot live on): its polling stops, and the
+        bridge loads its address again. State and tasks are siboot's, so
+        nothing is lost. A page just back in front polls at once, so after
+        a-Shell was stopped it is given `page_grace` before it is judged;
+        one that never loaded is not judged at all. Trying counts as seen,
+        so a page that stays dead is retried every `page_dead`, not every
+        check."""
+        now = time.time()
+        if not self.page_seen or now - self.page_seen < self.page_dead or now - self.resumed < self.page_grace:
+            return
+        self.page_seen = now
+        if self.bridge is not None and self.bridge.reload_page():
+            log("页面：白屏已自动重载")
 
 
 def _s(r, k):
@@ -474,6 +511,10 @@ def action(app, r, web):
             return task("certs", "正在吊销", lambda x: x.revoke(serial))
         if a == "export_cert":
             return {"ok": True, "file": app.export_certificate(_s(r, "password"))}
+        if a == "import_cert":
+            # A wrong password is answered here, with its popup still open.
+            key = app.open_certificate(_s(r, "data"), _s(r, "password"))
+            return task("certs", "正在导入证书", lambda x: x.import_certificate(key))
         if a == "sidestore_certificate":
             if not app.open_app(sidestore_certificate_link(web)):
                 return {"ok": False, "message": "SideStore 没有打开。它安装了吗？"}
@@ -506,7 +547,7 @@ def action(app, r, web):
                 return task("jit", "为 %s 启用 JIT" % name, lambda x: x.enable_jit_lc(bid, script))
             return task("jit", "为 %s 启用 JIT" % name, lambda x: x.enable_jit(bid, name, script))
         if a == "settings":
-            # Tools › JIT's script per app (state.settings).
+            # Tools › JIT's script per app, Settings' switch and colors (state.settings).
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
             app.keepalive_sync()   # the 后台保活 switch going off stops a hold at once
             return ok
@@ -519,9 +560,11 @@ def action(app, r, web):
         if a == "remove_source":
             app.remove_source(_s(r, "url"))
             return ok
+        if a == "source_history":
+            return {"ok": True, "versions": app.source_history(_s(r, "key"))}
         if a == "source_get":
-            key, index = _s(r, "key"), _index(r, "index") or 0
-            return task("install", "正在从软件源下载", lambda x: x.source_download(key, index))
+            key, url = _s(r, "key"), _s(r, "url")
+            return task("install", "正在从软件源下载", lambda x: x.source_download(key, url))
         if a == "sign_out":
             app.sign_out()
             return ok
@@ -550,7 +593,7 @@ def action(app, r, web):
             if r.get("now") is True:
                 # Check connection: direct first, answered when it's done.
                 return dict(ok=True, **app.check_connection())
-            app.check_network()
+            app.check_network(r.get("backup") is True)
             return ok
         if a == "mobile_note":
             app.mobile.close_note()

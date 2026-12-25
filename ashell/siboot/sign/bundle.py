@@ -154,9 +154,12 @@ def _main_info_name(file_names):
 
 
 class Peek:
-    def __init__(self, name, id, version, extensions, removable):
+    """`minimum_os`: the first iOS the app says it runs on ("" when it doesn't)."""
+
+    def __init__(self, name, id, version, extensions, removable, minimum_os=""):
         self.name, self.id, self.version = name, id, version
         self.extensions, self.removable = extensions, removable
+        self.minimum_os = minimum_os
 
 
 def peek(path):
@@ -174,7 +177,8 @@ def peek(path):
     if not text("CFBundleIdentifier"):
         raise BundleError("应用没有包标识符（Bundle ID）。")
     shown = text("CFBundleDisplayName") or text("CFBundleName") or text("CFBundleExecutable")
-    return Peek(shown, text("CFBundleIdentifier"), text("CFBundleShortVersionString"), extensions, removable)
+    return Peek(shown, text("CFBundleIdentifier"), text("CFBundleShortVersionString"), extensions, removable,
+                text("MinimumOSVersion"))
 
 
 def jit_requests(path):

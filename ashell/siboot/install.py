@@ -55,6 +55,19 @@ class InstallError(Exception):
     pass
 
 
+class TooManyApps(InstallError):
+    """iOS refused a fourth app signed with a free Apple ID."""
+
+    def __init__(self):
+        super().__init__("iOS 同时最多允许 3 个用免费 Apple ID 签名的应用，它拒绝了第 4 个。")
+
+
+def refused(e, message):
+    """What to raise for a PortalError `e`: `message`, which says what Apple
+    refused, or a lost connection as it is, since then it refused nothing."""
+    return e if isinstance(e, portal_mod.Lost) else InstallError(message)
+
+
 def special_of(main, bundles):
     if main.id == "com.rileytestut.AltStore":
         return ALTSTORE
@@ -97,7 +110,7 @@ def certificate(ctx):
         return ctx.portal.certificate(team)
     except portal_mod.PortalError as e:
         if e.code != portal_mod.CERTS_FULL:
-            raise InstallError(str(e))
+            raise refused(e, str(e))
     certs = ctx.portal.certificate_list(team)
     labels = ["撤销 %s%s（…%s）" % (c.name, "，有效期至 %s" % date(c.expires) if c.expires else "", c.serial[-6:])
               for c in certs]
@@ -128,7 +141,7 @@ def shared(ctx):
         try:
             device.result()
         except portal_mod.PortalError as e:
-            raise InstallError("Apple 未能注册%s（%s）。" % (devicekind.this(), e))
+            raise refused(e, "Apple 未能注册%s（%s）。" % (devicekind.this(), e))
         return Shared(cert.result(), app_ids.result())
 
 
@@ -257,7 +270,7 @@ def sign(ctx, sh, ipa_path, build, record):
             if e.code in (9120, 9401) or "maximum" in e.message.lower():
                 raise InstallError("Apple 本周已没有可给 %s 的 App ID（%s）。请等一个 App ID 过期。"
                                    % (main.name, e))
-            raise InstallError("Apple 拒绝了 App ID %s（%s）。" % (main_new, e))
+            raise refused(e, "Apple 拒绝了 App ID %s（%s）。" % (main_new, e))
         log("install: 新建 App ID %s" % app_id.identifier)
         sh.app_ids.append(app_id)
 
@@ -268,8 +281,8 @@ def sign(ctx, sh, ipa_path, build, record):
             ctx.portal.add_capability(team, app_id, INCREASED_MEMORY)
             log("install: 已为 %s 开启增加内存上限" % app_id.identifier)
         except portal_mod.PortalError as e:
-            if memory == REQUIRED:
-                raise InstallError("Apple 拒绝开启增加内存上限，而 %s 需要它（%s）。" % (main.name, e))
+            if memory == REQUIRED or isinstance(e, portal_mod.Lost):
+                raise refused(e, "Apple 拒绝开启增加内存上限，而 %s 需要它（%s）。" % (main.name, e))
             log("install: 未开启增加内存上限：%s" % e)
     group = None if madeira else (
         "group.com.SideStore.SideStore.%s" % team if special == SIDESTORE_LC else "group.%s" % main_new)
@@ -282,13 +295,15 @@ def sign(ctx, sh, ipa_path, build, record):
                 grouped = ctx.portal.assign_group(team, app_id, group_id)
             else:
                 log("install: 团队不允许使用应用组")
+        except portal_mod.Lost:
+            raise           # not without its group, for a connection that dropped
         except portal_mod.PortalError as e:
             log("install: 应用组 %s：%s" % (group, e))
     ctx.status("正在获取 %s 的描述文件" % main.name)
     try:
         profile = ctx.portal.profile(team, app_id)
     except portal_mod.PortalError as e:
-        raise InstallError("Apple 未能为 %s 签发描述文件（%s）。" % (main.name, e))
+        raise refused(e, "Apple 未能为 %s 签发描述文件（%s）。" % (main.name, e))
     p = bundle.profile_plist(profile)
     expires = _unix(p.get("ExpirationDate"))
     entitlements = p.get("Entitlements")
@@ -340,10 +355,14 @@ def sign(ctx, sh, ipa_path, build, record):
     ctx.status("正在签名")
     started = time.monotonic()
     out = signed_path()
-    packing = bundle.sign(ipa, plan, out,
-                          lambda n, t: ctx.progress("正在签名第 %d 个，共 %d 个" % (n, t), n * 100 // max(t, 1)))
-    ctx.status("正在打包应用")
-    size = ipa.write(packing)
+    try:
+        packing = bundle.sign(ipa, plan, out,
+                              lambda n, t: ctx.progress("正在签名第 %d 个，共 %d 个" % (n, t), n * 100 // max(t, 1)))
+        ctx.status("正在打包应用")
+        size = ipa.write(packing)
+    except BaseException:
+        discard_signed()
+        raise
     log("install: 签名并打包用时 %.1f 秒（%.1f MB%s）" % (time.monotonic() - started, size / 1e6,
                                                              "，含增加内存上限" if increased_memory else ""))
     framework = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
@@ -356,8 +375,17 @@ def sign(ctx, sh, ipa_path, build, record):
 
 def signed_path():
     """Where a task's signed IPA is written (one task at a time), removed once
-    it's installed."""
+    it's installed, or once it won't be (`discard_signed`)."""
     return state.path("signed.ipa")
+
+
+def discard_signed():
+    """Removes the signed copy of an install that stopped before iOS had it:
+    it's as big as the app."""
+    try:
+        os.remove(signed_path())
+    except OSError:
+        pass
 
 
 def install(session, prepared, status):
@@ -373,7 +401,7 @@ def install(session, prepared, status):
     except (services.ServiceError, OSError, Exception) as e:
         m = str(e).lower()
         if "maximum number of installed apps" in m or "maximum number of apps for free" in m:
-            raise InstallError("免费 Apple 账户同时最多只能有 3 个应用。请删掉一个再重试。")
+            raise TooManyApps()
         if "applicationverificationfailed" in m:
             raise InstallError("iOS 拒绝了这个应用的签名（%s）。请重试。" % e)
         raise InstallError("iOS 未能安装这个应用（%s）。" % e)
@@ -439,6 +467,69 @@ def now():
     return int(time.time())
 
 
+def _app_id_of(profile):
+    """A profile's App ID without its team in front."""
+    v = (profile.get("Entitlements") or {}).get("application-identifier")
+    return v.split(".", 1)[1] if isinstance(v, str) and "." in v else ""
+
+
+def profiles_on(session):
+    """The profiles on the iPhone, read; one that can't be is left out."""
+    out = []
+    for p in services.profiles(session):
+        try:
+            out.append(bundle.profile_plist(p))
+        except bundle.BundleError as e:
+            log("install: 有个描述文件没能读取（%s）" % e)
+    return out
+
+
+def current_profile(session, bundle_id):
+    """The profile an installed app runs under: its App ID's, the one that
+    lasts longest when the iPhone keeps several. None when there's none, or
+    the iPhone doesn't say."""
+    try:
+        kept = profiles_on(session)
+    except Exception as e:
+        log("refresh: 没能读取设备上的描述文件（%s）" % e)
+        return None
+    return max((p for p in kept if _app_id_of(p) == bundle_id), key=lambda p: _unix(p.get("ExpirationDate")),
+               default=None)
+
+
+def _grants(new, old):
+    """Whether an entitlement's value in a new profile covers the old one's:
+    the same, or a list with everything the old one had."""
+    if isinstance(old, list) and isinstance(new, list):
+        return all(v in new for v in old)
+    return new == old
+
+
+def replacement_problem(old, new, bundle_id, udid, at):
+    """Why the profile `new` Apple just issued can't stand in for `old`, the
+    one the app runs under (None: not known), or None when it can: the app
+    would be refused, or stop opening days later. SideInstaller 2.7.0's
+    checks (ProfileRefresh.replacementProblem); an app they turn away is
+    signed and installed again. Two are left out: siboot knows which
+    certificate the app is signed with, so another one gone from the team
+    changes nothing, and for a profile that lasts no longer, signing again
+    would only get the same one."""
+    if _app_id_of(new) != bundle_id:
+        return "新描述文件是另一个 App ID 的"
+    if _unix(new.get("ExpirationDate")) <= at:
+        return "新描述文件已经过期了"
+    listed = [d.lower() for d in new.get("ProvisionedDevices") or [] if isinstance(d, str)]
+    if udid and new.get("ProvisionsAllDevices") is not True and udid.lower() not in listed:
+        return "新描述文件里没有列出这台设备"
+    if old is None:
+        return None
+    granted = new.get("Entitlements") or {}
+    for key, value in (old.get("Entitlements") or {}).items():
+        if key not in granted or not _grants(granted[key], value):
+            return "新描述文件给的 %s 不如当前这个" % key
+    return None
+
+
 def refresh_profile(ctx, session, sh, entry):
     """The quick refresh AltStore and SideStore do: an app signed with the
     certificate siboot still signs with only needs a new profile for its App
@@ -452,10 +543,13 @@ def refresh_profile(ctx, session, sh, entry):
     try:
         profile = ctx.portal.profile(ctx.team.id, app_id)
     except portal_mod.PortalError as e:
-        raise InstallError(str(e))
+        raise refused(e, str(e))
     p = bundle.profile_plist(profile)
     if not any(c == sh.cert.der for c in p.get("DeveloperCertificates") or []):
         raise InstallError("新描述文件里没有列出它的证书")
+    problem = replacement_problem(current_profile(session, entry.bundle_id), p, entry.bundle_id, ctx.udid, now())
+    if problem:
+        raise InstallError(problem)
     try:
         services.install_profile(session, profile)
     except services.ServiceError as e:

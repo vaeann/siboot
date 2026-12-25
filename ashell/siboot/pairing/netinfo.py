@@ -1,8 +1,10 @@
 """What this device's network looks like from inside a-Shell: its interfaces
 and addresses (from `ifconfig`, which a-Shell has, or sockets), the Wi-Fi
-IPv4 address the announcement's A record needs, the loopback's tunnel
-(WireGuard or LocalDevVPN), and whether Wi-Fi or mobile data is on
-(`links`)."""
+address the pairing's announcement names, the loopback's tunnel (WireGuard
+or LocalDevVPN), the addresses this device reaches itself at with no VPN
+(`direct_sources_of`, `direct_addresses`), whether Wi-Fi or mobile data is
+on (`links`), and asking iOS for Local Network access
+(`ask_local_network`)."""
 
 import re
 import socket
@@ -79,6 +81,17 @@ def _link_local(addr):
     return addr.startswith("169.254.") or addr.startswith("127.")
 
 
+def routable6(addr):
+    """Whether `addr` is an IPv6 address a network hands out: global unicast
+    (2000::/3) or unique local (fc00::/7). Not a link-local one, which needs
+    no network."""
+    try:
+        first = socket.inet_pton(socket.AF_INET6, addr.split("%")[0])[0]
+    except (OSError, ValueError):
+        return False
+    return first & 0xE0 == 0x20 or first & 0xFE == 0xFC
+
+
 def _broadcast(addr, mask):
     try:
         a = int.from_bytes(socket.inet_aton(addr), "big")
@@ -126,15 +139,24 @@ def _lan(ifaces, route=None):
         next((f for f in found if f[0]["name"] == "en0"), None) or (found[0] if found else None)
 
 
+def _lan6(ifaces):
+    """en0's IPv6 addresses the network handed out (`routable6`), for a Wi-Fi
+    that gives no IPv4 one: some carriers' home internet and some offices run
+    IPv6 alone (NAT64). Only en0's: iOS puts IPv6 addresses of its own on
+    other `en` interfaces."""
+    return [a.split("%")[0] for i in ifaces if i["name"] == "en0" for a in i["inet6"] if routable6(a)]
+
+
 def discover():
     """A dict: interfaces, inets [(iface, addr)] and inet6s [(iface, addr)] of
     every address this device has, wifi {iface, addr, mask, broadcast,
-    ifindex} (`_lan`), vpn {iface, addr, peer} (the loopback), v6 (the Wi-Fi
+    ifindex} (`_lan`), wifi6 {iface, addrs, ifindex} when the Wi-Fi gave only
+    IPv6 (`_lan6`), vpn {iface, addr, peer} (the loopback), v6 (the Wi-Fi
     interface's link-local address), how it was found."""
     text, how = run_ifconfig()
     ifaces = parse_ifconfig(text) if text else []
-    info = {"how": how, "interfaces": ifaces, "wifi": None, "vpn": None, "v6": None, "route": route_address(),
-            "inets": [], "inet6s": []}
+    info = {"how": how, "interfaces": ifaces, "wifi": None, "wifi6": None, "vpn": None, "v6": None,
+            "route": route_address(), "inets": [], "inet6s": []}
     for i in ifaces:
         for e in i["inet"]:
             if not e["addr"].startswith("127."):
@@ -155,11 +177,16 @@ def discover():
         info["wifi"] = {"iface": "?", "addr": info["route"], "mask": "255.255.255.0",
                         "broadcast": _broadcast(info["route"], "255.255.255.0")}
         info["how"] += " + route"
-    if info["wifi"]:
-        try:
-            info["wifi"]["ifindex"] = socket.if_nametoindex(info["wifi"]["iface"])
-        except (OSError, ValueError, AttributeError):
-            info["wifi"]["ifindex"] = 0
+    if not lan and _lan6(ifaces):
+        info["wifi6"] = {"iface": "en0", "addrs": _lan6(ifaces)}
+        info["v6"] = next((a.split("%")[0] for i in ifaces if i["name"] == "en0" for a in i["inet6"]
+                           if a.lower().startswith("fe80")), None)
+    for wifi in (info["wifi"], info["wifi6"]):
+        if wifi:
+            try:
+                wifi["ifindex"] = socket.if_nametoindex(wifi["iface"])
+            except (OSError, ValueError, AttributeError):
+                wifi["ifindex"] = 0
     return info
 
 
@@ -179,11 +206,12 @@ def discover_vpn():
 
 
 class Links:
-    """Wi-Fi and mobile data now, as SideInstaller's `NetworkStatus.Links`
-    reads them. `known` is False when `ifconfig` gave nothing to read."""
+    """Wi-Fi, mobile data and Personal Hotspot now, the first two as
+    SideInstaller's `NetworkStatus.Links` reads them. `known` is False when
+    `ifconfig` gave nothing to read."""
 
-    def __init__(self, wifi, mobile, known=True):
-        self.wifi, self.mobile, self.known = wifi, mobile, known
+    def __init__(self, wifi, mobile, known=True, hotspot=False):
+        self.wifi, self.mobile, self.known, self.hotspot = wifi, mobile, known, hotspot
 
     @property
     def mobile_only(self):
@@ -202,12 +230,14 @@ class Links:
     def summary(self):
         if not self.known:
             return "ifconfig 未返回任何信息"
-        return "Wi-Fi %s，移动数据 %s" % ("开" if self.wifi else "关", "开" if self.mobile else "关")
+        return "Wi-Fi %s，移动数据 %s%s" % ("开" if self.wifi else "关", "开" if self.mobile else "关",
+                                            "，个人热点开" if self.hotspot else "")
 
 
 def links_of(text):
     """Links from `ifconfig`'s output. Wi-Fi is what `_lan` finds: an `en`
-    interface with an IPv4 address that isn't link-local, en0 or not. Mobile
+    interface with an IPv4 address that isn't link-local, en0 or not; or en0
+    with only an IPv6 address the network handed out (`_lan6`). Mobile
     data is a pdp_ip interface that is up with an IPv4 address, or an IPv6
     one that isn't link-local (an IPv6-only carrier gives it no IPv4). Up,
     not running too, as SideInstaller asks: iOS's ifconfig commonly shows
@@ -215,13 +245,14 @@ def links_of(text):
     if not text.strip():
         return Links(False, False, known=False)
     ifaces = parse_ifconfig(text)
-    wifi = _lan(ifaces) is not None
+    wifi = _lan(ifaces) is not None or bool(_lan6(ifaces))
+    hotspot = any(name.startswith("bridge") for name, _ in direct_of(text))
     mobile = False
     for i in ifaces:
         if i["name"].startswith("pdp_ip") and "UP" in i["flags"]:
             if i["inet"] or any(not a.lower().startswith("fe80") for a in i["inet6"]):
                 mobile = True
-    return Links(wifi, mobile)
+    return Links(wifi, mobile, hotspot=hotspot)
 
 
 def links():
@@ -252,3 +283,61 @@ def direct_state():
     direct attempt (app.py `_dial_direct`) decides on."""
     text = run_ifconfig()[0]
     return links_of(text), direct_sources_of(text, route_address())
+
+
+def direct_of(text):
+    """Every address on a network of this device's own, from `ifconfig`'s
+    output: [(interface, address)], Wi-Fi's first (en0, then any other
+    `en`), then Personal Hotspot's (`bridge100`, 172.20.10.1: there as soon
+    as it's on, with nobody joined). No others: lockdownd turns down a
+    source that isn't on a network of this device's own, as mobile data
+    (`pdp_ip`), a VPN (`utun`) and link-local addresses aren't. A direct
+    connection is sourced from `direct_sources_of`'s narrower list (Ann's,
+    proven on a device); this wider one only says whether the hotspot is
+    on (`links_of`)."""
+    found = [(i["name"], e["addr"]) for i in parse_ifconfig(text) if re.fullmatch(r"(en|bridge)\d+", i["name"])
+             for e in i["inet"] if not _link_local(e["addr"])]
+    return sorted(found, key=lambda f: 0 if f[0] == "en0" else 1 if f[0].startswith("en") else 2)
+
+
+def direct_addresses():
+    """`direct_sources_of` now; the address the system sends from when
+    `ifconfig` gives nothing."""
+    text = run_ifconfig()[0]
+    if text.strip():
+        return direct_sources_of(text, route_address())
+    route = route_address()
+    return [("?", route)] if route and not route.startswith("10.7.") else []
+
+
+def ask_local_network():
+    """One mDNS question to this device's own address on Wi-Fi or Personal
+    Hotspot. iOS lets a-Shell use the local network, itself included, only
+    once the user allowed it, and asks that at the first try, while a-Shell
+    is in front. Whether it was let out; None with no network to ask on."""
+    from ..log import line as log
+    from . import mdns
+    ways = direct_addresses()
+    if ways:
+        family, to = socket.AF_INET, (ways[0][1], mdns.PORT)
+    else:
+        # A Wi-Fi that runs IPv6 alone: this device's link-local address on it.
+        info = discover()
+        if not info["wifi6"] or not info["v6"] or not info["wifi6"]["ifindex"]:
+            return None
+        family, to = socket.AF_INET6, (info["v6"], mdns.PORT, 0, info["wifi6"]["ifindex"])
+    question = mdns.header(0, flags=0, questions=1) + mdns.name("_remotepairing._tcp.local") + b"\x00\x0c\x00\x01"
+    s = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        s.sendto(question, to)
+        return True
+    except OSError as e:
+        log("network: no Local Network access yet (%s)" % e)
+        return False
+    finally:
+        s.close()
+
+
+def network_name(iface):
+    """What the user calls the network on `iface`."""
+    return "个人热点" if iface.startswith("bridge") else "Wi-Fi"

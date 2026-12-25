@@ -56,6 +56,25 @@ def tls_context():
         return _CTX
 
 
+# The download each thread is reading (thread id -> its socket), for `hang_up`.
+_reading = {}
+
+
+def hang_up(thread):
+    """Ends the download `thread` is reading, at once: one whose server went
+    quiet would hold it, and siboot with it, until its time limit. Only what
+    says it may be (`Response.stoppable`): an answer of Apple's can be the
+    only copy of what it just made."""
+    sock = _reading.get(thread)
+    if sock is None:
+        return
+    try:
+        # The plain socket's: a TLS socket's own would take the TLS object from the thread reading it.
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def cause(e):
     """What went wrong, in words."""
     if isinstance(e, HttpError):
@@ -113,8 +132,9 @@ class Headers:
 
 
 class Response:
-    def __init__(self, raw, conn, url, release):
+    def __init__(self, raw, conn, url, release, sock=None):
         self.raw = raw
+        self._sock, self._reader = sock, None
         self.status = raw.status
         self.url = url
         self.headers = Headers(raw.getheaders())
@@ -174,8 +194,19 @@ class Response:
         except ValueError as e:
             raise HttpError("回复不是 JSON（%s）" % e) from e
 
+    def stoppable(self):
+        """A download, which `hang_up` may end from here on."""
+        if self._conn is not None and self._sock is not None:
+            self._reader = threading.get_ident()
+            _reading[self._reader] = self._sock
+
     def close(self, keep=False):
+        if self._reader is not None:
+            _reading.pop(self._reader, None)
+            self._reader = None
         if self._conn is not None:
+            if not self._done:
+                self.raw.close()        # it may hold the socket by itself (Connection: close)
             self._release(self._conn, keep and self._done)
             self._conn = None
 
@@ -286,6 +317,7 @@ class Client:
                 if body is not None or method in ("POST", "PUT", "PATCH"):
                     conn.putheader("Content-Length", str(len(body or b"")))
                 conn.endheaders(body)
+                sock = conn.sock
                 raw = conn.getresponse()
             except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError) as e:
                 conn.close()
@@ -295,7 +327,7 @@ class Client:
             except Exception as e:
                 conn.close()
                 raise HttpError(cause(e), isinstance(e, (socket.timeout, TimeoutError))) from e
-            return Response(raw, conn, url, self._release_to(key))
+            return Response(raw, conn, url, self._release_to(key), sock)
         raise HttpError("没有回应")
 
     def get(self, url, **kw):
@@ -325,7 +357,7 @@ class WebSocket:
         while len(self.buf) < n:
             data = self.sock.recv(65536)
             if not data:
-                raise HttpError("the WebSocket closed")
+                raise HttpError("WebSocket 已关闭")
             self.buf += data
         out = bytes(self.buf[:n])
         del self.buf[:n]
@@ -379,7 +411,7 @@ class WebSocket:
                         return message.decode("utf-8", "replace")
                     message, kind = bytearray(), None
         except (socket.timeout, TimeoutError) as e:
-            raise HttpError("the WebSocket did not answer in time", True) from e
+            raise HttpError("WebSocket 没有及时回应", True) from e
         except OSError as e:
             raise HttpError(cause(e)) from e
 
@@ -407,10 +439,10 @@ def websocket(url, timeout=30.0):
             while b"\r\n\r\n" not in reply:
                 data = raw.recv(4096)
                 if not data:
-                    raise HttpError("the proxy closed the connection")
+                    raise HttpError("代理关闭了连接")
                 reply += data
             if b" 200" not in reply.split(b"\r\n", 1)[0]:
-                raise HttpError("the proxy refused: %s" % reply.split(b"\r\n", 1)[0].decode("latin-1"))
+                raise HttpError("代理拒绝了连接：%s" % reply.split(b"\r\n", 1)[0].decode("latin-1"))
         else:
             raw = socket.create_connection((u.hostname, port), timeout=timeout)
         sock = tls_context().wrap_socket(raw, server_hostname=u.hostname) if secure else raw
@@ -423,7 +455,7 @@ def websocket(url, timeout=30.0):
         while b"\r\n\r\n" not in head:
             data = sock.recv(4096)
             if not data:
-                raise HttpError("the server closed the WebSocket before answering")
+                raise HttpError("服务器在回应前关闭了 WebSocket")
             head += data
     except HttpError:
         raise

@@ -116,8 +116,8 @@ class Announcer:
         os.makedirs(self.dir, exist_ok=True)
         self.sweep()
         net = ways.Net(self.info or netinfo.discover())
-        if not net.ip:
-            self.error = "没有 Wi-Fi IPv4 地址：请加入 Wi-Fi"
+        if not net.joined:
+            self.error = "没有 Wi-Fi 地址：请加入 Wi-Fi"
             self._set("failed", self.error)
             return False
         self.ways = self._open_ways(net)
@@ -128,10 +128,10 @@ class Announcer:
         self.identity = identity.HostIdentity.generate()
         self.listener = listen()
         self.label = "siboot-%s.local" % self.identity.identifier.lower().replace("-", "")[:8]
-        self._announcement(net.ip, self.listener.getsockname()[1])
+        self._announcement(net, self.listener.getsockname()[1])
         self.started = self.fast_since = time.time()
-        self.log("announcing “%s” on port %d through %s; A %s, TTL %d s" % (
-            self.name, self.ann.port, ", ".join(w.id for w in self.ways), net.ip, self.ttl))
+        self.log("announcing “%s” on port %d through %s; %s, TTL %d s" % (
+            self.name, self.ann.port, ", ".join(w.id for w in self.ways), net.described(), self.ttl))
         self._set("announcing")
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
@@ -140,7 +140,7 @@ class Announcer:
 
     def _open_ways(self, net):
         opened = []
-        for wid in self.way_ids:
+        for wid in net.ways(self.way_ids):
             w = ways.Way(net, wid)
             try:
                 w.open()
@@ -149,9 +149,9 @@ class Announcer:
                 self.log("way %s not used: %s" % (wid, ways.err_text(e) if isinstance(e, OSError) else e))
         return opened
 
-    def _announcement(self, ip, port):
-        self.ann = mdns.Announcement(SERVICE, self.identity.identifier, self.label, [ip], port,
-                                     self.identity.txt(self.name))
+    def _announcement(self, net, port):
+        self.ann = mdns.Announcement(SERVICE, self.identity.identifier, self.label, [net.ip] if net.ip else [], port,
+                                     self.identity.txt(self.name), [] if net.ip else net.v6_global)
         self._remember()
 
     # -- the loop ---------------------------------------------------------------------
@@ -198,7 +198,7 @@ class Announcer:
                 if got is None:
                     continue
                 conn, addr = got
-                self.log("the device connected from %s" % addr[0])
+                self.log("the device connected from %s" % ways.for_log(addr))
                 self._set("connected")
                 threading.Thread(target=self._session, args=(conn,), daemon=True).start()
         finally:
@@ -229,9 +229,9 @@ class Announcer:
         port while it's free, announced every second again. False when it
         can't be yet (no Wi-Fi): tried again 3 s later."""
         net = ways.Net(self.info or netinfo.discover())
-        fresh = self._open_ways(net) if net.ip else []
+        fresh = self._open_ways(net) if net.joined else []
         if not fresh:
-            self.log("can't announce again yet: %s" % ("no way opens" if net.ip else "no Wi-Fi IPv4 address"))
+            self.log("can't announce again yet: %s" % ("no way opens" if net.joined else "no Wi-Fi address"))
             return False
         for w in self.ways:
             w.close()
@@ -246,10 +246,10 @@ class Announcer:
         except OSError as e:
             self.log("can't listen again yet: %s" % e)
             return False
-        self._announcement(net.ip, self.listener.getsockname()[1])
+        self._announcement(net, self.listener.getsockname()[1])
         self.fast_since = time.time()
-        self.log("announcing again on port %d through %s; A %s" % (
-            self.ann.port, ", ".join(w.id for w in self.ways), net.ip))
+        self.log("announcing again on port %d through %s; %s" % (
+            self.ann.port, ", ".join(w.id for w in self.ways), net.described()))
         return True
 
     def _issue(self):
@@ -337,7 +337,8 @@ class Announcer:
         try:
             with open(self._live(), "w") as f:
                 json.dump({"service": a.service, "instance": a.instance, "host": a.host, "addresses": a.addresses,
-                           "port": a.port, "txt": a.txt, "ways": [w.id for w in self.ways]}, f)
+                           "addresses6": a.addresses6, "port": a.port, "txt": a.txt,
+                           "ways": [w.id for w in self.ways]}, f)
         except OSError:
             pass
 
@@ -356,7 +357,7 @@ class Announcer:
         except (OSError, ValueError):
             return
         a = mdns.Announcement(r["service"], r["instance"], r["host"], r["addresses"], r["port"],
-                              [tuple(kv) for kv in r["txt"]])
+                              [tuple(kv) for kv in r["txt"]], r.get("addresses6") or [])
         net = ways.Net(self.info or netinfo.discover())
         for wid in dict.fromkeys(r.get("ways", []) + list(ways.WAYS)):
             w = ways.Way(net, wid)

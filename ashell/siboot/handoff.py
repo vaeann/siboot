@@ -36,6 +36,7 @@ import plistlib
 import zipfile
 
 from . import catalog
+from .apple import anisette
 from .device import services
 from .pairing import flow
 from .log import line as log
@@ -46,10 +47,9 @@ from .log import line as log
 SIDESTORE_SERVER = "https://new.ani.sidestore.io"
 SIDESTORE_CLIENT_INFO = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
 SIDESTORE_USER_AGENT = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
-# Anisette hosts SideStore keeps when they're picked already: macOS-library
-# servers, and lillq's pool.
-KEPT_HOSTS = ("new.ani.sidestore.io", "mac-ani.jkcoxson.com", "ani.iloader.app", "ani3.stikstore.app",
-              "ani2.iloader.app", "ani.jkcoxson.com", "anisette.lillq.me")
+# Anisette hosts SideStore keeps when they're picked already: the ones on
+# Apple's macOS library (lillq's pool isn't any more: it's offline).
+KEPT_HOSTS = tuple(catalog.host_of(s) for s in anisette.MAC + anisette.NEWER_MAC)
 # Found only in SideStore binaries whose account importer asks for a
 # password, which would re-ask on every launch for a plain file.
 PROMPTING_IMPORTER = b"acctFileChecksum"
@@ -478,6 +478,11 @@ def match_targets(apps):
             if hit and not any(b == bid for _, b, _ in out):
                 out.append((target, bid, shown))
     return out
+
+
+def copies(shown, found):
+    """How many of `match_targets`' apps go by the name `shown`."""
+    return sum(1 for _, _, name in found if name == shown)
 
 
 def write_into(session, target, bundle_id, record):
