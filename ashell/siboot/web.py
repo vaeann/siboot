@@ -423,7 +423,7 @@ def action(app, r, web):
     """What a tap on the page asks for. Long work runs as a task, and the page
     follows it in the state."""
     a = _s(r, "action")
-    if a not in ("answer", "check", "bridge_bar"):
+    if a not in ("answer", "check", "bridge_bar", "pip_log"):
         log("page: %s" % a)
     ok = {"ok": True}
     # `auto`: the page's own load as a tool's page opens, not a tap.
@@ -586,6 +586,10 @@ def action(app, r, web):
             log("loopback: %s saved for WireGuard" % os.path.basename(path))
             return {"ok": True, "message": "已保存到「文件」：%s › %s › siboot › %s"
                                            % (devicekind.mine(), ashell.app_name(), os.path.basename(path))}
+        if a == "pip_log":
+            # The task strip's float result, from the page (armTaskPip).
+            log("横条：%s" % ("已浮出" if r.get("shown") is True else "被拒"))
+            return ok
         if a == "bridge_bar":
             # The page's size changed: SwiftUI may have shown the navigator
             # bar again over a-Shell's browser (bridge.py's fallback).
