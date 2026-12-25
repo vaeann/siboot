@@ -2,9 +2,7 @@
 and addresses (from `ifconfig`, which a-Shell has, or sockets), the Wi-Fi
 address the pairing's announcement names, the loopback's tunnel (WireGuard
 or LocalDevVPN), the addresses this device reaches itself at with no VPN
-(`direct_sources_of`, `direct_addresses`), whether Wi-Fi or mobile data is
-on (`links`), and asking iOS for Local Network access
-(`ask_local_network`)."""
+(`direct_sources_of`), and whether Wi-Fi or mobile data is on (`links`)."""
 
 import re
 import socket
@@ -299,43 +297,6 @@ def direct_of(text):
              for e in i["inet"] if not _link_local(e["addr"])]
     return sorted(found, key=lambda f: 0 if f[0] == "en0" else 1 if f[0].startswith("en") else 2)
 
-
-def direct_addresses():
-    """`direct_sources_of` now; the address the system sends from when
-    `ifconfig` gives nothing."""
-    text = run_ifconfig()[0]
-    if text.strip():
-        return direct_sources_of(text, route_address())
-    route = route_address()
-    return [("?", route)] if route and not route.startswith("10.7.") else []
-
-
-def ask_local_network():
-    """One mDNS question to this device's own address on Wi-Fi or Personal
-    Hotspot. iOS lets a-Shell use the local network, itself included, only
-    once the user allowed it, and asks that at the first try, while a-Shell
-    is in front. Whether it was let out; None with no network to ask on."""
-    from ..log import line as log
-    from . import mdns
-    ways = direct_addresses()
-    if ways:
-        family, to = socket.AF_INET, (ways[0][1], mdns.PORT)
-    else:
-        # A Wi-Fi that runs IPv6 alone: this device's link-local address on it.
-        info = discover()
-        if not info["wifi6"] or not info["v6"] or not info["wifi6"]["ifindex"]:
-            return None
-        family, to = socket.AF_INET6, (info["v6"], mdns.PORT, 0, info["wifi6"]["ifindex"])
-    question = mdns.header(0, flags=0, questions=1) + mdns.name("_remotepairing._tcp.local") + b"\x00\x0c\x00\x01"
-    s = socket.socket(family, socket.SOCK_DGRAM)
-    try:
-        s.sendto(question, to)
-        return True
-    except OSError as e:
-        log("network: no Local Network access yet (%s)" % e)
-        return False
-    finally:
-        s.close()
 
 
 def network_name(iface):

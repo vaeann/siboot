@@ -910,7 +910,7 @@ class App:
         log("设备：尝试免回环直连（源地址 %s %s）" % source)
         try:
             return _bounded(lambda: session_mod.Session(record, session_mod.lockdown_endpoint(source)),
-                            10, "直连 lockdownd 没有应答")
+                            60, "直连 lockdownd 没有应答")
         except session_mod.OpenError as e:
             log("设备：免回环直连没打开（%s %s：%s）；退回回环路线" % (source[0], source[1], e))
             return None
@@ -2171,9 +2171,6 @@ class App:
         log("配对：已导入 %s（%d 字节，%s 记录%s%s）" % (
             record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
             "，UDID %s" % k.udid if k.udid else ""))
-        # An imported file skips the pairing that has iOS ask for the local network,
-        # which it blocks a connection to this device's own address without.
-        threading.Thread(target=netinfo.ask_local_network, daemon=True, name="local-network").start()
         self.check_network()
         return "已导入 %s。%s" % (record.imported, (
             "siboot V 从现在起用它免回环直连：通过 Wi-Fi 或个人热点。" if k.lockdown else

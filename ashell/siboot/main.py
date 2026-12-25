@@ -128,32 +128,44 @@ def first_start():
 
 
 def local_network_first():
-    """Before the page opens, while a-Shell is in front: iOS lets it use the
-    local network only once the user allowed it, and asks that at the first
-    try. Pairing announces siboot there, and a pairing file that needs no VPN
-    connects to this iPhone's own address on it, which iOS blocks without a
-    word. So one mDNS question to that address makes iOS ask now; refused,
-    the window says where to allow it and waits for Return (BariStore's
-    way). Not for a pairing that goes through the loopback: it's done, and
-    needs nothing else there."""
+    """Before the first pairing: pairing announces siboot on the local
+    network, which iOS lets a-Shell do only once the user allowed it, and
+    asks that only while a-Shell is in front. So, unpaired and on Wi-Fi, one
+    mDNS question to this iPhone's own Wi-Fi address makes iOS ask now;
+    refused, the window says where to allow it and waits for Return
+    (BariStore's way)."""
     from .pairing import flow, netinfo
-    record = flow.load_record()
-    if record is not None and not flow.opens_directly(record):
+    if flow.load_record() is not None:
         return
-    if netinfo.ask_local_network() is not False:
+    wifi = (netinfo.discover().get("wifi") or {}).get("addr")
+    if not wifi:
+        return
+    if _ask_local_network(wifi):
         return
     say(style(BOLD + ";" + CYAN, "本地网络"))
-    lines("%s需要本地网络权限：点「允许」，或到「设置 › 隐私与安全性 › 本地网络」里打开。"
-          % ("配对" if record is None else "连接这台 iPhone"))
+    lines("配对需要本地网络权限：点「允许」，或到「设置 › 隐私与安全性 › 本地网络」里打开。")
     say()
     say(style(BOLD, "然后按回车键。"))
     read_line()
-    if netinfo.ask_local_network() is not False:
-        log("本地网络：已允许")
+    if _ask_local_network(wifi):
+        log("配对：本地网络已允许")
     else:
-        say(style(RED, "! 还是没开：%s没法进行。" % ("配对" if record is None else "连接")))
+        say(style(RED, "! 还是没开：配对没法进行。"))
     say()
 
+
+def _ask_local_network(addr):
+    from .pairing import mdns
+    question = mdns.header(0, flags=0, questions=1) + mdns.name("_remotepairing._tcp.local") + b"\x00\x0c\x00\x01"
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.sendto(question, (addr, mdns.PORT))
+        return True
+    except OSError as e:
+        log("配对：尚无本地网络访问权限（%s）" % e)
+        return False
+    finally:
+        s.close()
 
 class Running:
     """Where siboot answers: "<port> <key>" in ~/Documents/.siboot/running,
