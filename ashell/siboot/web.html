@@ -414,7 +414,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 <div id="sheet"></div>
 <div id="overlay" role="dialog" aria-modal="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="pipwrap" aria-hidden="true"><canvas id="pipcv" width="640" height="352"></canvas><video id="pipvid" muted playsinline webkit-playsinline autopictureinpicture></video><canvas id="stripcv" width="800" height="220"></canvas><video id="stripvid" muted playsinline webkit-playsinline autopictureinpicture></video></div>
+<div id="pipwrap" aria-hidden="true"><canvas id="pipcv" width="640" height="352"></canvas><video id="pipvid" muted playsinline webkit-playsinline autopictureinpicture></video></div>
 <script>
 (() => {
 'use strict';
@@ -838,7 +838,6 @@ async function poll() {
 function pollSoon() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 80); }
 
 async function act(action, args, quiet) {
-  armTaskPip(action);
   actions++;
   acting++;
   try {
@@ -917,8 +916,7 @@ async function copyText(text) {
 // ------------------------------------------------------- Picture in Picture
 // iOS stops a-Shell when it isn't in front unless it plays something. Two
 // things wait behind another app: pairing (Settings) and SideStore's
-// certificate (SideStore, then Safari); a busy task's strip floats the same
-// way. Their tap starts a Picture in
+// certificate (SideStore, then Safari). Their tap starts a Picture in
 // Picture of this canvas: it keeps a-Shell running and shows how it goes,
 // the pairing code above all (a-Shell posts no notifications). a-Shell's
 // browser plays video only full screen on an iPhone (no
@@ -926,18 +924,8 @@ async function copyText(text) {
 // paused video first, then it plays, inside it: both only in the tap, never
 // a play() outside one (BariStore, device-proven).
 const pipCv = document.getElementById('pipcv'), pipCtx = pipCv.getContext('2d'), pipVid = document.getElementById('pipvid');
-// The task strip has its own canvas+video, 800×220 from the start: resizing
-// the pairing canvas and re-attaching its stream inside the tap left the new
-// stream frameless when Picture in Picture was asked for, and iOS refused
-// it (device log 横条：被拒). This stream is attached at load and kept drawn,
-// so the tap only asks and plays, exactly like pairing.
-const stripCv = document.getElementById('stripcv'), stripCtx = stripCv.getContext('2d'), stripVid = document.getElementById('stripvid');
-const pipVideo = () => pipWanted === 'task' ? stripVid : pipVid;
 let pipWanted = '', pipSince = 0, pipWentHidden = false, pipShown = false, pipSeen = false;
-let pipFinalAt = 0, pipClosed = false;   // task strip: when it showed done/failed; the user closed it by hand
-let pipLogged = false;   // task strip: its float result is in the log already
 pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not played
-stripVid.srcObject = stripCv.captureStream(8);    // the strip's, likewise
 const pipLogo = new Image();
 pipLogo.src = 'assets/SibootLogo.png?v=5';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
@@ -982,54 +970,8 @@ function pipWrap(text, width, max) {
   return out;
 }
 
-/** A task's strip: logo, status, percent, progress bar (preview 画中画横条实际状态). */
-function pipStrip() {
-  const c = stripCtx, W = stripCv.width, H = stripCv.height, t = pipTheme();
-  const run = S && S.run, task = S && S.task;
-  const live = run && run.running ? run : task && task.running ? task : null;
-  const done = !live && ((run && run.done) || (task && task.result));
-  const error = !live && !done && ((run && run.error && !cancelled(run.error)) || (task && task.error));
-  const bg = c.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, t.top); bg.addColorStop(1, t.page);
-  c.fillStyle = bg; c.fillRect(0, 0, W, H);
-  const glow = c.createRadialGradient(W * .12, 0, 0, W * .12, 0, W * .7);
-  glow.addColorStop(0, `rgba(${t.glow},.5)`); glow.addColorStop(1, `rgba(${t.glow},0)`);
-  c.fillStyle = glow; c.fillRect(0, 0, W, H);
-  if (pipLogo.complete && pipLogo.naturalWidth) {
-    c.save(); c.beginPath();
-    if (c.roundRect) c.roundRect(36, 44, 132, 132, 32); else c.rect(36, 44, 132, 132);
-    c.clip(); c.drawImage(pipLogo, 36, 44, 132, 132); c.restore();
-  }
-  const colour = done ? t.good : error ? t.bad : t.accent;
-  let text = done ? '✓ 已完成' : error ? '✕ ' + String(error)
-    : (live && (live.status || live.title)) || '正在处理…';
-  const pct = done ? 100 : live && live.progress != null ? live.progress : null;
-  c.textBaseline = 'middle'; c.textAlign = 'left';
-  c.font = `700 44px ${PIP_FONT}`; c.fillStyle = error ? t.bad : t.text;
-  const right = pct == null ? W - 40 : W - 170;
-  while (text.length > 1 && c.measureText(text).width > right - 204) text = text.slice(0, -1);
-  if (text !== (done ? '✓ 已完成' : error ? '✕ ' + String(error) : (live && (live.status || live.title)) || '正在处理…')) text += '…';
-  c.fillText(text, 204, 82);
-  if (pct != null) {
-    c.textAlign = 'right'; c.fillStyle = colour;
-    c.fillText(pct + '%', W - 40, 82);
-  }
-  const bx = 204, bw = W - 40 - bx, by = 140, bh = 20;
-  c.fillStyle = t.track;
-  c.beginPath(); if (c.roundRect) c.roundRect(bx, by, bw, bh, 10); else c.rect(bx, by, bw, bh); c.fill();
-  c.fillStyle = colour;
-  let fx = bx, fw;
-  if (done) fw = bw;
-  else if (error) { fw = bw * .3; fx = bx + bw * .35; }
-  else if (pct != null) fw = bw * Math.max(pct, 2) / 100;
-  else { fw = bw * .3; fx = bx + (bw - fw) * (0.5 + 0.5 * Math.sin(Date.now() / 450)); }
-  c.beginPath(); if (c.roundRect) c.roundRect(fx, by, fw, bh, 10); else c.rect(fx, by, fw, bh); c.fill();
-  c.fillStyle = t.page; c.globalAlpha = (Date.now() / 500 | 0) % 2 ? 1 : .99; c.fillRect(W - 1, H - 1, 1, 1); c.globalAlpha = 1;
-}
-
 /** siboot's look: its navy, its logo and name at the top left, the system font. */
 function pipDraw() {
-  if (pipWanted === 'task') return pipStrip();
   const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
   const bg = c.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, pipTheme().top); bg.addColorStop(1, pipTheme().page);
@@ -1053,117 +995,57 @@ function pipDraw() {
   c.fillStyle = pipTheme().page; c.globalAlpha = (Date.now() / 500 | 0) % 2 ? 1 : .99; c.fillRect(W - 1, H - 1, 1, 1); c.globalAlpha = 1;   // a new frame each time
 }
 let pipTick = 0;
-setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) { pipDraw(); if (pipWanted !== 'task') pipStrip(); } }, 250);
+setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) pipDraw(); }, 250);
 
-function toPip(vid) {
+function toPip() {
   try {
-    if (vid.webkitSupportsPresentationMode && vid.webkitSupportsPresentationMode('picture-in-picture')) vid.webkitSetPresentationMode('picture-in-picture');
-    else if (vid.requestPictureInPicture) vid.requestPictureInPicture().catch(() => {});
+    if (pipVid.webkitSupportsPresentationMode && pipVid.webkitSupportsPresentationMode('picture-in-picture')) pipVid.webkitSetPresentationMode('picture-in-picture');
+    else if (pipVid.requestPictureInPicture) pipVid.requestPictureInPicture().catch(() => {});
   } catch (e) { /* no Picture in Picture here */ }
-}
-/** Folds one video's Picture in Picture and pauses it. */
-function foldPip(vid) {
-  vid.pause();
-  try {
-    if (vid.webkitPresentationMode === 'picture-in-picture') vid.webkitSetPresentationMode('inline');
-    else if (document.pictureInPictureElement === vid && document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
-  } catch (e) { /* gone already */ }
 }
 /** Called straight from a tap: kind "pair" or "certs". */
 function startPip(kind) {
-  if (pipWanted === 'task') foldPip(stripVid);   // pairing/certs take over from the strip
-  pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false; pipFinalAt = 0; pipClosed = false;
-  pipDraw(); toPip(pipVid); pipVid.play().catch(() => {});
-}
-/** The strip's float result, once per task, into siboot's log. */
-function pipLog(shown) {
-  if (pipLogged) return;
-  pipLogged = true;
-  const why = shown ? '' : 'readyState ' + stripVid.readyState + '，支持画中画 ' +
-    !!(stripVid.webkitSupportsPresentationMode && stripVid.webkitSupportsPresentationMode('picture-in-picture')) +
-    '，模式 ' + (stripVid.webkitPresentationMode || '无') + '，暂停 ' + stripVid.paused;
-  fetch('api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                       body: JSON.stringify({action: 'pip_log', shown, why})}).catch(() => {});
-}
-/** A busy task's strip, asked for inside the tap that starts it (keepalive
- *  switch on, pairing/certs not using the Picture in Picture), the same way
- *  pairing asks (device-proven): it floats in front at once and stays on the
- *  Home Screen when siboot leaves the front. Waiting for
- *  autopictureinpicture (or asking once hidden) floated nothing on device:
- *  by then the tap is spent. Closed by hand, it does not float again for
- *  this task. */
-const PIP_TASKS = new Set(['install', 'refresh', 'update', 'jit', 'write_pairing', 'revoke', 'export_cert']);
-function armTaskPip(action) {
-  if (!S || (S.settings || {}).keepalive === false) return;
-  if (pipWanted === 'pair' || pipWanted === 'certs') return;   // they keep it
-  const login = action === 'answer' && S.question && S.question.kind !== 'pairing';
-  if (!PIP_TASKS.has(action) && !login) return;
-  pipWanted = 'task'; pipSince = Date.now(); pipWentHidden = false; pipSeen = inPip(); pipFinalAt = 0; pipClosed = false; pipLogged = false;
-  pipDraw(); toPip(stripVid); stripVid.play().catch(() => {});
-  if (inPip()) pipLog(true);   // still up from the task before: no enter event is coming
-  // No float within a few seconds (and not closed by hand meanwhile, which
-  // logs as shown): the ask was refused. Already floating from an earlier
-  // task fires no enter event, so this also logs that shown.
-  setTimeout(() => {
-    if (pipWanted === 'task' && !pipClosed) pipLog(inPip());
-  }, 3000);
+  pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false;
+  pipDraw(); toPip(); pipVid.play().catch(() => {});
 }
 function stopPip() {
   if (!pipWanted) return;
-  const vid = pipVideo();
-  pipWanted = ''; pipFinalAt = 0; pipShown = false;
-  foldPip(vid);
+  pipWanted = ''; pipShown = false;
+  pipVid.pause();
+  try {
+    if (pipVid.webkitPresentationMode === 'picture-in-picture') pipVid.webkitSetPresentationMode('inline');
+    else if (document.pictureInPictureElement === pipVid && document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
+  } catch (e) { /* gone already */ }
   render();
 }
 function inPip() {
-  const vid = pipVideo();
-  return pipShown || vid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === vid;
+  return pipShown || pipVid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === pipVid;
 }
-for (const [vid, task] of [[pipVid, false], [stripVid, true]]) {
-  const mine = () => (pipWanted === 'task') === task && !!pipWanted;
-  vid.addEventListener('enterpictureinpicture', () => {
-    if (!mine()) return;
-    pipShown = pipSeen = true;
-    if (task) pipLog(true);
-    render();
-  });
-  // Closed by hand (stopPip and a pairing takeover clear pipWanted first, so
-  // their leaving doesn't count): the strip stays down for this task.
-  vid.addEventListener('leavepictureinpicture', () => {
-    if (!mine()) return;
-    pipShown = false; if (task) pipClosed = true; render();
-  });
-  // An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
-  // wanted, out of it otherwise.
-  vid.addEventListener('webkitpresentationmodechanged', () => {
-    if (!mine()) return;
-    const mode = vid.webkitPresentationMode;
-    pipShown = mode === 'picture-in-picture';
-    if (pipShown) {
-      pipSeen = true;
-      if (task) pipLog(true);
-    }
-    // Closed by hand on this path too (no leavepictureinpicture here).
-    if (mode === 'inline' && task && pipSeen) pipClosed = true;
-    if (mode === 'fullscreen') {
-      if (!pipClosed) toPip(vid); else vid.webkitSetPresentationMode('inline');
-    }
-    render();
-  });
-  vid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
-}
+pipVid.addEventListener('enterpictureinpicture', () => { pipShown = pipSeen = true; render(); });
+pipVid.addEventListener('leavepictureinpicture', () => { pipShown = false; render(); });
+// An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
+// wanted, out of it otherwise.
+pipVid.addEventListener('webkitpresentationmodechanged', () => {
+  const mode = pipVid.webkitPresentationMode;
+  pipShown = mode === 'picture-in-picture';
+  if (pipShown) pipSeen = true;
+  if (mode === 'fullscreen') {
+    if (pipWanted) toPip(); else pipVid.webkitSetPresentationMode('inline');
+  }
+  render();
+});
+pipVid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
 // WebKit pauses the video once a-Shell leaves the front: a muted video may play again without a tap, and while it
 // plays a-Shell keeps running.
-function keepPlaying() { const vid = pipVideo(); if (pipWanted && inPip() && vid.paused) vid.play().catch(() => {}); }
+function keepPlaying() { if (pipWanted && inPip() && pipVid.paused) pipVid.play().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (pipWanted) pipWentHidden = true;
-    // No asking here: hidden, the tap is spent and iOS refuses (device-proven).
-    // The strip already floats from the tap; just keep it playing.
+    // No asking here: hidden, the tap is spent and iOS refuses (device-proven);
+    // it already floats from the tap, just keep it playing.
     keepPlaying(); setTimeout(keepPlaying, 500);
   } else {
-    // Back in front, the strip stays up while its task runs; closing it is
-    // the user's (or the done/failed fold in pipFollow).
+    // Back in front: pipFollow decides when the wait is over.
     pipFollow();
   }
 });
@@ -1173,24 +1055,12 @@ setInterval(keepPlaying, 1000);
  *  running (iOS closes it itself when a-Shell comes back to the front). */
 function pipFollow() {
   if (!pipWanted || !S) return;
-  if (pipWanted === 'task') {
-    if (busy()) { pipFinalAt = 0; return; }
-    const run = S.run, task = S.task;
-    const done = (run && run.done) || (task && task.result);
-    const error = (run && run.error && !cancelled(run.error)) || (task && task.error);
-    if (Date.now() - pipSince < 3000) return;   // the task may not have started; an old done/error is not its
-    if (!done && !error) { if (Date.now() - pipSince > 8000) stopPip(); return; }   // never started
-    if (!pipFinalAt) pipFinalAt = Date.now();
-    // Done folds after ~4 s; failed stays ~30 s so it can be seen, then folds too.
-    if (Date.now() - pipFinalAt > (error ? 30000 : 4000)) stopPip();
-    return;
-  }
   if (document.hidden || Date.now() - pipSince < 3000) return;
   const waiting = pipWanted === 'pair' ? !!S.pairing || (S.question && S.question.kind === 'pairing') : !pipWentHidden;
   if (!waiting && (pipWentHidden || !busy())) stopPip();
 }
 /** Its button, in the popup that waits, once it had time to open (or after it closed). */
-const offerPip = () => !!pipWanted && pipWanted !== 'task' && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
+const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
 
 /** What changed since the last poll that the page reacts to on its own. */
 function track(old, next) {

@@ -29,6 +29,7 @@ file, loading the lockdown one below iOS 26.4:
   the anisette identity it was issued to, never the password."""
 
 import base64
+import copy
 import datetime
 import json
 import plistlib
@@ -190,8 +191,29 @@ def write_checked(afc, path, data):
         log("配对：已写入 %s（%d 字节，读回校验通过）" % (path, len(data)))
 
 
+def _log_control_chars(value, at=""):
+    """Names (never values) of string keys/values holding control characters
+    an XML plist can't carry, so a preferences file that breaks a rewrite
+    can be located from the log."""
+    bad = lambda s: any(ord(c) < 0x20 and c not in "\t\n\r" for c in s)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            where = "%s.%s" % (at, key) if at else str(key)
+            if isinstance(key, str) and bad(key):
+                log("偏好：键 %r 本身含控制字符（字符串）" % where)
+            _log_control_chars(item, where)
+    elif isinstance(value, (list, tuple)):
+        for n, item in enumerate(value):
+            _log_control_chars(item, "%s[%d]" % (at, n))
+    elif isinstance(value, str) and bad(value):
+        log("偏好：键 %s 的值含控制字符（字符串）" % at)
+
+
 def update_plist(afc, path, edit):
-    """A plist in the container, edited in place (a new one when there's none)."""
+    """A plist in the container, edited in place (a new one when there's none).
+    Already as wanted, it isn't rewritten at all; a rewrite is binary, the
+    way the system writes preferences, so values an XML plist can't carry
+    (a string holding binary) survive it."""
     try:
         existing = afc.read_file(path, 4 << 20)
     except services.ServiceError:
@@ -201,8 +223,13 @@ def update_plist(afc, path, edit):
     except Exception:
         d = {}
     d = d if isinstance(d, dict) else {}
+    before = copy.deepcopy(d)
     edit(d)
-    write_checked(afc, path, plistlib.dumps(d, fmt=plistlib.FMT_XML))
+    _log_control_chars(d)
+    if existing and d == before:
+        log("偏好：%s 已是目标设置，未改动" % path)
+        return
+    write_checked(afc, path, plistlib.dumps(d, fmt=plistlib.FMT_BINARY))
 
 
 def sidestore_anisette(prefs):
