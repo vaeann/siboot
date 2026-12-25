@@ -191,6 +191,8 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .btn:active:not(:disabled), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
 .round:active, .pick:active { transform: scale(.97); filter: brightness(1.12); }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.log-actions { display: flex; gap: 6px; flex: none; }
+.log-actions .btn.small { padding: 0 10px; }
 .btns .btn:not(.small) { flex: 1 1 auto; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); font-size: 15px; font-weight: 500;
            display: inline-flex; align-items: center; gap: 4px; }
@@ -412,7 +414,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 <div id="sheet"></div>
 <div id="overlay" role="dialog" aria-modal="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
-<div id="pipwrap" aria-hidden="true"><canvas id="pipcv" width="640" height="352"></canvas><video id="pipvid" muted playsinline webkit-playsinline autopictureinpicture></video></div>
+<div id="pipwrap" aria-hidden="true"><canvas id="pipcv" width="640" height="352"></canvas><video id="pipvid" muted playsinline webkit-playsinline autopictureinpicture></video><canvas id="stripcv" width="800" height="220"></canvas><video id="stripvid" muted playsinline webkit-playsinline autopictureinpicture></video></div>
 <script>
 (() => {
 'use strict';
@@ -924,10 +926,18 @@ async function copyText(text) {
 // paused video first, then it plays, inside it: both only in the tap, never
 // a play() outside one (BariStore, device-proven).
 const pipCv = document.getElementById('pipcv'), pipCtx = pipCv.getContext('2d'), pipVid = document.getElementById('pipvid');
+// The task strip has its own canvas+video, 800×220 from the start: resizing
+// the pairing canvas and re-attaching its stream inside the tap left the new
+// stream frameless when Picture in Picture was asked for, and iOS refused
+// it (device log 横条：被拒). This stream is attached at load and kept drawn,
+// so the tap only asks and plays, exactly like pairing.
+const stripCv = document.getElementById('stripcv'), stripCtx = stripCv.getContext('2d'), stripVid = document.getElementById('stripvid');
+const pipVideo = () => pipWanted === 'task' ? stripVid : pipVid;
 let pipWanted = '', pipSince = 0, pipWentHidden = false, pipShown = false, pipSeen = false;
 let pipFinalAt = 0, pipClosed = false;   // task strip: when it showed done/failed; the user closed it by hand
 let pipLogged = false;   // task strip: its float result is in the log already
 pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not played
+stripVid.srcObject = stripCv.captureStream(8);    // the strip's, likewise
 const pipLogo = new Image();
 pipLogo.src = 'assets/SibootLogo.png?v=5';
 const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
@@ -972,18 +982,9 @@ function pipWrap(text, width, max) {
   return out;
 }
 
-/** The canvas is 640×352 for pairing/certs, an 800×220 strip for a task. */
-function pipSize(task) {
-  const w = task ? 800 : 640, h = task ? 220 : 352;
-  if (pipCv.width !== w || pipCv.height !== h) {
-    pipCv.width = w; pipCv.height = h;
-    pipVid.srcObject = pipCv.captureStream(8);   // the track follows the new size
-  }
-}
-
 /** A task's strip: logo, status, percent, progress bar (preview 画中画横条实际状态). */
 function pipStrip() {
-  const c = pipCtx, W = pipCv.width, H = pipCv.height, t = pipTheme();
+  const c = stripCtx, W = stripCv.width, H = stripCv.height, t = pipTheme();
   const run = S && S.run, task = S && S.task;
   const live = run && run.running ? run : task && task.running ? task : null;
   const done = !live && ((run && run.done) || (task && task.result));
@@ -1052,26 +1053,37 @@ function pipDraw() {
   c.fillStyle = pipTheme().page; c.globalAlpha = (Date.now() / 500 | 0) % 2 ? 1 : .99; c.fillRect(W - 1, H - 1, 1, 1); c.globalAlpha = 1;   // a new frame each time
 }
 let pipTick = 0;
-setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) pipDraw(); }, 250);
+setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) { pipDraw(); if (pipWanted !== 'task') pipStrip(); } }, 250);
 
-function toPip() {
+function toPip(vid) {
   try {
-    if (pipVid.webkitSupportsPresentationMode && pipVid.webkitSupportsPresentationMode('picture-in-picture')) pipVid.webkitSetPresentationMode('picture-in-picture');
-    else if (pipVid.requestPictureInPicture) pipVid.requestPictureInPicture().catch(() => {});
+    if (vid.webkitSupportsPresentationMode && vid.webkitSupportsPresentationMode('picture-in-picture')) vid.webkitSetPresentationMode('picture-in-picture');
+    else if (vid.requestPictureInPicture) vid.requestPictureInPicture().catch(() => {});
   } catch (e) { /* no Picture in Picture here */ }
+}
+/** Folds one video's Picture in Picture and pauses it. */
+function foldPip(vid) {
+  vid.pause();
+  try {
+    if (vid.webkitPresentationMode === 'picture-in-picture') vid.webkitSetPresentationMode('inline');
+    else if (document.pictureInPictureElement === vid && document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
+  } catch (e) { /* gone already */ }
 }
 /** Called straight from a tap: kind "pair" or "certs". */
 function startPip(kind) {
+  if (pipWanted === 'task') foldPip(stripVid);   // pairing/certs take over from the strip
   pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false; pipFinalAt = 0; pipClosed = false;
-  pipSize(false);
-  pipDraw(); toPip(); pipVid.play().catch(() => {});
+  pipDraw(); toPip(pipVid); pipVid.play().catch(() => {});
 }
 /** The strip's float result, once per task, into siboot's log. */
 function pipLog(shown) {
   if (pipLogged) return;
   pipLogged = true;
+  const why = shown ? '' : 'readyState ' + stripVid.readyState + '，支持画中画 ' +
+    !!(stripVid.webkitSupportsPresentationMode && stripVid.webkitSupportsPresentationMode('picture-in-picture')) +
+    '，模式 ' + (stripVid.webkitPresentationMode || '无') + '，暂停 ' + stripVid.paused;
   fetch('api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                       body: JSON.stringify({action: 'pip_log', shown})}).catch(() => {});
+                       body: JSON.stringify({action: 'pip_log', shown, why})}).catch(() => {});
 }
 /** A busy task's strip, asked for inside the tap that starts it (keepalive
  *  switch on, pairing/certs not using the Picture in Picture), the same way
@@ -1087,8 +1099,7 @@ function armTaskPip(action) {
   const login = action === 'answer' && S.question && S.question.kind !== 'pairing';
   if (!PIP_TASKS.has(action) && !login) return;
   pipWanted = 'task'; pipSince = Date.now(); pipWentHidden = false; pipSeen = inPip(); pipFinalAt = 0; pipClosed = false; pipLogged = false;
-  pipSize(true);
-  pipDraw(); toPip(); pipVid.play().catch(() => {});
+  pipDraw(); toPip(stripVid); stripVid.play().catch(() => {});
   if (inPip()) pipLog(true);   // still up from the task before: no enter event is coming
   // No float within a few seconds (and not closed by hand meanwhile, which
   // logs as shown): the ask was refused. Already floating from an earlier
@@ -1099,47 +1110,51 @@ function armTaskPip(action) {
 }
 function stopPip() {
   if (!pipWanted) return;
-  pipWanted = ''; pipFinalAt = 0;
-  pipVid.pause(); pipSize(false);
-  try {
-    if (inPip()) {
-      if (pipVid.webkitPresentationMode === 'picture-in-picture') pipVid.webkitSetPresentationMode('inline');
-      else if (document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
-    }
-  } catch (e) { /* gone already */ }
+  const vid = pipVideo();
+  pipWanted = ''; pipFinalAt = 0; pipShown = false;
+  foldPip(vid);
   render();
 }
 function inPip() {
-  return pipShown || pipVid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === pipVid;
+  const vid = pipVideo();
+  return pipShown || vid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === vid;
 }
-pipVid.addEventListener('enterpictureinpicture', () => {
-  pipShown = pipSeen = true;
-  if (pipWanted === 'task') pipLog(true);
-  render();
-});
-// Closed by hand (stopPip and a pairing takeover clear pipWanted first, so
-// their leaving doesn't count): the strip stays down for this task.
-pipVid.addEventListener('leavepictureinpicture', () => { pipShown = false; if (pipWanted === 'task') pipClosed = true; render(); });
-// An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
-// wanted, out of it otherwise.
-pipVid.addEventListener('webkitpresentationmodechanged', () => {
-  const mode = pipVid.webkitPresentationMode;
-  pipShown = mode === 'picture-in-picture';
-  if (pipShown) {
-    pipSeen = true;
-    if (pipWanted === 'task') pipLog(true);
-  }
-  // Closed by hand on this path too (no leavepictureinpicture here).
-  if (mode === 'inline' && pipWanted === 'task' && pipSeen) pipClosed = true;
-  if (mode === 'fullscreen') {
-    if (pipWanted && !pipClosed) toPip(); else pipVid.webkitSetPresentationMode('inline');
-  }
-  render();
-});
+for (const [vid, task] of [[pipVid, false], [stripVid, true]]) {
+  const mine = () => (pipWanted === 'task') === task && !!pipWanted;
+  vid.addEventListener('enterpictureinpicture', () => {
+    if (!mine()) return;
+    pipShown = pipSeen = true;
+    if (task) pipLog(true);
+    render();
+  });
+  // Closed by hand (stopPip and a pairing takeover clear pipWanted first, so
+  // their leaving doesn't count): the strip stays down for this task.
+  vid.addEventListener('leavepictureinpicture', () => {
+    if (!mine()) return;
+    pipShown = false; if (task) pipClosed = true; render();
+  });
+  // An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
+  // wanted, out of it otherwise.
+  vid.addEventListener('webkitpresentationmodechanged', () => {
+    if (!mine()) return;
+    const mode = vid.webkitPresentationMode;
+    pipShown = mode === 'picture-in-picture';
+    if (pipShown) {
+      pipSeen = true;
+      if (task) pipLog(true);
+    }
+    // Closed by hand on this path too (no leavepictureinpicture here).
+    if (mode === 'inline' && task && pipSeen) pipClosed = true;
+    if (mode === 'fullscreen') {
+      if (!pipClosed) toPip(vid); else vid.webkitSetPresentationMode('inline');
+    }
+    render();
+  });
+  vid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
+}
 // WebKit pauses the video once a-Shell leaves the front: a muted video may play again without a tap, and while it
 // plays a-Shell keeps running.
-function keepPlaying() { if (pipWanted && inPip() && pipVid.paused) pipVid.play().catch(() => {}); }
-pipVid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
+function keepPlaying() { const vid = pipVideo(); if (pipWanted && inPip() && vid.paused) vid.play().catch(() => {}); }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (pipWanted) pipWentHidden = true;
@@ -2093,14 +2108,15 @@ function settingsBody() {
         h('button', {class: 'linkish', type: 'button', 'aria-expanded': ui.dlOpen ? 'true' : 'false',
                      onclick: () => { ui.dlOpen = !ui.dlOpen; render(); }},
           ui.dlOpen ? '收起' : '展开其余 ' + (S.downloads.length - 3) + ' 个'))),
-    card(sectionTitle('list', '日志',
-        ui.log == null && secondary('显示', loadLog, {small: true, key: 'log-show', aria: '显示日志'})),
+    card(sectionTitle('list', '日志', ui.log == null
+        ? h('span', {class: 'log-actions'},
+            secondary('显示', loadLog, {small: true, key: 'log-show', aria: '显示日志'}))
+        : h('span', {class: 'log-actions'},
+            secondary('刷新', loadLog, {small: true, key: 'log-refresh', aria: '重新加载日志'}),
+            secondary('复制', () => copyText(ui.log), {small: true, key: 'log-copy', aria: '复制日志', disabled: !ui.log}),
+            secondary('删除', deleteLog, {small: true, key: 'log-delete', aria: '删除日志', danger: true, disabled: busy()}),
+            secondary('隐藏', () => { ui.log = null; render(); }, {small: true, key: 'log-hide', aria: '隐藏日志'}))),
       meta('绝不包含密码或验证码。'),
-      ui.log != null && h('div', {class: 'btns'},
-        secondary('刷新', loadLog, {small: true, key: 'log-refresh', aria: '重新加载日志'}),
-        secondary('复制', () => copyText(ui.log), {small: true, key: 'log-copy', aria: '复制日志', disabled: !ui.log}),
-        secondary('隐藏', () => { ui.log = null; render(); }, {small: true, key: 'log-hide', aria: '隐藏日志'}),
-        secondary('删除', deleteLog, {small: true, key: 'log-delete', aria: '删除日志', danger: true, disabled: busy()})),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
     card(sectionTitle('sliders', '背景色'),
       h('div', {class: 'rows'}, Object.entries(THEMES).map(([key, label]) =>

@@ -588,7 +588,9 @@ def action(app, r, web):
                                            % (devicekind.mine(), ashell.app_name(), os.path.basename(path))}
         if a == "pip_log":
             # The task strip's float result, from the page (armTaskPip).
-            log("横条：%s" % ("已浮出" if r.get("shown") is True else "被拒"))
+            why = str(r.get("why") or "")[:120]
+            log("横条：%s%s" % ("已浮出" if r.get("shown") is True else "被拒",
+                                "（%s）" % why if why and r.get("shown") is not True else ""))
             return ok
         if a == "bridge_bar":
             # The page's size changed: SwiftUI may have shown the navigator
