@@ -555,46 +555,26 @@ class Tunnel:
     (`lockdown_endpoint`) or a DirectAt (`direct_endpoints`): a lockdown
     session with the record's lockdown keys, direct with no VPN when it
     carries a source, else through the loopback, then CoreDeviceProxy in
-    TLS, under lockdownd's heartbeat (lockdown.py).
-
-    Direct, the setup has a time limit (lockdown.Limit, DIRECT_LIMIT
-    seconds), RSD's first answer included: `settled` ends it."""
+    TLS, under lockdownd's heartbeat (lockdown.py)."""
 
     def __init__(self, record, where):
-        self.heartbeat = self.limit = None
+        self.heartbeat = None
         if isinstance(where, DirectAt):
             where = LockdownAt(where.host, where.port, (where.iface, where.host))
         if isinstance(where, LockdownAt):
             self.route = "direct" if where.source else "lockdown"
-            if where.source:
-                self.limit = lockdown.Limit()
-            try:
-                reader, writer = self._open_lockdown(record, where)
-                self._start(reader, writer)
-            except OpenError as e:
-                self.settled()
-                if self.limit is not None and self.limit.over and not isinstance(e, NotPaired):
-                    raise OpenError("免回环直连 %d 秒内没建好隧道（%s）" % (self.limit.seconds, e)) from e
-                raise
-            except BaseException:
-                self.settled()
-                raise
+            reader, writer = self._open_lockdown(record, where)
         else:
             self.route = "RemotePairing"
             reader, writer = self._open_rppairing(record, where)
-            self._start(reader, writer)
-
-    def settled(self):
-        """The tunnel answers, or won't be used: no time limit from here on."""
-        if self.limit is not None:
-            self.limit.end()
+        self._start(reader, writer)
 
     def _open_lockdown(self, record, where):
         if record.lockdown is None:
             raise OpenError("这份配对没有 lockdown 记录")
         try:
             stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown,
-                                                                where.source, self.limit)
+                                                                where.source)
         except lockdown.NotPaired as e:
             log("device: %s" % e)
             raise NotPaired()
@@ -756,14 +736,6 @@ class Tunnel:
 
     def close(self):
         self.closed = True
-        self.settled()
-        if getattr(self, "sock", None) is not None:
-            # First: on Darwin close() alone leaves `_read` blocked in recv,
-            # and the connection open, until the device ends it.
-            try:
-                self.sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
         for c in (getattr(self, "sock", None), getattr(self, "control", None)):
             if c is not None:
                 try:
@@ -794,7 +766,6 @@ class Session:
         except OpenError:
             self.close()
             raise
-        self.tunnel.settled()
         udid = self.properties.get("UniqueDeviceID")
         self.udid = udid if isinstance(udid, str) and udid else record.peer.udid
 

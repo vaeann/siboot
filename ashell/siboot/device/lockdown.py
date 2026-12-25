@@ -31,9 +31,7 @@ pymobiledevice3's TLS settings.
   proven on a device (2026-12-24); the tunnel's AFC upload is not -- it
   went unanswered -- so a direct install uses the classic services
   instead (services.install_direct). A direct tunnel that doesn't open
-  falls back to the loopback routes. Its setup is capped at DIRECT_LIMIT
-  seconds (`Limit`, borrowed from upstream): a lockdownd that takes the
-  connection and never answers is hung up on, not waited on."""
+  falls back to the loopback routes."""
 
 import os
 import plistlib
@@ -53,12 +51,6 @@ HEARTBEAT = "com.apple.mobile.heartbeat"
 LABEL = "siboot"
 # A Marco comes about every 10 s: none for this long, and the heartbeat ended.
 MARCO_WAIT = 45
-# Darwin's <netinet6/in6.h>, which Python's socket module has no name for.
-IPV6_BOUND_IF = 125
-# With no VPN a connection opens at once or not at all: one that hangs is
-# given up after DIRECT_WAIT seconds, and a tunnel that isn't up in
-# DIRECT_LIMIT is hung up on (`Limit`).
-DIRECT_WAIT, DIRECT_LIMIT = 2.5, 10
 
 
 class LockdownError(Exception):
@@ -120,7 +112,7 @@ def context(record):
     return ctx
 
 
-def direct_socket(source, port, timeout=DIRECT_WAIT):
+def direct_socket(source, port, timeout):
     """A connected socket to this iPhone's own service on `port`, without
     the loopback: IPv4-mapped IPv6, bound to lo0, sourced from `source`
     (the Wi-Fi or bridge100 IPv4, netinfo.direct_sources_of), aimed at
@@ -130,7 +122,7 @@ def direct_socket(source, port, timeout=DIRECT_WAIT):
         s.setsockopt(socket.IPPROTO_IPV6, getattr(socket, "IPV6_V6ONLY", 27), 0)
         # IPV6_BOUND_IF (Darwin): out through lo0, whatever the routes say,
         # so a VPN in the way (Surge) never sees it.
-        s.setsockopt(socket.IPPROTO_IPV6, IPV6_BOUND_IF, socket.if_nametoindex("lo0"))
+        s.setsockopt(socket.IPPROTO_IPV6, 125, socket.if_nametoindex("lo0"))
         s.bind(("::ffff:" + source, 0))
         s.settimeout(timeout)
         s.connect(("::ffff:0.0.0.0", port))
@@ -141,51 +133,6 @@ def direct_socket(source, port, timeout=DIRECT_WAIT):
     return s
 
 
-class Limit:
-    """Hangs up on the connections of a setup that isn't done in `seconds`.
-    Nothing in the handshakes gives up by itself soon enough: an iPhone that
-    takes the connection and never answers would hold up everything that
-    needs it, the loopback included. It keeps a second descriptor of each
-    connection (TLS takes a socket over), and shutting that one down ends
-    them all (upstream's SetupLimit, for the direct tunnel)."""
-
-    def __init__(self, seconds=DIRECT_LIMIT):
-        self.seconds, self.over = seconds, False
-        self.lock = threading.Lock()
-        self.kept = []
-        self.timer = threading.Timer(seconds, self._hang_up)
-        self.timer.daemon = True
-        self.timer.start()
-
-    @staticmethod
-    def _shut(sock):
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-
-    def add(self, sock):
-        kept = sock.dup()
-        with self.lock:
-            self.kept.append(kept)
-            if self.over:
-                self._shut(kept)
-
-    def _hang_up(self):
-        with self.lock:
-            self.over = True
-            for s in self.kept:
-                self._shut(s)
-
-    def end(self):
-        """The setup is done, or won't be: its connections are left as they are."""
-        self.timer.cancel()
-        with self.lock:
-            kept, self.kept = self.kept, []
-        for s in kept:
-            s.close()
-
-
 class Conn:
     """A connection in lockdown's frames (a u32 BE length, then an XML
     plist), in TLS once `tls` was called."""
@@ -194,18 +141,15 @@ class Conn:
         self.sock = sock
 
     @classmethod
-    def dial(cls, host, port, timeout=10, source=None, limit=None):
+    def dial(cls, host, port, timeout=10, source=None):
         """`source` (interface, IPv4): direct (`direct_socket`), `host`
-        only naming it in errors; else through the loopback to `host`.
-        `limit` (`Limit`) hangs the connection up if the setup overruns."""
+        only naming it in errors; else through the loopback to `host`."""
         try:
             s = direct_socket(source[1], port, timeout) if source else \
                 socket.create_connection((host, port), timeout=timeout)
         except (ConnectionRefusedError, ConnectionResetError) as e:
             raise Refused("%s:%d 拒绝了连接" % (host, port)) from e
         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        if limit is not None:
-            limit.add(s)
         return cls(s)
 
     def tls(self, ctx):
@@ -243,18 +187,13 @@ class Conn:
         self.send(value)
         return self.recv()
 
-    def hang_up(self):
-        """Ends the connection for a thread that's reading from it, which then
-        closes it. Closed from here as well, right after, Darwin's poll()
-        often doesn't return in that thread: it stayed until its timeout
-        (45 s), on a descriptor another connection could have by then."""
+    def close(self):
+        # shutdown first: on Darwin close() leaves a thread blocked in recv
+        # on this socket waiting (the heartbeat's, on `stop`).
         try:
             self.sock.shutdown(socket.SHUT_RDWR)
         except (OSError, ValueError):
             pass
-
-    def close(self):
-        self.hang_up()
         try:
             self.sock.close()
         except OSError:
@@ -265,14 +204,13 @@ class Client:
     """A lockdown session with a pairing file's lockdown record (`record`, a
     dictionary)."""
 
-    def __init__(self, conn, host, record, ctx, source=None, limit=None):
+    def __init__(self, conn, host, record, ctx, source=None):
         self.conn, self.host, self.record, self.ctx, self.source = conn, host, record, ctx, source
-        self.limit = limit
 
     @classmethod
-    def open(cls, host, port, record, source=None, limit=None):
+    def open(cls, host, port, record, source=None):
         ctx = context(record)
-        conn = Conn.dial(host, port, source=source, limit=limit)
+        conn = Conn.dial(host, port, source=source)
         try:
             try:
                 kind = conn.request({"Label": LABEL, "Request": "QueryType"})
@@ -300,7 +238,7 @@ class Client:
         except BaseException:
             conn.close()
             raise
-        return cls(conn, host, record, ctx, source, limit)
+        return cls(conn, host, record, ctx, source)
 
     def start_service(self, name):
         """(port, in TLS) for the service `name`."""
@@ -327,8 +265,6 @@ class Client:
         except OSError as e:
             raise LockdownError("%s（端口 %d）：%s" % (name, port, e)) from e
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        if self.limit is not None:
-            self.limit.add(sock)
         return sock, tls
 
     def close(self):
@@ -478,7 +414,7 @@ class Heartbeat:
 
     def stop(self):
         self.stopping.set()
-        self.conn.hang_up()         # `_run` closes it
+        self.conn.close()
 
 
 _beats = {}
@@ -490,9 +426,7 @@ def acquire(client):
     for this pairing already, else a new one, once its first Marco is
     answered (iOS sends one at once). None when it doesn't start: the tunnel
     is tried without it, and says what fails then."""
-    # Direct tunnels share one heartbeat whichever source address opened
-    # them (Wi-Fi or hotspot): iOS keeps one per pairing anyway.
-    key = ("direct" if client.source else client.host, client.record.get("HostID"))
+    key = (client.host, client.record.get("HostID"))
     with _beats_lock:
         beat = _beats.get(key)
         if beat is not None and beat.answering():
@@ -527,13 +461,13 @@ def release(beat):
     beat.stop()
 
 
-def core_device_proxy(host, port, record, source=None, limit=None):
+def core_device_proxy(host, port, record, source=None):
     """(stream, heartbeat): CoreDeviceProxy's stream, in TLS when lockdownd
     says so, and the heartbeat it is open under (release it once the tunnel
     closes). Raises LockdownError (NotPaired, HungUp, Refused among them).
     `source`: direct (Conn.dial), every connection of the session alike --
     lockdownd, the heartbeat, CoreDeviceProxy itself."""
-    client = Client.open(host, port, record, source, limit)
+    client = Client.open(host, port, record, source)
     try:
         beat = acquire(client)
         try:
