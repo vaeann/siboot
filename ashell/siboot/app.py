@@ -400,7 +400,7 @@ class App:
         direct = self._direct_status()
         entries = install.installed()
         downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.NAMES[k["build"]],
-                      "build": k.get("build"), "channel": k.get("channel"),
+                      "build": k.get("build"), "channel": k.get("channel"), "origin": k.get("origin") or "",
                       "version": k.get("version"), "size": k.get("size")} for p, k in catalog.all_kept()]
         with self.lock:
             i = self.i
@@ -805,7 +805,7 @@ class App:
             return {"direct": direct, "on": True, "message": "免回环直连可用，不用开回环"}
         if direct == "hotspot":
             return {"direct": direct, "on": True,
-                    "message": "免回环可用，纯蜂窝时打开个人热点"}
+                    "message": "免回环可用，纯蜂窝时开启个人热点"}
         why = self.check_loopback()
         d = self.snapshot_device()
         if d["vpn"] is True:
@@ -917,7 +917,7 @@ class App:
 
     def _hotspot_notice(self, title, seconds):
         """The hotspot popup's own style, words only, counting down:
-        即将自动打开热点（3）… before the 控制热点 shortcut is run.
+        即将自动开启热点（3）… before the 控制热点 shortcut is run.
         True when its Cancel was tapped (or the run/task was): the
         shortcut is then not run."""
         event = threading.Event()
@@ -925,8 +925,8 @@ class App:
             self.i["next_id"] += 1
             qid = self.i["next_id"]
             self.answers[qid] = [event, None]
-            self.i["question"] = {"id": qid, "kind": "mobile", "stage": "hotspot", "title": title,
-                                  "message": "没设备连约 90 秒自动关", "options": [], "steps": [], "notes": [],
+            self.i["question"] = {"id": qid, "kind": "mobile", "stage": "hotspot", "title": title, "center": True,
+                                  "message": "热点会在闲置90秒自动关闭", "options": [], "steps": [], "notes": [],
                                   "button": "", "email": "", "waiting": None}
         cancelled = False
         try:
@@ -948,15 +948,15 @@ class App:
         return self.open_app("shortcuts://run-shortcut?name=%E6%8E%A7%E5%88%B6%E7%83%AD%E7%82%B9")
 
     def _auto_hotspot(self):
-        """自动打开热点 on, mobile data alone, no bridge: notice, run the
+        """自动开启热点 on, mobile data alone, no bridge: notice, run the
         控制热点 toggle shortcut, wait for the bridge. The source to dial
         from, or None to fall back to the manual popup (shortcut missing,
         or no bridge in time). Open only, never closed again: iOS lets an
         idle hotspot sleep by itself, and consecutive tasks then jump to
         Shortcuts at most once."""
-        log("设备：纯蜂窝且个人热点网桥不在；自动打开热点")
-        if self._hotspot_notice("即将自动打开热点", max(0, min(10, state.settings()["hotspot_delay"]))):
-            log("设备：自动打开热点倒计时被取消；退回手动打开热点提醒")
+        log("设备：纯蜂窝且个人热点网桥不在；自动开启热点")
+        if self._hotspot_notice("即将自动开启热点", max(0, min(10, state.settings()["hotspot_delay"]))):
+            log("设备：自动开启热点倒计时被取消；退回手动开启热点提醒")
             return None
         # openurl can report 未打开 while the shortcut still ran and the
         # hotspot came on (seen on device): the bridge appearing is the
@@ -970,11 +970,11 @@ class App:
                 log("设备：%s %s 已出现，继续免回环直连" % sources[0])
                 return sources[0]
             time.sleep(1.0)
-        log("设备：自动打开热点后网桥没出现；退回手动打开热点提醒")
+        log("设备：自动开启热点后网桥没出现；退回手动开启热点提醒")
         return None
 
     def _wait_hotspot(self):
-        """On mobile data alone with no hotspot bridge yet: 自动打开热点 runs
+        """On mobile data alone with no hotspot bridge yet: 自动开启热点 runs
         the 控制热点 shortcut first when its switch is on; else (or when that
         brought no bridge) the popup that has the user wake it by hand
         (Settings › Personal Hotspot, "Allow Others to Join" off and on
@@ -987,7 +987,7 @@ class App:
             source = self._auto_hotspot()
             if source is not None:
                 return source
-        log("设备：纯蜂窝且个人热点网桥不在；显示打开热点提醒")
+        log("设备：纯蜂窝且个人热点网桥不在；显示开启热点提醒")
         found = []
 
         def poll():
@@ -999,17 +999,17 @@ class App:
             return "正在等待个人热点…"
 
         try:
-            self.hold(dict(stage="hotspot", title="打开个人热点",
+            self.hold(dict(stage="hotspot", title="开启个人热点",
                            message="纯蜂窝下免回环直连需要个人热点的网桥，它现在不在。",
                            steps=["打开「设置 › 个人热点」。",
                                   "把「允许其他人加入」关掉，再打开。",
                                   "回到 %s。siboot V 会自己继续，不用赶。" % ashell.app_name()],
-                           notes=["不想打开的话点「取消」，siboot V 会退回回环流程。"]),
+                           notes=["不想开启的话点「取消」，siboot V 会退回回环流程。"]),
                       poll, self.mobile.action().cancelled, every=1.0)
         except Cancelled:
             if self.stopped():
                 raise
-            log("设备：打开热点提醒被取消；退回回环路线")
+            log("设备：开启热点提醒被取消；退回回环路线")
             return None
         return found[0] if found else None
 
@@ -1386,7 +1386,7 @@ class App:
 
         threading.Thread(target=load, daemon=True, name="versions").start()
 
-    def set_custom(self, path):
+    def set_custom(self, path, origin=None):
         """Keeps an IPA as Custom. One that just came in (downloads/Custom.part)
         is read for what it is first, and takes the last import's place only
         when it's an app: anything else leaves that one where it is."""
@@ -1404,7 +1404,10 @@ class App:
             os.replace(part, path)
         sidestore_inside = any("/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
                                for n in names)
+        if origin is None:
+            origin = (catalog.kept(path) or {}).get("origin") or "custom"
         custom = {"path": path, "name": peek.name, "bundle_id": peek.id, "version": peek.version,
+                  "origin": origin,
                   "minimum_os": peek.minimum_os,
                   "size": os.path.getsize(path), "recognized": catalog.recognize(peek.id, sidestore_inside)}
         with self.lock:
@@ -1412,7 +1415,7 @@ class App:
             self.i["choice"] = {"build": catalog.CUSTOM, "channel": catalog.STABLE, "version": None}
         return custom
 
-    def _downloaded_custom(self, url, sha256=""):
+    def _downloaded_custom(self, url, sha256="", origin="custom"):
         """`url` downloaded, checked to be an IPA (and against `sha256` when
         given), and kept as Custom (`set_custom`)."""
         self.mobile.require_internet("download")
@@ -1426,7 +1429,7 @@ class App:
         if not catalog.is_zip(part):
             os.remove(part)
             raise Failure("那个链接不是 IPA。")
-        return self.set_custom(part)
+        return self.set_custom(part, origin)
 
     def custom_kept(self, name):
         """A kept download picked as Custom: only a file all_kept lists, by
@@ -1467,8 +1470,10 @@ class App:
         except OSError as e:
             log("下载：%s 仍留在 %s（%s）" % (peek.name, src, e))
             return
+        with self.lock:
+            origin = self.i["custom"].get("origin", "") if self.i["custom"] and self.i["custom"]["path"] == src else ""
         catalog.keep_info(dest, {"build": catalog.CUSTOM, "channel": catalog.STABLE,
-                                 "version": peek.version, "key": "",
+                                 "version": peek.version, "key": "", "origin": origin,
                                  "size": os.path.getsize(dest), "sha256": "",
                                  "name": peek.name})
         with self.lock:
@@ -1500,8 +1505,11 @@ class App:
             with self.lock:
                 if self.i["custom"] and self.i["custom"]["path"] == src:
                     self.i["custom"]["path"] = dest
+        with self.lock:
+            origin = self.i["custom"].get("origin", "") if self.i["custom"] else ""
         catalog.keep_info(dest, {"build": catalog.CUSTOM, "channel": catalog.STABLE, "version": prepared.version,
-                                 "key": "", "size": os.path.getsize(dest), "sha256": "", "name": prepared.name})
+                                 "key": "", "origin": origin, "size": os.path.getsize(dest), "sha256": "",
+                                 "name": prepared.name})
         return dest
 
     def set_step(self, key, st):
@@ -2478,7 +2486,7 @@ class App:
         why = catalog.ios_problem("%s %s" % (app["name"], v["version"]), ios, v.get("min_os"), v.get("max_os"), major)
         if why:
             raise Failure(why)
-        self._downloaded_custom(v["url"], v.get("sha256") or "")
+        self._downloaded_custom(v["url"], v.get("sha256") or "", origin="source")
         return "%s %s 已准备好安装。" % (app["name"], v["version"])
 
     # ------------------------------------------------------------ Settings

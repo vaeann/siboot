@@ -66,7 +66,7 @@ def refused_on_mobile_data(host, port):
             "拒绝了连接。请开启飞行模式，保持 Loopback 开启，然后重试。") % (host, port)
 NO_ANSWER = "设备停止应答了。请将 Loopback 关闭再开启，然后重试。"
 # With a pairing file that needs no VPN (`direct_endpoints`).
-NO_NETWORK = "siboot V 经 Wi-Fi 连接这台设备。请加入一个 Wi-Fi，或打开个人热点，然后重试。"
+NO_NETWORK = "siboot V 经 Wi-Fi 连接这台设备。请加入一个 Wi-Fi，或开启个人热点，然后重试。"
 OTHER_NETWORK = "试试另一个网络：在 Wi-Fi 上就开个人热点，在个人热点上就连 Wi-Fi。"
 NOT_REACHED = "siboot V 连不上这台设备。" + OTHER_NETWORK
 NOT_REACHED_BACKUP = (NOT_REACHED + "如果还是不行，设置备用连接：在 siboot V 的「设置」里，"

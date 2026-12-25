@@ -328,6 +328,8 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .popup .head img { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--hairline); flex: none; }
 .popup .head > .icon { width: 30px; height: 30px; }
 .popup h2 { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 600; }
+.popup.centered .head { justify-content: center; text-align: center; }
+.popup.centered .lead, .popup.centered .msg { text-align: center; }
 .popup .msg { color: var(--secondary); font-size: 15px; overflow-wrap: anywhere; }
 .popup .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .popup .actions .btn { width: 100%; }
@@ -383,20 +385,19 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
           word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(var(--tint) / .06);
           border: 1px solid var(--hairline); color: var(--secondary); }
-/* Settings' colors: the presets, then any other by its code or from the color picker. */
-.color-swatches { display: flex; margin: 0 -4px; }
-.color-swatch { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
-.color-swatch > span { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--hairline2); display: grid;
+/* Settings' colors: the presets in a row, any other by tapping its code at the row's end. */
+.color-group { display: flex; flex-direction: column; gap: 2px; }
+.color-row { display: flex; align-items: center; }
+.color-swatches { display: flex; flex: 1; min-width: 0; margin: 0 -4px; }
+.color-swatch { flex: 1; min-width: 0; height: 40px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.color-swatch > span { width: min(26px, calc(100% - 2px)); aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--hairline2); display: grid;
                  place-items: center; transition: transform .22s var(--ease); }
 .color-swatch:active > span { transform: scale(.88); }
-.color-swatch .icon { width: 17px; height: 17px; stroke-width: 2.8; }
-.hexcode { display: inline-flex; align-items: center; gap: 1px; color: var(--secondary); font: 16px var(--mono); }
-.hexcode input { width: 7ch; padding: 4px 0; border: 0; outline: none; background: none; color: var(--text);
-                 font: inherit; text-transform: uppercase; }
-input[type=color] { -webkit-appearance: none; appearance: none; width: 34px; height: 34px; padding: 0; border: 0;
-                    border-radius: 50%; background: none; flex: none; cursor: pointer; }
-input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
-input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); border-radius: 50%; }
+.color-swatch .icon { width: 15px; height: 15px; stroke-width: 2.8; }
+.hexcode { position: relative; flex: none; padding: 10px 0 10px 6px; color: var(--secondary);
+           font: 13px var(--mono); cursor: pointer; }
+.hexcode input[type=color] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
+                             background: none; opacity: 0; cursor: pointer; }
 .desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
@@ -747,6 +748,12 @@ function expiry(unix, long) {
 }
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const channelName = ch => ch === 'stable' ? '正式版' : ch === 'nightly' ? '每夜版' : cap(ch);
+// A kept download's label: a source download is 自定义, one's own file or
+// link is 临时包 (the next one takes its place); the three builds keep
+// 正式版/每夜版. Kept before origins were recorded: no label, unknown.
+const downloadLabel = f => f.build === 'custom'
+  ? (f.origin === 'source' ? '自定义' : f.origin === 'custom' ? '临时包' : '')
+  : channelName(f.channel);
 function hostOf(url) { try { return new URL(url).host; } catch (e) { return url; } }
 
 // --------------------------------------------------------------- the model
@@ -1005,6 +1012,7 @@ window.addEventListener('resize', () => {
 
 /** Picks what to install, shown at once; siboot's next state confirms it. */
 function choose(build, channel) {
+  if (S.run.done && !S.run.running) { clearTimeout(runDoneTimer); S.run.done = null; act('dismiss', null, true); }
   S.choice = {build, channel, version: null};
   ui.picker = false;
   ui.versionsAsked = null;
@@ -1207,14 +1215,26 @@ function pipFollow() {
 const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
 
 /** What changed since the last poll that the page reacts to on its own. */
+let runDoneTimer = 0;
+/** A finished install's card goes away on its own after a few seconds, so it
+ *  never sits over the next install's button as a stale 重新安装. Picking the
+ *  app's card again brings the install button back. */
+function scheduleRunDismiss() {
+  clearTimeout(runDoneTimer);
+  runDoneTimer = setTimeout(() => {
+    if (S && !S.run.running && S.run.done && !ui.runPopup) act('dismiss', null, true);
+  }, 5000);
+}
 function track(old, next) {
-  if (!old) return;
+  if (!old) { if (next.run.done && !next.run.running && !stepsLeft(next.run.done)) scheduleRunDismiss(); return; }
+  if (!next.run.running && next.run.done && JSON.stringify(old.custom) !== JSON.stringify(next.custom)) act('dismiss', null, true);
   if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
   if (old.app_ids && !next.app_ids) delete ui.loaded['tools/entitlements'];
-  if (next.run.running) ui.runPopup = false;
+  if (next.run.running) { ui.runPopup = false; clearTimeout(runDoneTimer); }
+  else if (old.run.running && next.run.done && !stepsLeft(next.run.done)) scheduleRunDismiss();
   else if (old.run.running && (next.run.error ? !cancelled(next.run.error) : stepsLeft(next.run.done))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
@@ -1424,7 +1444,7 @@ function installHeader() {
   else if (d.vpn === true && d.mobile) dot = dotLine('正在使用蜂窝数据', 'warning');
   else if (d.vpn === true) dot = dotLine(known || '回环已开启', 'positive');
   else if (S.direct === 'ready') dot = dotLine('免回环直连可用', 'positive');
-  else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒打开热点', 'warning');
+  else if (S.direct === 'hotspot') dot = dotLine('纯蜂窝 · 免回环可能会提醒开启热点', 'warning');
   else if (d.vpn === false) dot = dotLine('回环已关闭', 'negative');
   else dot = dotLine(d.paired ? '已配对 ' + (d.name || thisDevice()) : '尚未配对', 'muted');
   return [brand('SibootLogo', 'siboot V', dot), updateBanner()];
@@ -1480,7 +1500,7 @@ function importControl() {
       icon('chevron', 'chev muted')) : null,
     ui.keptOpen && h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
       h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + (f.version ? ' ' + f.version : '')),
-        h('div', {class: 'meta'}, [f.build === 'custom' ? '临时包' : channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+        h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
       secondary('选择', async () => { const j = await act('custom_kept', {file: f.file});
         if (j && j.ok) { ui.keptOpen = false; render(); } },
                 {small: true, disabled: busy()})))),
@@ -1529,7 +1549,7 @@ function requirement() {
   }
   if (d.reach === 'network') {
     return note('wifi', 'warning', '连接 Wi-Fi', d.direct
-      ? 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '。附近没有 Wi-Fi？改打开个人热点即可，不需要任何设备加入。'
+      ? 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '。附近没有 Wi-Fi？改开启个人热点即可，不需要任何设备加入。'
       : 'siboot V 通过 Wi-Fi 连接' + thisDevice() + '。请先加入一个网络，然后重试。', again);
   }
   if (d.reach === 'loopback' || (!d.reach && d.vpn === false && S.direct !== 'ready' && S.direct !== 'hotspot')) {
@@ -2197,29 +2217,18 @@ const clearColors = () => queueColors({main_color: '', secondary_color: ''});
 function colorRows(key, title, desc) {
   const now = colorNow(key);
   const digits = text => text.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 6);
-  // Six digits count as they're typed; a short code ("26E") once typing ends, and anything else goes back.
-  const typed = e => {
-    const d = digits(e.target.value);
-    if (d !== e.target.value.toUpperCase()) e.target.value = d;
-    if (d.length === 6) pickColor(key, d);
-  };
-  const done = e => {
-    const d = digits(e.target.value);
-    if (d.length === 3) pickColor(key, d.replace(/./g, '$&$&'));
-    e.target.value = colorNow(key);
-  };
-  return [h('div', {class: 'subhead'}, title + (desc ? ' · ' + desc : '')),
-    h('div', {class: 'color-swatches', role: 'radiogroup', 'aria-label': title, 'data-k': key}, PRESETS.map(([name, hex]) =>
-      h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(colorMode() && now === hex),
-                   'data-k': name, onclick: () => pickColor(key, hex)},
-        h('span', {style: `background:#${hex};color:${contrast(rgbOf(hex), WHITE) >= 3 ? '#fff' : '#33222a'}`},
-          colorMode() && now === hex && icon('check'))))),
-    h('div', {class: 'rows', 'data-k': key + '-custom'}, h('div', {class: 'row'}, h('span', {class: 'grow'}, '自定义'),
-      h('label', {class: 'hexcode'}, '#', h('input', {type: 'text', value: now, maxlength: 7, 'aria-label': title + '十六进制色号',
-        autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', oninput: typed, onchange: done,
-        onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }})),
-      h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title,
-                  oninput: e => pickColor(key, digits(e.target.value))})))];
+  return h('div', {class: 'color-group', 'data-k': key},
+    h('div', {class: 'subhead'}, title + (desc ? ' · ' + desc : '')),
+    h('div', {class: 'color-row'},
+      h('div', {class: 'color-swatches', role: 'radiogroup', 'aria-label': title}, PRESETS.map(([name, hex]) =>
+        h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(colorMode() && now === hex),
+                     'data-k': name, onclick: () => pickColor(key, hex)},
+          h('span', {style: `background:#${hex};color:${contrast(rgbOf(hex), WHITE) >= 3 ? '#fff' : '#33222a'}`},
+            colorMode() && now === hex && icon('check'))))),
+      // The code at the row's end is the custom color: tapping it opens the system picker.
+      h('label', {class: 'hexcode', 'data-k': key + '-custom'}, '#' + now,
+        h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title + '自定义颜色',
+                    oninput: e => pickColor(key, digits(e.target.value))}))));
 }
 
 function settingsBody() {
@@ -2274,7 +2283,7 @@ function settingsBody() {
         kv('已配对', d.paired ? d.name || d.imported || '是' : '否'),
         (d.paired || S.self_pair) && d.reach && kv('连接', reachText(d)),
         !d.reach && kv('本机回环', S.direct === 'ready' ? '免回环'
-          : S.direct === 'hotspot' ? '免回环 · 需打开热点'
+          : S.direct === 'hotspot' ? '免回环 · 需开启热点'
           : d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
         d.backup && kv(d.direct ? '备用连接' : '回环',
                        d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
@@ -2285,18 +2294,18 @@ function settingsBody() {
                        'aria-label': '后台保活',
                        onclick: () => saveSetting({keepalive: (S.settings || {}).keepalive === false})},
             h('span', {class: 'knob'}))),
-        switchRow('自动打开热点', 'auto_hotspot', ['纯蜂窝时用「',
+        switchRow('自动开启热点', 'auto_hotspot', ['纯蜂窝时用「',
           h('a', {href: 'https://www.icloud.com/shortcuts/cac6c05dab5d404c9f403784f61b96bb',
                   onclick: e => { e.preventDefault();
                     openLink('https://www.icloud.com/shortcuts/cac6c05dab5d404c9f403784f61b96bb'); }}, '控制热点'),
           '」快捷指令。']),
-        (S.settings || {}).auto_hotspot && h('div', {class: 'row', 'data-k': '打开热点延迟'},
-          h('div', {class: 'grow text'}, h('div', {}, '打开热点延迟'), h('div', {class: 'meta'}, '倒计时后打开')),
+        (S.settings || {}).auto_hotspot && h('div', {class: 'row', 'data-k': '开启热点延迟'},
+          h('div', {class: 'grow text'}, h('div', {}, '开启热点延迟'), h('div', {class: 'meta'}, '倒计时后开启')),
           h('button', {class: 'linkish', type: 'button', 'aria-label': '减少延迟',
-                       onclick: () => saveSetting({hotspot_delay: Math.max(0, ((S.settings || {}).hotspot_delay ?? 3) - 1)})}, '−'),
-          h('span', {style: 'min-width:36px;text-align:center'}, String((S.settings || {}).hotspot_delay ?? 3) + ' 秒'),
+                       onclick: () => saveSetting({hotspot_delay: Math.max(0, ((S.settings || {}).hotspot_delay ?? 5) - 1)})}, '−'),
+          h('span', {style: 'min-width:36px;text-align:center'}, String((S.settings || {}).hotspot_delay ?? 5) + ' 秒'),
           h('button', {class: 'linkish', type: 'button', 'aria-label': '增加延迟',
-                       onclick: () => saveSetting({hotspot_delay: Math.min(10, ((S.settings || {}).hotspot_delay ?? 3) + 1)})}, '+')),
+                       onclick: () => saveSetting({hotspot_delay: Math.min(10, ((S.settings || {}).hotspot_delay ?? 5) + 1)})}, '+')),
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', '另一个应用正在响应它'),
         (d.mobile || S.mobile.on) && kv('蜂窝数据模式', S.mobile.on ? '已开启（测试版）' : '开始操作时提供'),
         kv('开发者模式', d.devmode == null ? '未检查' : d.devmode ? '已开启' : '已关闭')),
@@ -2321,7 +2330,7 @@ function settingsBody() {
     card(sectionTitle('file', '下载'),
       S.downloads.length ? h('div', {class: 'rows'}, (ui.dlOpen ? S.downloads : S.downloads.slice(0, 3)).map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + ' ' + f.version),
-          h('div', {class: 'meta'}, [channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+          h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
         secondary('删除', () => act('delete_download', {file: f.file}), {small: true, danger: true, disabled: busy()}))))
       : meta('暂无下载。'),
       S.downloads.length > 3 && h('div', {class: 'btns', style: 'justify-content:center;padding-top:4px'},
@@ -2339,11 +2348,10 @@ function settingsBody() {
       meta('绝不包含密码或验证码。'),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
     card(sectionTitle('palette', '外观'),
-      h('div', {}, h('div', {class: 'subhead'}, '主题'),
-        h('div', {class: 'rows theme-row'}, ['mist', 'warm', 'cocoa'].map(name =>
-          radio(THEMES[name], !colorMode() && themeNow === name, () => pickTheme(name))))),
-      h('div', {}, h('div', {class: 'subhead'}, '配色'),
-        colorRows('main_color', '主色', '按钮和链接'), colorRows('secondary_color', '副色', '页面和卡片背景')),
+      h('div', {class: 'rows theme-row'}, ['mist', 'warm', 'cocoa'].map(name =>
+        radio(THEMES[name], !colorMode() && themeNow === name, () => pickTheme(name)))),
+      colorRows('main_color', '主色', '按钮和链接'),
+      colorRows('secondary_color', '副色', '页面和卡片背景'),
       colorMode() &&
         h('div', {class: 'btns'}, secondary('恢复主题', clearColors))),
     card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
@@ -2412,8 +2420,8 @@ async function saveFile(f) {
   if (j.ok) toast(j.message);
 }
 
-function popup({art, icon: ic, tone, title, body, actions}) {
-  return h('div', {class: 'popup'},
+function popup({art, icon: ic, tone, title, body, actions, center}) {
+  return h('div', {class: 'popup' + (center ? ' centered' : '')},
     h('div', {class: 'head'}, art && h('img', {src: art.includes('/') ? art : 'assets/' + art + '.png?v=5', alt: ''}),
       ic && icon(ic, tone || 'accent'), h('h2', null, title)),
     body, h('div', {class: 'actions'}, actions));
@@ -2597,6 +2605,7 @@ function mobilePopup(q) {
   const wait = q.waiting && h('div', {class: 'wait' + (q.waiting.startsWith('飞行模式已打开') ? ' warning' : '')},
                               spinner(), h('span', null, q.waiting));
   return popup({icon: q.stage === 'airplane_on' ? 'airplane' : 'antenna', tone: 'warning', title: q.title,
+    center: q.center,
     body: [para(q.message, 'lead'), q.notes.map(n => para(n)), steps(q.steps), wait],
     actions: secondary('取消', cancel)});
 }
@@ -2617,7 +2626,7 @@ function connectionPopup(q) {
   if (q.stage === 'network') {
     return popup({icon: 'wifi', tone: 'warning', title: '连接 Wi-Fi', body: [
       steps(['siboot V 通过 Wi-Fi 连接' + thisDevice() + '。在「设置」App 中打开 Wi-Fi，加入一个网络。',
-             '附近没有 Wi-Fi？在「设置」App 中打开个人热点，打开「允许其他人加入」。不需要任何设备加入。',
+             '附近没有 Wi-Fi？在「设置」App 中开启个人热点，打开「允许其他人加入」。不需要任何设备加入。',
              '回到 ' + APP() + '。siboot V 会自动继续。']),
       waitLine(q.waiting)], actions: cancel});
   }
@@ -2648,7 +2657,7 @@ function directReason() {
   if (S.direct === 'ready' || S.direct === 'hotspot' || S.device.reach === 'direct') return '';
   if (!(S.device.records || {}).lockdown)
     return '当前配对文件没有 Lockdown 记录，不能免回环。';
-  return '当前网络下不能免回环：连上 Wi-Fi，或纯蜂窝时打开个人热点。';
+  return '当前网络下不能免回环：连上 Wi-Fi，或纯蜂窝时开启个人热点。';
 }
 
 /** The direct popup's body: direct works, no loopback software needed. */
@@ -2663,7 +2672,7 @@ function directBody() {
     h('div', {class: 'rows'},
       row('Lockdown记录', '可免回环直连', 'on', 'check'),
       ready ? row('当前网络', 'Wi-Fi', 'on', 'check')
-            : row('当前网络', '纯蜂窝 · 需打开热点', 'warn', 'warn')),
+            : row('当前网络', '纯蜂窝 · 需开启热点', 'warn', 'warn')),
   ];
 }
 
@@ -2749,7 +2758,7 @@ function localBuild(l) {
 
 function runPopup() {
   const r = S.run;
-  const close = () => { ui.runPopup = false; render(); };
+  const close = () => { ui.runPopup = false; render(); if (r.done) scheduleRunDismiss(); };
   const open = url => openLink(url);
   if (r.done) {
     const d = r.done;
