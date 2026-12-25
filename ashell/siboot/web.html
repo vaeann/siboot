@@ -136,6 +136,16 @@ a { color: var(--accent); text-decoration: none; }
 .card > p:not([class]) { font-size: 16px; }
 .section-title { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
 .section-title .icon { color: var(--accent); }
+/* The log card's title-row icons: a 40px tap area each, pulled in by
+   negative margins so the row stays title-height and the last icon lines
+   up with the card's right edge. */
+.log-actions { display: flex; flex: none; margin: -10px -10px -10px 0; }
+.icon-btn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0;
+            background: none; border: 0; border-radius: var(--r-control); color: var(--accent); }
+.icon-btn .icon { width: 22px; height: 22px; }
+.icon-btn:active { background: var(--control); }
+.icon-btn:disabled { opacity: .35; }
+.section-title .icon-btn.danger .icon { color: var(--negative); }
 .section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
                   padding: 0; width: 100%; text-align: left; }
 .chev { transition: transform .35s var(--ease); }
@@ -206,6 +216,12 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
+.switch { width: 51px; height: 31px; border-radius: 999px; flex: none; padding: 0; position: relative;
+          background: var(--control); border: 1px solid var(--hairline2); transition: background .25s; }
+.switch .knob { position: absolute; top: 1px; left: 1px; width: 27px; height: 27px; border-radius: 50%;
+                background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .25); transition: transform .25s; }
+.switch.on { background: var(--accent); border-color: var(--accent); }
+.switch.on .knob { transform: translateX(20px); }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 .record-mark { display: inline-flex; vertical-align: -3px; margin-left: 5px; }
 .record-mark .icon { width: 16px; height: 16px; stroke-width: 2.6; }
@@ -328,6 +344,17 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
 .popup .wait.warning { color: var(--warning); }
 .popup h2 .badge { vertical-align: 3px; }
+.popup.reconnecting { align-items: center; text-align: center; padding: 32px 24px 28px;
+  background: radial-gradient(190px 170px at 50% 86px, rgb(var(--glow) / .4), rgb(var(--glow) / 0) 70%), var(--raised); }
+.popup.reconnecting img { width: 84px; height: 84px; border-radius: 20px; border: 1px solid var(--hairline);
+  object-fit: cover; flex: none; box-shadow: 0 10px 36px rgb(var(--glow) / .45); }
+.popup.reconnecting h2 { font-size: 21px; }
+.reconnect-dots { display: flex; gap: 12px; align-items: center; height: 10px; }
+.reconnect-dots span { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none;
+  animation: reconnect-dot 1.2s ease-in-out infinite; }
+.reconnect-dots span:nth-child(2) { animation-delay: .18s; }
+.reconnect-dots span:nth-child(3) { animation-delay: .36s; }
+@keyframes reconnect-dot { 0%, 100% { opacity: .25; transform: scale(.72); } 40% { opacity: 1; transform: scale(1); } }
 .bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
            border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); }
 .otp-wrap { position: relative; display: block; }
@@ -383,6 +410,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
   .popup { animation-name: fade; }
   .sheet { transition: none; }
   .spinner { animation-duration: 2.4s; }
+  .reconnect-dots span { animation: none; opacity: .55; }
   .bar.indet > div { animation: none; width: 100%; opacity: .4; }
 }
 @keyframes fade { from { opacity: 0; } }
@@ -468,6 +496,12 @@ const ICONS = {
   antenna: 'M12 10.4V21M12 10.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM9 6a4.2 4.2 0 0 0 0 6M15 6a4.2 4.2 0 0 1 0 6' +
            'M6.2 3.5a7.8 7.8 0 0 0 0 11M17.8 3.5a7.8 7.8 0 0 1 0 11',
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
+  copy: 'M10 3.5h8a2 2 0 0 1 2 2v8M6 9.5h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  'eye-off': 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' +
+             'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4 4l16 16',
+  trash: 'M4.5 6.5h15M9.5 6V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6' +
+         'M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12M10 10.5v6M14 10.5v6',
 };
 
 /** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
@@ -510,6 +544,12 @@ function button(label, onclick, o = {}) {
 }
 const primary = (label, onclick, o = {}) => button(label, onclick, Object.assign({primary: true}, o));
 const secondary = (label, onclick, o = {}) => button(label, onclick, o);
+
+/** An icon alone as a button (the log card's title row); the label is for
+    VoiceOver and the morph, there is no text to read. */
+const iconBtn = (ic, label, onclick, o = {}) =>
+  h('button', {class: 'icon-btn' + (o.danger ? ' danger' : ''), type: 'button', disabled: !!o.disabled,
+               onclick, 'data-k': label, 'aria-label': label, title: label}, icon(ic));
 
 function bar(pct) {
   return h('div', {class: 'bar' + (pct == null ? ' indet' : '')}, h('div', {style: pct == null ? null : 'width:' + pct + '%'}));
@@ -859,9 +899,15 @@ document.addEventListener('visibilitychange', () => {
   ping(); pollSoon(); repaint();
   if (ui.local && ui.local.closeWhenOn) act('check', null, true);
 });
-// Hidden: another app came in front (siboot knows then that the app it opened did).
-const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
-document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
+// Hidden: another app came in front (siboot knows then that the app it opened did),
+// and 后台保活 starts; back in front it stops. Each word carries its time, so one
+// overtaken on the way is ignored. The beacon is what still gets out as iOS stops
+// the page; locking the screen hides it the same way.
+const hidden = () => { try { navigator.sendBeacon('api/hidden', String(Date.now())); } catch (e) { /* no beacon */ } };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hidden();
+  else fetch('api/visible', {method: 'POST', body: String(Date.now())}).catch(() => {});
+});
 window.addEventListener('pagehide', hidden);
 window.addEventListener('pageshow', () => repaint());
 
@@ -1914,6 +1960,13 @@ function settingsBody() {
         kv('本机回环', S.direct === 'ready' ? '免回环'
           : S.direct === 'hotspot' ? '免回环 · 需开关热点'
           : d.vpn == null ? '未检查' : d.vpn ? (d.via ? '已开启 · ' + d.via : '已开启') : '已关闭'),
+        h('div', {class: 'row', 'data-k': '后台保活'},
+          h('div', {class: 'grow text'}, h('div', {}, '后台保活'), h('div', {class: 'meta'}, '切后台保活 10 分钟')),
+          h('button', {class: 'switch' + ((S.settings || {}).keepalive === false ? '' : ' on'), type: 'button',
+                       role: 'switch', 'aria-checked': (S.settings || {}).keepalive === false ? 'false' : 'true',
+                       'aria-label': '后台保活',
+                       onclick: () => saveSetting({keepalive: (S.settings || {}).keepalive === false})},
+            h('span', {class: 'knob'}))),
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', '另一个应用正在响应它'),
         (d.mobile || S.mobile.on) && kv('蜂窝数据模式', S.mobile.on ? '已开启（测试版）' : '开始操作时提供'),
         kv('开发者模式', d.devmode == null ? '未检查' : d.devmode ? '已开启' : '已关闭')),
@@ -1933,10 +1986,13 @@ function settingsBody() {
           h('div', {class: 'meta'}, [channelName(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
         secondary('删除', () => act('delete_download', {file: f.file}), {small: true, danger: true, disabled: busy()}))))
       : meta('暂无下载。')),
-    card(sectionTitle('list', '日志'),
+    card(sectionTitle('list', '日志', h('div', {class: 'log-actions'},
+        ui.log == null ? iconBtn('eye', '显示日志', loadLog)
+        : [iconBtn('refresh', '重新加载', loadLog),
+           iconBtn('copy', '复制', () => copyText(ui.log), {disabled: !ui.log}),
+           iconBtn('eye-off', '隐藏日志', () => { ui.log = null; render(); }),
+           iconBtn('trash', '删除日志', deleteLog, {danger: true, disabled: busy()})])),
       meta('绝不包含密码或验证码。'),
-      h('div', {class: 'btns'}, secondary(ui.log == null ? '显示日志' : '重新加载', loadLog),
-        ui.log && secondary('复制', () => copyText(ui.log))),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
     card(sectionTitle('sliders', '背景色'),
       h('div', {class: 'rows'}, Object.entries(THEMES).map(([key, label]) =>
@@ -1967,6 +2023,15 @@ async function loadLog() {
     toast('无法读取日志。', true);
   }
   render();
+}
+
+function deleteLog() {
+  localPopup({title: '删除日志吗？', ok: '删除', danger: true,
+    message: '日志文件和内存里的记录都会删掉，删掉后找不回来。',
+    onok: async () => {
+      const j = await act('delete_log');
+      if (j.ok) { ui.log = ''; toast('日志已删除。'); render(); }
+    }});
 }
 
 // ------------------------------------------------------------------ popups
@@ -2029,7 +2094,10 @@ function drawOverlay() {
     build = () => lost >= 15
       ? popup({icon: 'warn', tone: 'warning', title: 'siboot V 无响应',
                body: h('p', {class: 'msg'}, '在 ' + APP() + ' 中输入 sibootv。此页面会重新连接。'), actions: secondary('重试', poll)})
-      : popup({art: 'SibootLogo', title: '正在重新连接…', body: h('div', {class: 'dotline'}, spinner(), '请稍候。'), actions: null});
+      : h('div', {class: 'popup reconnecting'},
+          h('img', {src: 'assets/SibootLogo.png?v=5', alt: ''}),
+          h('h2', null, '正在重新连接'),
+          h('div', {class: 'reconnect-dots', 'aria-hidden': 'true'}, h('span'), h('span'), h('span')));
   } else if (!S) {
     sig = shape = 'none';
     build = () => null;

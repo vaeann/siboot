@@ -146,7 +146,7 @@ def _keep(done):
     except Exception as e:
         log("awake: no silent audio: %s" % e)
         return
-    log("awake: silent audio on (siboot JIT)")
+    log("awake: silent audio on")
     try:
         while not done.wait(2):
             try:

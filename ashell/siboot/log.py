@@ -73,3 +73,25 @@ def line(text):
 def recent():
     with _lock:
         return list(_recent)
+
+
+def clear():
+    """Deletes the log, file and memory alike (Settings › 日志 › 删除日志).
+    Under the same lock `line` writes with, so a line being written lands
+    either before the delete (and goes with it) or after (and starts the
+    new log); the open file is closed first, or the next line would go on
+    appending to a deleted file nobody can read."""
+    global _file, _written
+    with _lock:
+        _recent.clear()
+        if _file is not None:
+            try:
+                _file.close()
+            except OSError:
+                pass
+            _file = None
+        _written = 0
+        try:
+            os.remove(state.path("siboot.log"))
+        except OSError:
+            pass

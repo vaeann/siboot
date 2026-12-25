@@ -42,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import app as app_mod
 from . import ashell, catalog, devicekind, state
+from . import log as log_mod
 from .apple import anisette
 from .device import wireguard
 from .log import line as log
@@ -258,10 +259,15 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.web.app
         if route == "/api/upload":
             return self._json(self._upload(app))
-        if route == "/api/hidden":
-            # The page went hidden (a beacon): another app came in front (ashell.open_url).
-            self._body(1 << 10)
-            app.hidden_at = time.time()
+        if route in ("/api/hidden", "/api/visible"):
+            # The page went hidden (a beacon) or came back: another app came
+            # in front (ashell.open_url), and 后台保活 starts/stops. The body
+            # is the page's stamp, so a word overtaken on the way is ignored.
+            try:
+                at = float(self._body(1 << 10) or 0)
+            except ValueError:
+                at = 0.0
+            (app.page_hidden if route == "/api/hidden" else app.page_visible)(at)
             return self._send(204)
         if route == "/api/use":
             self._body(1 << 10)
@@ -502,6 +508,7 @@ def action(app, r, web):
         if a == "settings":
             # Tools › JIT's script per app (state.settings).
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
+            app.keepalive_sync()   # the 后台保活 switch going off stops a hold at once
             return ok
         if a == "sources_refresh":
             app.refresh_catalog()
@@ -529,6 +536,12 @@ def action(app, r, web):
             return ok
         if a == "delete_download":
             catalog.delete_kept(_s(r, "file"))
+            return ok
+        if a == "delete_log":
+            # Not logged after: the page shows the log empty, and a line
+            # about the delete would be the one line left in it. (The
+            # "page: delete_log" above is written before, so it goes too.)
+            log_mod.clear()
             return ok
         if a in ("devmode_show", "devmode_on"):
             on = a == "devmode_on"

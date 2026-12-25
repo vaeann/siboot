@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import (VERSION, ashell, catalog, devicekind, handoff, held, install, lcapps, loopback,
+from . import (VERSION, ashell, awake, catalog, devicekind, handoff, held, install, lcapps, loopback,
                mobiledata, sources, state)
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
@@ -26,6 +26,12 @@ STEPS = ("network", "pair", "connect", "signin", "download", "sign", "install", 
 PENDING, ACTIVE, WAITING, DONE, FAILED = "pending", "active", "waiting", "done", "failed"
 
 DEVMODE_OFF = "开发者模式未打开。"
+
+# 后台保活: with the switch on (settings keepalive, default on) and a task
+# running, going to the background keeps a-Shell running this long (awake's
+# silent audio); coming back, the task ending, or the switch going off stops
+# it at once.
+KEEPALIVE_SECS = 600
 
 
 def no_device():
@@ -274,6 +280,11 @@ class App:
         self.current = None         # its Cancel (an Event), which its thread also has in `local`
         self.local = threading.local()
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
+        self._page_hidden = False
+        self._visibility_at = 0.0   # the page's stamp of its last hidden/visible word (stale ones ignored)
+        self._keep_lock = threading.Lock()
+        self._keep_release = None   # awake.hold()'s release while 后台保活 holds a-Shell
+        self._keep_deadline = 0.0
         self.on_updated = None      # set by main: siboot starts again into a new build
         self.headless = False       # `sibootv refresh` / `openjit` with no page to answer on (main)
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
@@ -459,6 +470,66 @@ class App:
             return False
         return True
 
+    # ------------------------------------------------------------ 后台保活
+
+    def page_hidden(self, at=0.0):
+        """The page went to the background (its beacon; locking counts too)."""
+        if at and at < self._visibility_at:
+            return
+        self._visibility_at = at or self._visibility_at
+        self.hidden_at = time.time()
+        self._page_hidden = True
+        self.keepalive_sync()
+
+    def page_visible(self, at=0.0):
+        """The page is in front again: 后台保活 stops, its ten minutes reset."""
+        if at and at < self._visibility_at:
+            return
+        self._visibility_at = at or self._visibility_at
+        self._page_hidden = False
+        self.keepalive_sync()
+
+    def _keepalive_wanted(self):
+        return self._page_hidden and self.busy() and state.settings()["keepalive"]
+
+    def keepalive_sync(self):
+        """Starts 后台保活 when it should hold (switch on, a task running, page
+        hidden, its ten minutes not spent) and stops it when it shouldn't.
+        Called on hidden/visible, on a task starting, and on the switch."""
+        with self._keep_lock:
+            if self._keepalive_wanted():
+                if self._keep_release is None and time.time() < self.hidden_at + KEEPALIVE_SECS:
+                    self._keep_deadline = self.hidden_at + KEEPALIVE_SECS
+                    self._keep_release = awake.hold()
+                    threading.Thread(target=self._keepalive_watch, args=(self._keep_release,),
+                                     daemon=True, name="keepalive").start()
+                    log("保活：切后台，保活 %d 分钟" % (KEEPALIVE_SECS // 60))
+            elif self._keep_release is not None:
+                self._keepalive_stop("回前台/任务结束/开关关")
+
+    def _keepalive_stop(self, why):
+        """Under _keep_lock."""
+        release, self._keep_release = self._keep_release, None
+        if release is not None:
+            release()
+            log("保活：停（%s）" % why)
+
+    def _keepalive_watch(self, release):
+        """Stops this hold at its ten minutes, or sooner when the task ends
+        or the switch goes off (coming back stops it in keepalive_sync)."""
+        while True:
+            with self._keep_lock:
+                if self._keep_release is not release:
+                    return
+                left = self._keep_deadline - time.time()
+                if left <= 0:
+                    self._keepalive_stop("满 %d 分钟" % (KEEPALIVE_SECS // 60))
+                    return
+                if not self._keepalive_wanted():
+                    self._keepalive_stop("回前台/任务结束/开关关")
+                    return
+            time.sleep(min(2.0, left))
+
     def note_failure(self, tool, title, error):
         """A tool's failure that came without a task to show it in (SideStore's
         answer while siboot was busy): shown unless a task is running."""
@@ -506,7 +577,9 @@ class App:
         with self.lock:
             self.job += 1
             self.current = threading.Event()
-            return self.job, self.current
+            job = self.job, self.current
+        self.keepalive_sync()   # a task starting while the page is hidden holds too
+        return job
 
     def spawn_task(self, tool, title, job, quiet=False):
         """Runs `job(app)` as the one tool task; its message or error ends it.

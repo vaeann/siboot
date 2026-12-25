@@ -81,6 +81,24 @@ class Small(unittest.TestCase):
         self.assertTrue(400000 < len(kept) <= log.TRIMMED)
         self.assertTrue(kept.startswith("line ") and kept.endswith("line 299999\n") and text.endswith(kept))
 
+    def test_clearing_the_log_deletes_file_and_memory(self):
+        from siboot import state
+        log.line("before the delete")
+        path = state.path("siboot.log")
+        self.assertTrue(os.path.exists(path))
+        self.assertTrue(any("before the delete" in l for l in log.recent()))
+        log.clear()
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(log.recent(), [])
+        # Writing goes on afterwards, into a fresh file with only the new line.
+        log.line("after the delete")
+        with open(path) as f:
+            kept = f.read()
+        self.assertIn("after the delete", kept)
+        self.assertNotIn("before the delete", kept)
+        log.clear()
+        log.clear()  # deleting an already empty log is fine
+
     def test_second_factor_ways(self):
         listed = {"trustedPhoneNumbers": [{"id": 3, "pushMode": "voice", "numberWithDialCode": "+90 (•••) •••-••12"},
                                           {"id": 2, "pushMode": "sms", "nonFTEU": True}],

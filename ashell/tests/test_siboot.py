@@ -1769,7 +1769,8 @@ class InLiveContainer(unittest.TestCase):
         # Tools › JIT's pick: kept in settings.json, known keys of the right type only.
         self.assertEqual(web.action(siboot, {"action": "settings", "settings": {
             "jit_scripts": {"com.example.app": "geode", "x": 3}, "nonsense": 1}}, None), {"ok": True})
-        self.assertEqual(siboot.snapshot()["settings"], {"jit_scripts": {"com.example.app": "geode"}})
+        self.assertEqual(siboot.snapshot()["settings"],
+                         {"jit_scripts": {"com.example.app": "geode"}, "theme": "mist", "keepalive": True})
 
     def test_the_launch_carries_the_arguments(self):
         sent = {}
@@ -1779,6 +1780,69 @@ class InLiveContainer(unittest.TestCase):
         self.assertEqual(sent["body"]["options"]["arguments"], ["-selected", "Emu.app"])
         apps.launch("com.example.app", False)
         self.assertEqual(sent["body"]["options"]["arguments"], [])
+
+
+class Keepalive(unittest.TestCase):
+    """后台保活: switch on (default) and a task running, hiding the page holds
+    a-Shell (awake.hold) for ten minutes; coming back, the task ending, the
+    switch going off, or the ten minutes running out stops it."""
+
+    def test_holds_only_while_hidden_busy_and_switched_on(self):
+        from siboot import awake
+        holds = []
+        real_hold, real_secs = awake.hold, app_mod.KEEPALIVE_SECS
+        awake.hold = lambda: holds.append(False) or (lambda: holds.__setitem__(-1, True))
+        state.save_settings({"keepalive": True})
+        siboot = app_mod.App()
+        at = [1000.0]
+        def hidden():
+            at[0] += 1000
+            siboot.page_hidden(at[0])
+        def visible():
+            at[0] += 1000
+            siboot.page_visible(at[0])
+        try:
+            hidden()
+            self.assertEqual(holds, [], "no task: no hold")
+            visible()
+            siboot.busy_lock.acquire()
+            hidden()
+            self.assertEqual(holds, [False], "task running, hidden: held")
+            visible()
+            self.assertEqual(holds, [True], "back in front: stopped")
+            state.save_settings({"keepalive": False})
+            hidden()
+            self.assertEqual(len(holds), 1, "switch off: no hold")
+            visible()
+            state.save_settings({"keepalive": True})
+            hidden()
+            self.assertEqual(holds, [True, False])
+            state.save_settings({"keepalive": False})
+            siboot.keepalive_sync()
+            self.assertEqual(holds, [True, True], "switch off stops a hold")
+            visible()
+            state.save_settings({"keepalive": True})
+            app_mod.KEEPALIVE_SECS = 0.2
+            hidden()
+            deadline = time.monotonic() + 5
+            while not holds[-1] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(holds[-1], "the minutes ran out: stopped")
+            visible()
+            app_mod.KEEPALIVE_SECS = real_secs
+            hidden()
+            self.assertFalse(holds[-1])
+            siboot.busy_lock.release()
+            deadline = time.monotonic() + 5
+            while not holds[-1] and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(holds[-1], "task ended: stopped")
+            visible()
+        finally:
+            awake.hold, app_mod.KEEPALIVE_SECS = real_hold, real_secs
+            state.save_settings({"keepalive": True})
+            if siboot.busy():
+                siboot.busy_lock.release()
 
 
 class JitFromTheAppsCode(unittest.TestCase):
