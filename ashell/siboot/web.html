@@ -68,11 +68,12 @@ html[data-theme="cocoa"] {
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--page); touch-action: manipulation; }
+html { -webkit-text-size-adjust: 100%; background: var(--page); touch-action: manipulation; transition: background-color .3s var(--ease); }
 body {
   margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
   background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(var(--glow) / .45), rgb(var(--glow) / 0)) no-repeat;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+  transition: background-color .3s var(--ease), color .3s var(--ease);
 }
 body.locked { overflow: hidden; }
 button, input { font: inherit; color: inherit; }
@@ -379,6 +380,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
           border: 1px solid var(--hairline); color: var(--secondary); }
 /* Settings' colors: the presets, then any other by its code or from the color picker. */
 .color-swatches { display: flex; margin: 0 -4px; }
+.dimmed { opacity: .45; }
 .color-swatch { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
 .color-swatch > span { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--hairline2); display: grid;
                  place-items: center; transition: transform .22s var(--ease); }
@@ -777,7 +779,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false, pickOpen: false, dlOpen: false,
+  route: 'install', settings: false, picker: false, advanced: false, homeHelp: false, keptOpen: false, pickOpen: false, dlOpen: false, aniOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
@@ -817,11 +819,8 @@ const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png?v=5';
 
 // ---------------------------------------------------------------- theme
 
-const THEMES = {warm: '暖灰粉', mist: '雾粉', cocoa: '可可奶茶粉'};
+const THEMES = {warm: '暖灰粉', mist: '雾粉', cocoa: '奶茶粉'};
 const THEME_META = {warm: ['dark', '#241a1e'], mist: ['light', '#f7eef1'], cocoa: ['dark', '#2a1e1a']};
-const THEME_SWATCH = {warm: 'linear-gradient(135deg, #e8a2b4 50%, #32242a 50%)',
-                      mist: 'linear-gradient(135deg, #c2567a 50%, #f7eef1 50%)',
-                      cocoa: 'linear-gradient(135deg, #eda27e 50%, #3a2a24 50%)'};
 let themeNow = THEMES[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : 'mist';
 function applyTheme(name) {
   themeNow = THEMES[name] ? name : 'mist';
@@ -836,7 +835,7 @@ function applyTheme(name) {
 // siboot V's own themes: nothing picked ('' in settings) is the theme as it is, 雾粉 by default. The main color fills
 // the buttons and gives text, icons and the glow their shade, moved only as far as they have to be to read on the
 // theme's cards; the secondary one gives the page, cards, popups and quiet buttons their hue, kept as light (雾粉) or
-// as dark (暖灰粉, 可可奶茶粉) as the theme's own. siboot V's 豆沙粉 pictures keep their colors either way.
+// as dark (暖灰粉, 奶茶粉) as the theme's own. siboot V's 豆沙粉 pictures keep their colors either way.
 
 const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
 const THEME_RGB = {
@@ -844,9 +843,8 @@ const THEME_RGB = {
   warm: {page: [36, 26, 30], card: [50, 36, 42], raised: [61, 44, 52], muted: [176, 138, 150], text: [251, 243, 246]},
   cocoa: {page: [42, 30, 26], card: [58, 42, 36], raised: [70, 52, 44], muted: [189, 154, 134], text: [253, 244, 238]},
 };
-/** The colors offered with one tap: siboot V's 豆沙粉 first, then SideInstaller's. */
-const PRESETS = [['豆沙粉', 'C2567A'], ['蓝', '2669ED'], ['紫', '824AE4'], ['粉', 'DB2C87'], ['红', 'DB2B33'],
-                 ['橙', 'F97D14'], ['黄', 'F5BF0D'], ['绿', '118A41'], ['青', '0B8589']];
+/** 配色预设，主色副色同一套、各 5 个。主题（雾粉/暖灰粉/奶茶粉）是整套自定义配色，与配色二选一。 */
+const PRESETS = [['蓝', '2669ED'], ['紫', '824AE4'], ['粉', 'DB2C87'], ['绿', '118A41'], ['青', '0B8589']];
 
 const rgbOf = hex => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
 const mix = (c, to, percent) => c.map((v, k) => Math.round(v + (to[k] - v) * percent / 100));
@@ -891,7 +889,7 @@ function paint() {
   colorShades = null;
   const css = document.documentElement.style;
   for (const k of ['--page', '--card', '--raised', '--bar', '--sheet-head', '--control', '--hairline', '--hairline2',
-                   '--muted', '--navy', '--blue', '--accent', '--tint', '--glow', '--shadow', '--scrim', '--seg',
+                   '--muted', '--navy', '--blue', '--accent', '--tint', '--glow', '--shadow', '--scrim', '--seg', '--text', '--secondary', '--thumb',
                    '--on-blue']) css.removeProperty(k);
   if (!main && !secondary) return;
   const base = THEME_RGB[themeNow] || THEME_RGB.mist, dark = themeNow !== 'mist';
@@ -926,6 +924,12 @@ function paint() {
       css.setProperty('--scrim', mix(sec, BLACK, 55).join(' '));
     }
     set('--page', page); set('--card', card); set('--raised', raised); set('--muted', muted);
+    // 文字色跟副色同色相：深底浅字、浅底深字，不再残留主题粉调。
+    const text = dark ? toned(sec, base.text)
+                      : toward(mix(sec, BLACK, 78), BLACK, c => contrast(c, card) >= 7);
+    set('--text', text);
+    set('--secondary', text, dark ? .64 : .68);
+    set('--thumb', dark ? raised : WHITE);
     set('--bar', page, dark ? .88 : .86); set('--sheet-head', page, dark ? .92 : .9);
     document.querySelector('meta[name="theme-color"]').content =
       '#' + page.map(v => v.toString(16).padStart(2, '0')).join('');
@@ -1325,9 +1329,9 @@ function render() {
   } else if (r === 'about') {
     fill('top', J(['top', busy()]), topBar);
     fill('header', J(['header', S.update_available, taskFor('about'), busy()]), () => [h('h1', {class: 'page-title'}, '设置'), updateBanner()]);
-    fill('body', J([S.account, S.anisette, S.anisette_servers, S.device, S.direct, S.downloads, ui.log,
+    fill('body', J([S.account, S.anisette, S.anisette_servers, S.anisette_current, S.device, S.direct, S.downloads, ui.log,
                     taskFor('settings'), taskFor('about'), S.version, busy(), S.loopback.wireguard && S.loopback.wireguard.error,
-                    ui.homeHelp, ui.dlOpen, S.settings]), settingsBody);
+                    ui.homeHelp, ui.dlOpen, ui.aniOpen, S.settings]), settingsBody);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, '原作 FrizzleM · siboot V 由 vaeann 维护'));
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
@@ -2156,8 +2160,8 @@ const switchRow = (label, key, sub) => h('div', {class: 'row', 'data-k': key},
     h('span', {class: 'knob'})));
 
 /** A color as it's in Settings, six hex digits: nothing picked is the theme's own (雾粉's by default). */
-const COLOR_DEFAULT = {main_color: {mist: 'C2567A', warm: 'C46A84', cocoa: 'D18A5F'},
-                       secondary_color: {mist: 'E8A2B4', warm: 'E8A2B4', cocoa: 'EDA27E'}};
+const COLOR_DEFAULT = {main_color: {mist: 'C2567A', warm: 'E8A2B4', cocoa: 'EDA27E'},
+                       secondary_color: {mist: 'F7EEF1', warm: '241A1E', cocoa: '2A1E1A'}};
 const colorNow = key => (S.settings || {})[key] || COLOR_DEFAULT[key][themeNow];
 let colorTimer = 0;
 /** Shown at once, and kept once the picker rests: it sends a color for each move in it. 雾粉's own is kept as '',
@@ -2174,7 +2178,16 @@ function queueColors(picked) {
     if (ui.unsaved === saving) ui.unsaved = null;
   }, 300);
 }
-const pickColor = (key, hex) => queueColors({[key]: hex === COLOR_DEFAULT[key].mist ? '' : hex});
+const colorMode = () => !!((S.settings || {}).main_color || (S.settings || {}).secondary_color);
+function pickTheme(name) {
+  applyTheme(name);
+  queueColors({theme: themeNow, main_color: '', secondary_color: ''});
+}
+function pickColor(key, hex) {
+  // 选配色主题就不生效：主副色都写明，没选的那边用当前生效值补上。
+  const other = key === 'main_color' ? 'secondary_color' : 'main_color';
+  queueColors({[key]: hex, [other]: (S.settings || {})[other] || colorNow(other)});
+}
 const clearColors = () => queueColors({main_color: '', secondary_color: ''});
 function colorRows(key, title) {
   const now = colorNow(key);
@@ -2192,10 +2205,10 @@ function colorRows(key, title) {
   };
   return [h('div', {class: 'subhead'}, title),
     h('div', {class: 'color-swatches', role: 'radiogroup', 'aria-label': title, 'data-k': key}, PRESETS.map(([name, hex]) =>
-      h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(now === hex),
+      h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(colorMode() && now === hex),
                    'data-k': name, onclick: () => pickColor(key, hex)},
         h('span', {style: `background:#${hex};color:${contrast(rgbOf(hex), WHITE) >= 3 ? '#fff' : '#33222a'}`},
-          now === hex && icon('check'))))),
+          colorMode() && now === hex && icon('check'))))),
     h('div', {class: 'rows', 'data-k': key + '-custom'}, h('div', {class: 'row'}, h('span', {class: 'grow'}, '自定义'),
       h('label', {class: 'hexcode'}, '#', h('input', {type: 'text', value: now, maxlength: 7, 'aria-label': title + '十六进制色号',
         autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', oninput: typed, onchange: done,
@@ -2212,7 +2225,7 @@ function settingsBody() {
   const useAnisette = () => {
     const url = ui.anisetteUrl.trim();
     if (!url) return;
-    act('anisette', {url}).then(j => { if (j.ok) { ui.anisetteUrl = ''; render(); } });
+    act('anisette', {url}).then(j => { if (j.ok) { ui.anisetteUrl = ''; ui.aniOpen = false; render(); } });
   };
   return [
     card(sectionTitle('person', 'Apple ID'),
@@ -2225,12 +2238,24 @@ function settingsBody() {
           message: '已安装的应用在到期前仍可继续使用。', onok: () => act('sign_out')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('lock', 'Anisette 服务器'),
       meta('自动模式会依次尝试每个服务器。'),
-      h('div', {class: 'rows'}, radio('自动', !S.anisette, () => act('anisette', {url: ''})),
-        S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u, () => act('anisette', {url: u}))),
-        custom && radio(hostOf(S.anisette), true, () => {})),
-      h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: '自定义服务器 URL', value: ui.anisetteUrl,
+      !ui.aniOpen && h('div', {class: 'rows'},
+        h('button', {class: 'row choice on', type: 'button', 'aria-expanded': 'false',
+                     onclick: () => { ui.aniOpen = true; render(); }},
+          h('span', {class: 'grow'}, S.anisette ? hostOf(S.anisette)
+            : '自动 · ' + hostOf(S.anisette_current || S.anisette_servers[0] || '')),
+          icon('check', 'accent'), icon('chevron', 'chev muted'))),
+      ui.aniOpen && h('div', {class: 'rows'},
+        radio('自动 · ' + hostOf(S.anisette_current || S.anisette_servers[0] || ''), !S.anisette,
+              () => { ui.aniOpen = false; act('anisette', {url: ''}); }),
+        S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u,
+              () => { ui.aniOpen = false; act('anisette', {url: u}); })),
+        custom && radio(hostOf(S.anisette), true, () => { ui.aniOpen = false; render(); })),
+      ui.aniOpen && h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: '自定义服务器 URL', value: ui.anisetteUrl,
         inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
-        secondary('使用', useAnisette))),
+        secondary('使用', useAnisette)),
+      ui.aniOpen && h('div', {class: 'btns', style: 'justify-content:center;padding-top:4px'},
+        h('button', {class: 'linkish', type: 'button', 'aria-expanded': 'true',
+                     onclick: () => { ui.aniOpen = false; render(); }}, '收起'))),
     card(sectionTitle('phone', deviceKind()),
       h('div', {class: 'rows'},
         kv('已配对', d.paired ? d.name || d.imported || '是' : '否'),
@@ -2247,6 +2272,7 @@ function settingsBody() {
                        'aria-label': '后台保活',
                        onclick: () => saveSetting({keepalive: (S.settings || {}).keepalive === false})},
             h('span', {class: 'knob'}))),
+        switchRow('自动开关热点', 'auto_hotspot', '纯蜂窝时用「控制热点」快捷指令'),
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', '另一个应用正在响应它'),
         (d.mobile || S.mobile.on) && kv('蜂窝数据模式', S.mobile.on ? '已开启（测试版）' : '开始操作时提供'),
         kv('开发者模式', d.devmode == null ? '未检查' : d.devmode ? '已开启' : '已关闭')),
@@ -2288,15 +2314,13 @@ function settingsBody() {
             secondary('隐藏', () => { ui.log = null; render(); }, {small: true, key: 'log-hide', aria: '隐藏日志'}))),
       meta('绝不包含密码或验证码。'),
       ui.log != null && h('pre', {class: 'log'}, ui.log || '为空。')),
-    card(sectionTitle('sliders', '背景色'),
-      h('div', {class: 'rows'}, Object.entries(THEMES).map(([key, label]) =>
-        h('button', {class: 'row choice' + (themeNow === key ? ' on' : ''), type: 'button', 'data-k': key,
-                     onclick: () => { applyTheme(key); saveSetting({theme: key}); }},
-          h('span', {class: 'swatch', style: 'background:' + THEME_SWATCH[key]}),
-          h('span', {class: 'grow'}, label), themeNow === key && icon('check', 'accent'))))),
-    card(sectionTitle('palette', '配色'), colorRows('main_color', '主色'), colorRows('secondary_color', '副色'),
-      meta('卡片、弹窗和次要按钮会带上副色的色调。默认是雾粉配色。'),
-      ((S.settings || {}).main_color || (S.settings || {}).secondary_color) &&
+    card(sectionTitle('palette', '外观'),
+      h('div', {class: colorMode() ? 'dimmed' : ''}, h('div', {class: 'subhead'}, '主题'),
+        h('div', {class: 'rows'}, ['mist', 'warm', 'cocoa'].map(name =>
+          radio(THEMES[name], !colorMode() && themeNow === name, () => pickTheme(name))))),
+      h('div', {class: colorMode() ? '' : 'dimmed'}, h('div', {class: 'subhead'}, '配色'),
+        colorRows('main_color', '主色'), colorRows('secondary_color', '副色')),
+      colorMode() &&
         h('div', {class: 'btns'}, secondary('恢复默认配色', clearColors))),
     card(sectionTitle('power', 'siboot V ' + S.version), taskBox('about'),
       h('div', {class: 'btns'},

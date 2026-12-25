@@ -305,6 +305,7 @@ class App:
         self._direct_lock = threading.Lock()
         self._direct_cache = (None, "none")   # (when, direct status for the page)
         self._direct_computing = False
+        self._auto_hotspot_opened = False   # 自动开关热点 opened it: only then does the end close it
         self.apple_pair = None      # (GrandSlam, Account)
         self.answers = {}           # question id -> [Event, answer]
         self.job = 0                # which install or task runs: a cancelled one ends without a word
@@ -426,6 +427,7 @@ class App:
                 "catalog_at": apps_at, "refreshing": i["refreshing"], "updates": sources_updates(apps, entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
+                "anisette_current": (gsa.saved_route() or (anisette.SERVERS[0],))[0],
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "direct": direct,
                 "self_pair": flow.can_self_pair(), "lockdown_works": flow.lockdown_works(),
                 "this_ios": ashell.ios_text(),
@@ -706,6 +708,7 @@ class App:
                 log("任务：%s" % title)
                 result, error = self._call(job)
                 self.mobile.finish(mobile)
+                self._close_auto_hotspot()
                 hold = held.last()
                 if error and hold and hold.at > started:
                     error = "%s 期间 iOS 让 %s 停了 %d 秒。%s" % (error, ashell.app_name(), hold.secs, held.WHY)
@@ -915,14 +918,76 @@ class App:
             log("设备：免回环直连没打开（%s %s：%s）；退回回环路线" % (source[0], source[1], e))
             return None
 
+    def _hotspot_notice(self, title):
+        """The hotspot popup's own style, words only, briefly: 即将自动打开热点 /
+        即将关闭热点 before the 控制热点 shortcut is run."""
+        with self.lock:
+            self.i["next_id"] += 1
+            qid = self.i["next_id"]
+            self.i["question"] = {"id": qid, "kind": "mobile", "stage": "hotspot", "title": title,
+                                  "message": "", "options": [], "steps": [], "notes": [],
+                                  "button": "", "email": "", "waiting": None}
+        time.sleep(1.2)
+        with self.lock:
+            if self.i["question"] and self.i["question"]["id"] == qid:
+                self.i["question"] = None
+
+    def _run_hotspot_shortcut(self):
+        return self.open_app("shortcuts://run-shortcut?name=%E6%8E%A7%E5%88%B6%E7%83%AD%E7%82%B9")
+
+    def _auto_hotspot(self):
+        """自动开关热点 on, mobile data alone, no bridge: notice, run the
+        控制热点 toggle shortcut, wait for the bridge. The source to dial
+        from, or None to fall back to the manual popup (shortcut missing,
+        or no bridge in time). Only a bridge100 source counts as ours to
+        close at the end; Wi-Fi appearing meanwhile is the user's."""
+        log("设备：纯蜂窝且个人热点网桥不在；自动打开热点")
+        self._hotspot_notice("即将自动打开热点")
+        if not self._run_hotspot_shortcut():
+            log("设备：「控制热点」快捷指令没打开；退回手动开关热点提醒")
+            return None
+        for _ in range(30):
+            self.check_cancel()
+            _links, sources = netinfo.direct_state()
+            if sources:
+                if sources[0][0] == "bridge100":
+                    self._auto_hotspot_opened = True
+                log("设备：%s %s 已出现，继续免回环直连" % sources[0])
+                return sources[0]
+            time.sleep(1.0)
+        log("设备：自动打开热点后网桥没出现；退回手动开关热点提醒")
+        return None
+
+    def _close_auto_hotspot(self):
+        """The run's or task's end: close the hotspot only when 自动开关热点
+        opened it. The user's own hotspot (bridge already there, or opened
+        by hand) is never toggled; nor is a bridge already gone, which the
+        toggle would turn back on."""
+        if not self._auto_hotspot_opened:
+            return
+        self._auto_hotspot_opened = False
+        _links, sources = netinfo.direct_state()
+        if not any(s[0] == "bridge100" for s in sources):
+            log("设备：自动打开的热点网桥已不在；不调快捷指令")
+            return
+        log("设备：自动关闭热点")
+        self._hotspot_notice("即将关闭热点")
+        self._run_hotspot_shortcut()
+
     def _wait_hotspot(self):
-        """On mobile data alone with no hotspot bridge yet: the popup that
-        has the user wake it by hand (Settings › Personal Hotspot, "Allow
-        Others to Join" off and on again), waiting as long as it takes --
-        bridge100 appearing, or Wi-Fi coming on, closes it by itself.
-        Returns the source to dial from, or None when its Cancel was
-        tapped: the loopback routes then, as if direct hadn't been tried.
-        Cancelling the whole run still raises Cancelled."""
+        """On mobile data alone with no hotspot bridge yet: 自动开关热点 runs
+        the 控制热点 shortcut first when its switch is on; else (or when that
+        brought no bridge) the popup that has the user wake it by hand
+        (Settings › Personal Hotspot, "Allow Others to Join" off and on
+        again), waiting as long as it takes -- bridge100 appearing, or Wi-Fi
+        coming on, closes it by itself. Returns the source to dial from, or
+        None when its Cancel was tapped: the loopback routes then, as if
+        direct hadn't been tried. Cancelling the whole run still raises
+        Cancelled."""
+        if state.settings()["auto_hotspot"]:
+            source = self._auto_hotspot()
+            if source is not None:
+                return source
         log("设备：纯蜂窝且个人热点网桥不在；显示开关热点提醒")
         found = []
 
@@ -1483,6 +1548,7 @@ class App:
                 except Exception as e:
                     done, error, guide = None, words(e), None
                 self.mobile.finish(mobile)
+                self._close_auto_hotspot()
                 with self.lock:
                     if self.job != number or cancel.is_set():
                         log("安装：取消后结束")

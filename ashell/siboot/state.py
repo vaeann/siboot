@@ -87,7 +87,8 @@ def read_text(name, default=""):
 # (Ann's mist by default) and its two colors, six hex digits each ("": the
 # theme's own), Pause to switch VPNs, and 后台保活.
 DEFAULTS = {"jit_scripts": {}, "theme": "mist", "keepalive": True,
-            "pause_for_vpn": False, "main_color": "", "secondary_color": ""}
+            "pause_for_vpn": False, "main_color": "", "secondary_color": "",
+            "auto_hotspot": False}
 
 _settings_lock = threading.Lock()
 
