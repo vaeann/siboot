@@ -385,7 +385,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
           word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(var(--tint) / .06);
           border: 1px solid var(--hairline); color: var(--secondary); }
-/* Settings' colors: the presets in a row, any other by tapping its code at the row's end. */
+/* Settings' colors: the presets in a row, any other from the custom row under it. */
 .color-group { display: flex; flex-direction: column; gap: 2px; }
 .color-row { display: flex; align-items: center; }
 .color-swatches { display: flex; flex: 1; min-width: 0; margin: 0 -4px; }
@@ -394,10 +394,13 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
                  place-items: center; transition: transform .22s var(--ease); }
 .color-swatch:active > span { transform: scale(.88); }
 .color-swatch .icon { width: 15px; height: 15px; stroke-width: 2.8; }
-.hexcode { position: relative; flex: none; padding: 10px 0 10px 6px; color: var(--secondary);
-           font: 13px var(--mono); cursor: pointer; }
-.hexcode input[type=color] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
-                             background: none; opacity: 0; cursor: pointer; }
+.custom-color { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px;
+                padding: 8px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
+                background: rgb(var(--tint) / .03); cursor: pointer; }
+.custom-color .hexcode { flex: none; color: var(--secondary); font: 15px var(--mono); }
+.custom-color .swatch { width: 40px; height: 40px; }
+.custom-color input[type=color] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
+                                  background: none; opacity: 0; cursor: pointer; }
 .desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
@@ -2224,11 +2227,14 @@ function colorRows(key, title, desc) {
         h('button', {class: 'color-swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(colorMode() && now === hex),
                      'data-k': name, onclick: () => pickColor(key, hex)},
           h('span', {style: `background:#${hex};color:${contrast(rgbOf(hex), WHITE) >= 3 ? '#fff' : '#33222a'}`},
-            colorMode() && now === hex && icon('check'))))),
-      // The code at the row's end is the custom color: tapping it opens the system picker.
-      h('label', {class: 'hexcode', 'data-k': key + '-custom'}, '#' + now,
-        h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title + '自定义颜色',
-                    oninput: e => pickColor(key, digits(e.target.value))}))));
+            colorMode() && now === hex && icon('check')))))),
+    // The whole custom row opens the system picker.
+    h('label', {class: 'custom-color', 'data-k': key + '-custom'},
+      h('span', {class: 'grow'}, '自定义'),
+      h('span', {class: 'hexcode'}, '#' + now),
+      h('span', {class: 'swatch', style: `background:#${now}`}),
+      h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title + '自定义颜色',
+                  oninput: e => pickColor(key, digits(e.target.value))})));
 }
 
 function settingsBody() {
