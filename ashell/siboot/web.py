@@ -348,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
 class Web:
     """The page's server at 127.0.0.1:`port`, under `key`."""
 
-    every, late = 3, 8      # watch: seconds between checks; a check this late means a-Shell was stopped
-    page_dead, page_grace = 15, 6   # no page heartbeat this long: white; after a stop, this long to answer
+    every, late = 1, 8      # watch: seconds between checks; a check this late means a-Shell was stopped
+    page_dead, page_grace = 15, 2   # no page heartbeat this long: white; after a stop, this long to answer
 
     def __init__(self, app, port, key, on_quit, bridge=None):
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
@@ -377,19 +377,22 @@ class Web:
 
     def answers(self):
         try:
-            with socket.create_connection(("127.0.0.1", self.port), timeout=3) as s:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=1) as s:
                 s.sendall(("GET /%s/api/ping HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % (self.key, self.port)).encode())
                 return s.recv(16).startswith(b"HTTP/1.0 200")
         except OSError:
             return False
 
     def watch(self):
-        """Asks its own address every 3 s; two misses in a row make the
-        listener again (iOS takes a suspended app's sockets). Gaps from a
-        stopped a-Shell don't count."""
+        """Asks its own address every second; two misses in a row make the
+        listener again (iOS takes a suspended app's sockets), and the first
+        miss right after a-Shell was stopped does too, so a white page is
+        back in about two seconds. Gaps from a stopped a-Shell don't count
+        as misses before that first check."""
         misses, last = 0, time.time()
         while not self.stopped.wait(self.every):
-            if time.time() - last > self.late:
+            just_resumed = time.time() - last > self.late
+            if just_resumed:
                 misses = 0          # late by far: a-Shell was stopped; judge from now on
                 self.resumed = time.time()
             answered = self.answers()
@@ -399,7 +402,7 @@ class Web:
             else:
                 misses += 1
                 log("web: the page's address didn't answer (%d)" % misses)
-                if misses >= 2:
+                if misses >= 2 or just_resumed:
                     log("web: making the page's listener again")
                     try:
                         self.server.shutdown()
