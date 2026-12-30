@@ -1,34 +1,36 @@
 """A small x86-64 interpreter for running a macOS library's code on-device.
 
-Step 2 of on-device anisette: prove the machinery, honestly. This runs
-synthetic code and simple compiled functions against fake memory. It does
-NOT run Apple's real ADI library yet -- that needs dyld fixups/relocations,
-Objective-C and CoreFoundation, TLS, exceptions, and the full instruction
-set, none of which are here. Anything outside the subset stops the run
-with the exact stuck point (pc + what it wanted) instead of a fake answer,
-so the next step is driven by where it actually stops.
+This runs Apple's real CoreADI library (fetched and verified by
+fetch.py) through initialize, provisioning and sign-in data
+generation. The instruction set covers the integer core plus
+SSE/SSE2/SSE3/SSSE3/SSE4.1 packed and scalar forms a compiler
+emits for hashing and copying; anything outside it (AES-NI,
+AVX, x87, TLS segment access) stops the run with the exact
+stuck point instead of a fake answer. CPUID deliberately claims
+only SSE/SSE2, so dispatch cannot steer onto paths that would
+only block -- the library reaches a few SSSE3 instructions
+anyway, and those are implemented without advertising them.
 
 What is here:
-  * the common integer instruction subset (mov/lea, add/sub/and/or/xor,
-    cmp/test, shifts, imul/mul/div, push/pop, call/ret, jmp/jcc, cmov,
-    setcc, movzx/movsx/movsxd, string ops, a few SSE moves);
-  * fake memory only: the image's segments, a capped heap and stack, each
-    with read/write/execute permissions enforced. Guest code can never
-    reach host memory, files, or the network through this VM;
-  * imports and syscalls answered from a whitelist only (malloc family,
-    mem*/str* basics, clock, getpid, write-to-nowhere...). An import or
-    syscall not on the list -- objc_msgSend, dlopen, open, socket -- stops
-    the run. Identity-shaped questions (sysctlbyname, getenv) answer
-    "not there" unless the caller explicitly supplies values;
-  * hard caps: instructions, wall-clock seconds, total mapped memory,
-    heap, stack; a cancel flag checked regularly; one run at a time
-    (a second run, even re-entrant from a handler, gets Busy);
-  * logging, when the caller asks for it, records only the stuck point
-    (kind, pc, import/syscall name or number) -- never register values,
-    memory contents, or anything identity-shaped.
+  * fake memory only: the image's segments, a capped heap and
+    stack, each with read/write/execute permissions enforced.
+    Guest code can never reach host memory, files, or the
+    network through this VM;
+  * imports and syscalls answered from a whitelist only, against
+    a virtual filesystem the caller seeds and persists. An
+    import or syscall not on the list stops the run;
+  * hard caps: instructions, wall-clock seconds, total mapped
+    memory, heap, stack; a cancel flag checked regularly; one
+    run at a time (a second run, even re-entrant from a
+    handler, gets Busy);
+  * logging, when the caller asks for it, records only the
+    stuck point (kind, pc, import/syscall name or number) --
+    never register values, memory contents, or anything
+    identity-shaped.
 
-Calling convention is System V AMD64: integer args rdi rsi rdx rcx r8 r9,
-return in rax, caller-saved rcx/rdx/rsi/rdi/r8-r11 clobbered by imports.
+Calling convention is System V AMD64: integer args rdi rsi rdx
+rcx r8 r9, return in rax, caller-saved rcx/rdx/rsi/rdi/r8-r11
+clobbered by imports.
 """
 
 import os
@@ -841,8 +843,67 @@ class VM:
             a = self._signed(self._get(operand, size, rex), size)
             self._imul_flags(a * imm, size)
             self._reg_write(reg, size, a * imm, rex)
-        elif opcode in (0xA4, 0xA5, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF):
+        elif opcode in (0xA4, 0xA5, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF,
+                        0xA6, 0xA7):                     # string ops + cmps
             self._string_op(opcode, size, rep)
+        elif opcode in (0xA0, 0xA1, 0xA2, 0xA3):         # mov moffs
+            s = 1 if opcode in (0xA0, 0xA2) else size
+            addr = self._imm(8)
+            if opcode in (0xA0, 0xA1):
+                self._reg_write(RAX, s,
+                                int.from_bytes(self.read(addr, s, pc=start),
+                                               "little"), rex)
+            else:
+                self.write(addr,
+                           (self._reg_read(RAX, s, rex)).to_bytes(s, "little"),
+                           pc=start)
+        elif opcode in (0xE0, 0xE1, 0xE2, 0xE3):         # loopcc / jrcxz
+            disp = self._imm(1, signed=True)
+            if opcode != 0xE3:
+                self.regs[RCX] = (self.regs[RCX] - 1) & MASK64
+            take = self.regs[RCX] == 0 if opcode == 0xE3 else \
+                self.regs[RCX] != 0 and (opcode == 0xE2
+                                         or self.zf == (opcode == 0xE1))
+            if take:
+                nxt = (self._cur + disp) & MASK64
+        elif opcode == 0x9C:                             # pushf
+            flags = (self.cf | 2 | self.pf << 2 | self.af << 4
+                     | self.zf << 6 | self.sf << 7 | self.df << 10
+                     | self.of << 11)
+            self._push(flags)
+        elif opcode == 0x9D:                             # popf
+            flags = self._pop()
+            self.cf, self.pf, self.af = flags & 1, flags >> 2 & 1, flags >> 4 & 1
+            self.zf, self.sf = flags >> 6 & 1, flags >> 7 & 1
+            self.df, self.of = flags >> 10 & 1, flags >> 11 & 1
+            self.cf, self.pf, self.af = bool(self.cf), bool(self.pf), bool(self.af)
+            self.zf, self.sf = bool(self.zf), bool(self.sf)
+            self.df, self.of = bool(self.df), bool(self.of)
+        elif opcode == 0x9E:                             # sahf
+            ah = self.regs[RAX] >> 8 & 0xFF
+            self.sf, self.zf, self.af = bool(ah & 0x80), bool(ah & 0x40), bool(ah & 0x10)
+            self.pf, self.cf = bool(ah & 4), bool(ah & 1)
+        elif opcode == 0x9F:                             # lahf
+            ah = (self.sf << 7 | self.zf << 6 | self.af << 4 | self.pf << 2
+                  | 2 | self.cf)
+            self.regs[RAX] = (self.regs[RAX] & ~0xFF00) | ah << 8
+        elif opcode in (0xF5, 0xF8, 0xF9):               # cmc / clc / stc
+            self.cf = not self.cf if opcode == 0xF5 else opcode == 0xF9
+        elif opcode == 0xC8:                             # enter imm16, imm8
+            frame, level = self._imm(2), self._imm(1) & 31
+            self._push(self.regs[RBP])
+            temp = self.regs[RSP]
+            for i in range(1, level):
+                self.regs[RBP] = (self.regs[RBP] - 8) & MASK64
+                self._push(int.from_bytes(
+                    self.read(self.regs[RBP], 8, pc=start), "little"))
+            if level:
+                self._push(temp)
+            self.regs[RBP] = temp
+            self.regs[RSP] = (self.regs[RSP] - frame) & MASK64
+        elif opcode == 0xD7:                             # xlat
+            addr = (self.regs[RBX] + (self.regs[RAX] & 0xFF)) & MASK64
+            self._reg_write(RAX, 1, self.read(addr, 1, pc=start)[0], rex)
         elif opcode in (0xFC, 0xFD):                     # cld / std
             self.df = opcode == 0xFD
         elif opcode == 0xCC:
@@ -915,8 +976,31 @@ class VM:
             signed = self._signed(value, size)
             carry = bool((signed >> (count - 1)) & 1)
             result = (signed >> count) & mask
-        else:                                     # rcl / rcr: not here
-            raise Blocked("instruction", "shift /%d" % op, self.rip)
+        elif op in (2, 3):                        # rcl / rcr through carry
+            # Rotate the (bits+1)-wide ring value:carry. The masked
+            # count is taken modulo bits+1 for the value, but CF is
+            # the ring bit that lands in the carry position either
+            # way. SF/ZF/PF follow the result here (architecturally
+            # undefined for rcl/rcr; deterministic beats stale).
+            ring = bits + 1
+            turn = count % ring
+            wide = value | ((1 if self.cf else 0) << bits)
+            if op == 2:
+                wide = ((wide << turn) | (wide >> (ring - turn))) \
+                    & ((1 << ring) - 1) if turn else wide
+            else:
+                wide = ((wide >> turn) | (wide << (ring - turn))) \
+                    & ((1 << ring) - 1) if turn else wide
+            result = wide & mask
+            carry = bool(wide >> bits & 1)
+            self._flags_logic(result, size)
+            self.cf = carry
+            if count == 1:
+                self.of = self.cf != bool(result >> (bits - 1)) \
+                    if op == 2 else \
+                    bool(result >> (bits - 1)) != bool(result >> (bits - 2) & 1)
+            self._set(operand, size, result, rex)
+            return
         self._flags_logic(result, size)
         self.cf = carry
         if count == 1:
@@ -1024,7 +1108,7 @@ class VM:
         raise Blocked("instruction", "group5 /%d" % op, start)
 
     def _string_op(self, opcode, size, rep):
-        step = 1 if opcode in (0xA4, 0xAA, 0xAC, 0xAE) else size
+        step = 1 if opcode in (0xA4, 0xA6, 0xAA, 0xAC, 0xAE) else size
         count = self.regs[RCX] if rep in (0xF2, 0xF3) else 1
         if rep in (0xF2, 0xF3):
             self._count(count)
@@ -1044,6 +1128,15 @@ class VM:
                 value = int.from_bytes(self.read(self.regs[RSI], step, pc=self.rip), "little")
                 self._reg_write(RAX, step, value, 0)
                 self.regs[RSI] = (self.regs[RSI] + direction) & MASK64
+            elif opcode in (0xA6, 0xA7):          # cmps
+                a = int.from_bytes(self.read(self.regs[RSI], step, pc=self.rip), "little")
+                b = int.from_bytes(self.read(self.regs[RDI], step, pc=self.rip), "little")
+                self._flags_sub(a, b, step)
+                self.regs[RSI] = (self.regs[RSI] + direction) & MASK64
+                self.regs[RDI] = (self.regs[RDI] + direction) & MASK64
+                if rep in (0xF2, 0xF3) and self.zf == (rep == 0xF2):
+                    self.regs[RCX] = (self.regs[RCX] - 1) & MASK64
+                    return
             else:                                 # scas
                 value = int.from_bytes(self.read(self.regs[RDI], step, pc=self.rip), "little")
                 self._flags_sub(self._reg_read(RAX, step, 0), value, step)
@@ -1090,12 +1183,98 @@ class VM:
             return None
         if opcode == 0x0B:
             raise Blocked("instruction", "ud2", start)
-        if opcode == 0x1F:                        # nop r/m
-            self._modrm(rex)
+        if 0x18 <= opcode <= 0x1F or opcode == 0x0D:
+            self._modrm(rex)                      # hint nop / prefetch r/m
             return None
-        if opcode == 0x1E:                        # endbr64 and friends
-            self._modrm(rex)
+        if opcode == 0xAE:                        # fences / clflush / fxsave
+            reg, operand = self._modrm(rex)
+            if operand[0] == "r" and (reg & 7) in (5, 6, 7):
+                return None                       # lfence/mfence/sfence
+            if operand[0] == "m" and (reg & 7) == 7:
+                return None                       # clflush
+            if operand[0] == "m" and (reg & 7) in (0, 1, 2, 3, 4, 6):
+                # fxsave/fxrstor/ldmxcsr/stmxcsr/xsave/xrstor: the
+                # guest's SSE state is the xmm file, already kept;
+                # a zeroed save area reads as reset state.
+                if (reg & 7) in (0, 2, 4):
+                    self.write(operand[1], b"\0" * 512, pc=start)
+                return None
+            raise Blocked("instruction", "0f ae /%d" % (reg & 7), start)
+        if opcode in (0xB0, 0xB1, 0xC0, 0xC1):    # cmpxchg / xadd
+            s = 1 if opcode in (0xB0, 0xC0) else size
+            reg, operand = self._modrm(rex)
+            old = self._get(operand, s, rex)
+            src = self._reg_read(reg, s, rex)
+            if opcode in (0xC0, 0xC1):            # xadd r/m, reg
+                self._set(operand, s, self._alu(0, old, src, s), rex)
+                self._reg_write(reg, s, old, rex)
+            else:                                 # cmpxchg r/m, reg
+                self._alu(7, self._reg_read(RAX, s, rex), old, s)
+                if self.zf:
+                    self._set(operand, s, src, rex)
+                else:
+                    self._reg_write(RAX, s, old, rex)
             return None
+        if opcode in (0xBC, 0xBD, 0xB8):          # bsf/bsr, tzcnt/lzcnt, popcnt
+            reg, operand = self._modrm(rex)
+            value = self._get(operand, size, rex)
+            bits = size * 8
+            if opcode == 0xB8:                    # popcnt (F3 prefix)
+                if prefix != 0xF3:
+                    raise Blocked("instruction", "opcode 0f 0xb8", start)
+                result = bin(value).count("1")
+                self._flags_logic(result, size)
+                self._reg_write(reg, size, result, rex)
+                return None
+            if prefix == 0xF3 and opcode == 0xBC:  # tzcnt
+                result = bits if not value else (value & -value).bit_length() - 1
+                self._flags_logic(result, size)
+                self.cf = value == 0
+                self._reg_write(reg, size, result, rex)
+                return None
+            if prefix == 0xF3 and opcode == 0xBD:  # lzcnt
+                result = bits - value.bit_length() if value else bits
+                self._flags_logic(result, size)
+                self.cf = value == 0
+                self._reg_write(reg, size, result, rex)
+                return None
+            self.zf = value == 0
+            if value:
+                result = (value & -value).bit_length() - 1 \
+                    if opcode == 0xBC else value.bit_length() - 1
+                self._reg_write(reg, size, result, rex)
+            return None
+        if opcode == 0xC7:                        # group 9
+            reg, operand = self._modrm(rex)
+            kind = reg & 7
+            if kind == 1 and operand[0] == "m":   # cmpxchg8b/16b
+                s = 16 if rex & 8 else 8
+                old = int.from_bytes(self.read(operand[1], s, pc=start),
+                                     "little")
+                want = self.regs[RDX] << 64 | self.regs[RAX] \
+                    if s == 16 else \
+                    (self.regs[RDX] & 0xFFFFFFFF) << 32 | (self.regs[RAX] & 0xFFFFFFFF)
+                self.zf = old == want
+                if self.zf:
+                    new = self.regs[RCX] << 64 | self.regs[RBX] \
+                        if s == 16 else \
+                        (self.regs[RCX] & 0xFFFFFFFF) << 32 | (self.regs[RBX] & 0xFFFFFFFF)
+                    self.write(operand[1], new.to_bytes(s, "little"), pc=start)
+                elif s == 16:
+                    self.regs[RDX], self.regs[RAX] = old >> 64, old & MASK64
+                else:
+                    self._reg_write(RDX, 4, old >> 32, rex)
+                    self._reg_write(RAX, 4, old, rex)
+                return None
+            if operand[0] == "r" and kind in (6, 7):
+                # rdrand / rdseed: entropy is the VM's rng either way;
+                # CF=1 says a value was available.
+                value = int.from_bytes(self.rng(size), "little")
+                self._reg_write(operand[1], size, value, rex)
+                self.cf = True
+                self.zf = self.sf = self.of = self.pf = self.af = False
+                return None
+            raise Blocked("instruction", "0f c7 /%d" % kind, start)
         if opcode == 0xA2:                        # cpuid
             self._cpuid()
             return None
@@ -1231,35 +1410,471 @@ class VM:
             return None
         if opcode == 0x38:                        # SSSE3 three-byte map
             return self._step_0f38(rex, prefix, start)
-        if opcode in (0x10, 0x11, 0x12, 0x13, 0x16, 0x17, 0x28, 0x29,
-                      0x50, 0x6E, 0x7E) or 0x60 <= opcode <= 0x7F \
-                or 0xC4 <= opcode <= 0xC6 or 0xD0 <= opcode <= 0xFF:
+        if opcode == 0x3A:                        # SSSE3/SSE4 imm8 map
+            return self._step_0f3a(rex, prefix, start)
+        if opcode in (0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                      0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+                      0x50, 0x6E, 0x7E) or 0x51 <= opcode <= 0x5F \
+                or 0x60 <= opcode <= 0x7F \
+                or 0xC2 <= opcode <= 0xC6 or 0xD0 <= opcode <= 0xFF:
             return self._sse(opcode, rex, prefix, start)
         raise Blocked("instruction", "opcode 0f %#04x" % opcode, start)
 
+    def _xmm_source(self, operand, width=16):
+        if operand[0] == "r":
+            return self.xmm[operand[1]] & ((1 << (width * 8)) - 1)
+        return int.from_bytes(self.read(operand[1], width, pc=self.rip),
+                              "little")
+
+    @staticmethod
+    def _lanes(value, bits):
+        mask = (1 << bits) - 1
+        return [(value >> (i * bits)) & mask for i in range(128 // bits)]
+
+    @staticmethod
+    def _pack(values, bits):
+        out, mask = 0, (1 << bits) - 1
+        for i, value in enumerate(values):
+            out |= (value & mask) << (i * bits)
+        return out
+
     def _step_0f38(self, rex, prefix, start):
-        """The 0F 38 map. The pinned CoreADI slice uses exactly one
-        instruction from it -- PSHUFB, at ten sites -- and reaches it
-        during provisioning even though CPUID does not claim SSSE3,
-        so the instruction is implemented without advertising the
-        feature (claiming it could reroute dispatch elsewhere)."""
+        """The 0F 38 map: SSSE3 and the SSE4.1 integer ops, plus
+        CRC32. The pinned CoreADI slice reaches PSHUFB during
+        provisioning even though CPUID does not claim SSSE3, so
+        these are implemented without advertising the features
+        (claiming them could reroute dispatch elsewhere). The
+        whole map is covered so a deeper provisioning path does
+        not stop one instruction at a time."""
         opcode = self._imm(1)
-        if opcode != 0x00 or prefix != 0x66:
+        if opcode in (0xF0, 0xF1) and prefix == 0xF2:   # crc32
+            reg, operand = self._modrm(rex)
+            s = 1 if opcode == 0xF0 else (8 if rex & 8 else 4)
+            crc = self._reg_read(reg, 4, rex)
+            data = self._get(operand, s, rex).to_bytes(s, "little")
+            for byte in data:                    # Castagnoli polynomial
+                crc ^= byte
+                for _ in range(8):
+                    crc = (crc >> 1) ^ (0x82F63B78 if crc & 1 else 0)
+            self._reg_write(reg, 4, crc, rex)
+            return None
+        if prefix != 0x66:
             raise Blocked("instruction",
                           "opcode 0f 38 %#04x" % opcode, start)
-        # pshufb xmm, xmm/m128: the source bytes are the shuffle
-        # control; the destination's own bytes are the data. A
-        # control byte with its high bit set yields zero, otherwise
-        # its low nibble indexes the destination.
         reg, operand = self._modrm(rex)
-        if operand[0] == "r":
-            control = self.xmm[operand[1]].to_bytes(16, "little")
+        a, b = self.xmm[reg], self._xmm_source(operand)
+        lanes, pack = self._lanes, self._pack
+
+        def signed(value, bits):
+            return value - (1 << bits) if value >> (bits - 1) else value
+
+        def clamp(v, lo, hi):
+            return lo if v < lo else hi if v > hi else v
+
+        if opcode == 0x00:                       # pshufb
+            control = b.to_bytes(16, "little")
+            data = a.to_bytes(16, "little")
+            self.xmm[reg] = int.from_bytes(
+                bytes(0 if c & 0x80 else data[c & 0x0F] for c in control),
+                "little")
+            return None
+        # Horizontal add/subtract pairs (SSSE3).
+        horiz = {0x01: (16, 1, False), 0x02: (32, 1, False),
+                 0x03: (16, 1, True), 0x05: (16, -1, False),
+                 0x06: (32, -1, False), 0x07: (16, -1, True)}
+        if opcode in horiz:
+            bits, sign, sat = horiz[opcode]
+            out = []
+            for value in (a, b):
+                ls = [signed(x, bits) for x in lanes(value, bits)]
+                for i in range(0, len(ls), 2):
+                    v = ls[i] + sign * ls[i + 1]
+                    out.append(clamp(v, -(1 << (bits - 1)),
+                                     (1 << (bits - 1)) - 1) if sat else v)
+            self.xmm[reg] = pack(out, bits)
+            return None
+        if opcode == 0x04:                       # pmaddubsw
+            out = []
+            for x, y in zip(lanes(a, 8), lanes(b, 8)):
+                out.append(x * signed(y, 8))
+            self.xmm[reg] = pack(
+                [clamp(out[i] + out[i + 1], -32768, 32767)
+                 for i in range(0, 16, 2)], 16)
+            return None
+        if opcode in (0x08, 0x09, 0x0A):         # psignb/w/d
+            bits = {0x08: 8, 0x09: 16, 0x0A: 32}[opcode]
+            out = []
+            for x, y in zip(lanes(a, bits), lanes(b, bits)):
+                sy = signed(y, bits)
+                out.append(0 if sy == 0 else
+                           signed(x, bits) if sy > 0 else -signed(x, bits))
+            self.xmm[reg] = pack(out, bits)
+            return None
+        if opcode == 0x0B:                       # pmulhrsw
+            out = [((signed(x, 16) * signed(y, 16)) >> 14) + 1 >> 1
+                   for x, y in zip(lanes(a, 16), lanes(b, 16))]
+            self.xmm[reg] = pack(out, 16)
+            return None
+        if opcode == 0x1C:                       # pabsb
+            self.xmm[reg] = pack([abs(signed(x, 8)) for x in lanes(b, 8)], 8)
+            return None
+        if opcode == 0x1D:                       # pabsw
+            self.xmm[reg] = pack([abs(signed(x, 16)) for x in lanes(b, 16)], 16)
+            return None
+        if opcode == 0x1E:                       # pabsd
+            self.xmm[reg] = pack([abs(signed(x, 32)) for x in lanes(b, 32)], 32)
+            return None
+        # SSE4.1 sign/zero extension from the low half of the source.
+        extend = {0x20: (8, 16, True), 0x21: (8, 32, True),
+                  0x22: (8, 64, True), 0x23: (16, 32, True),
+                  0x24: (16, 64, True), 0x25: (32, 64, True),
+                  0x30: (8, 16, False), 0x31: (8, 32, False),
+                  0x32: (8, 64, False), 0x33: (16, 32, False),
+                  0x34: (16, 64, False), 0x35: (32, 64, False)}
+        if opcode in extend:
+            from_bits, to_bits, is_signed = extend[opcode]
+            count = 128 // to_bits
+            src = lanes(b, from_bits)[:count]
+            if is_signed:
+                src = [signed(x, from_bits) for x in src]
+            self.xmm[reg] = pack(src, to_bits)
+            return None
+        if opcode == 0x37:                       # pcmpgtq
+            self.xmm[reg] = pack(
+                [(1 << 64) - 1 if signed(x, 64) > signed(y, 64) else 0
+                 for x, y in zip(lanes(a, 64), lanes(b, 64))], 64)
+            return None
+        if opcode == 0x40:                       # pmulld
+            self.xmm[reg] = pack(
+                [signed(x, 32) * signed(y, 32)
+                 for x, y in zip(lanes(a, 32), lanes(b, 32))], 32)
+            return None
+        if opcode == 0x41:                       # phminposuw
+            words = lanes(b, 16)
+            at = min(range(8), key=lambda i: words[i])
+            self.xmm[reg] = words[at] | at << 16
+            return None
+        if opcode == 0x17:                       # ptest
+            self.zf = (a & b) == 0
+            self.cf = (~a & b) & ((1 << 128) - 1) == 0
+            self.of = self.sf = self.pf = self.af = False
+            return None
+        raise Blocked("instruction",
+                      "opcode 0f 38 %#04x" % opcode, start)
+
+    def _step_0f3a(self, rex, prefix, start):
+        """The 0F 3A imm8 map: palignr, blends, rounds, inserts
+        and extracts. Covered for the same reason as 0F 38."""
+        opcode = self._imm(1)
+        if prefix != 0x66:
+            raise Blocked("instruction",
+                          "opcode 0f 3a %#04x" % opcode, start)
+        reg, operand = self._modrm(rex)
+        imm = self._imm(1)
+        operand = self._fix_rip_rel(operand)
+        a, b = self.xmm[reg], self._xmm_source(operand)
+        lanes, pack = self._lanes, self._pack
+        if opcode == 0x0F:                       # palignr
+            joined = b.to_bytes(16, "little") + a.to_bytes(16, "little")
+            cut = joined[imm:imm + 16] if imm < 32 else b"\0" * 16
+            self.xmm[reg] = int.from_bytes(cut.ljust(16, b"\0"), "little")
+            return None
+        if opcode == 0x0E:                       # pblendw
+            self.xmm[reg] = pack(
+                [y if imm >> i & 1 else x for i, (x, y) in
+                 enumerate(zip(lanes(a, 16), lanes(b, 16)))], 16)
+            return None
+        if opcode in (0x0C, 0x0D):               # blendps / blendpd
+            bits = 32 if opcode == 0x0C else 64
+            self.xmm[reg] = pack(
+                [y if imm >> i & 1 else x for i, (x, y) in
+                 enumerate(zip(lanes(a, bits), lanes(b, bits)))], bits)
+            return None
+        if opcode in (0x08, 0x09, 0x0A, 0x0B):   # roundps/pd/ss/sd
+            import math
+            bits = 32 if opcode in (0x08, 0x0A) else 64
+            fmt = "<f" if bits == 32 else "<d"
+
+            def rnd(value):
+                if not math.isfinite(value):
+                    return value
+                mode = imm & 3
+                if mode == 0:
+                    return float(round(value))   # ties to even
+                if mode == 1:
+                    return float(math.floor(value))
+                if mode == 2:
+                    return float(math.ceil(value))
+                return float(math.trunc(value))
+
+            src = lanes(b, bits)
+            out = [struct.unpack(fmt, struct.pack(
+                fmt, rnd(struct.unpack(fmt, x.to_bytes(bits // 8, "little"))[0])))[0]
+                for x in src]
+            vals = [struct.unpack("<I" if bits == 32 else "<Q",
+                                  struct.pack(fmt, v))[0] for v in out]
+            if opcode in (0x0A, 0x0B):           # scalar: low lane only
+                keep = lanes(a, bits)[1:]
+                vals = vals[:1] + keep
+            self.xmm[reg] = pack(vals, bits)
+            return None
+        if opcode == 0x14:                       # pextrb r/m8, xmm, imm8
+            self._set(operand, 1, lanes(a, 8)[imm & 15], rex)
+            return None
+        if opcode == 0x15:                       # pextrw r/m16 (SSE4.1 form)
+            self._set(operand, 2, lanes(a, 16)[imm & 7], rex)
+            return None
+        if opcode == 0x16:                       # pextrd/q
+            s = 8 if rex & 8 else 4
+            self._set(operand, s, lanes(a, s * 8)[imm & (16 // s - 1)], rex)
+            return None
+        if opcode == 0x17:                       # extractps r/m32
+            self._set(operand, 4, lanes(a, 32)[imm & 3], rex)
+            return None
+        if opcode == 0x20:                       # pinsrb xmm, r/m32, imm8
+            word = self._get(operand, 4, rex) & 0xFF
+            at = (imm & 15) * 8
+            self.xmm[reg] = (a & ~(0xFF << at)) | word << at
+            return None
+        if opcode == 0x21:                       # insertps
+            src = lanes(b, 32)[imm >> 6 & 3]
+            out = lanes(a, 32)
+            out[imm >> 4 & 3] = src
+            for i in range(4):
+                if imm >> i & 1:
+                    out[i] = 0
+            self.xmm[reg] = pack(out, 32)
+            return None
+        if opcode == 0x22:                       # pinsrd/q
+            s = 8 if rex & 8 else 4
+            word = self._get(operand, s, rex)
+            at = (imm & (16 // s - 1)) * s * 8
+            self.xmm[reg] = (a & ~(((1 << (s * 8)) - 1) << at)) | word << at
+            return None
+        if opcode in (0x40, 0x41):               # dpps / dppd
+            bits = 32 if opcode == 0x40 else 64
+            fmt = "<f" if bits == 32 else "<d"
+            xs = [struct.unpack(fmt, x.to_bytes(bits // 8, "little"))[0]
+                  for x in lanes(a, bits)]
+            ys = [struct.unpack(fmt, y.to_bytes(bits // 8, "little"))[0]
+                  for y in lanes(b, bits)]
+            total = sum(x * y for i, (x, y) in enumerate(zip(xs, ys))
+                        if imm >> (4 + i) & 1)
+            out = [total if imm >> i & 1 else 0.0
+                   for i in range(128 // bits)]
+            self.xmm[reg] = pack(
+                [struct.unpack("<I" if bits == 32 else "<Q",
+                               struct.pack(fmt, v))[0] for v in out], bits)
+            return None
+        if opcode == 0x42:                       # mpsadbw
+            src_a = a.to_bytes(16, "little")
+            src_b = b.to_bytes(16, "little")
+            base_a = (imm & 4) * 2
+            base_b = (imm & 1) * 4
+            out = []
+            for i in range(8):
+                out.append(sum(abs(src_a[base_a + i + j]
+                                   - src_b[base_b + j]) for j in range(4)))
+            self.xmm[reg] = pack(out, 16)
+            return None
+        raise Blocked("instruction",
+                      "opcode 0f 3a %#04x" % opcode, start)
+
+    def _sse_float(self, opcode, rex, prefix, start, reg, operand):
+        """SSE/SSE2/SSE3 floating point: packed and scalar single/
+        double arithmetic, compares, shuffles and conversions.
+        Python floats are doubles; single-precision lanes are
+        rounded back through struct on every operation."""
+        import math
+        lanes, pack = self._lanes, self._pack
+        a = self.xmm[reg]
+        b = self._xmm_source(operand)
+
+        def floats(value, bits):
+            fmt = "<f" if bits == 32 else "<d"
+            return [struct.unpack(fmt, x.to_bytes(bits // 8, "little"))[0]
+                    for x in lanes(value, bits)]
+
+        def bits_of(values, bits):
+            fmt = "<f" if bits == 32 else "<d"
+            return [struct.unpack("<I" if bits == 32 else "<Q",
+                                  struct.pack(fmt, v))[0] for v in values]
+
+        if opcode == 0xC6:                        # shufps / shufpd
+            imm = self._imm(1)
+            operand = self._fix_rip_rel(operand)
+            b = self._xmm_source(operand)
+            if prefix == 0x66:
+                src_a, src_b = lanes(a, 64), lanes(b, 64)
+                self.xmm[reg] = pack([src_a[imm & 1], src_b[imm >> 1 & 1]], 64)
+            else:
+                src_a, src_b = lanes(a, 32), lanes(b, 32)
+                self.xmm[reg] = pack(
+                    [src_a[imm & 3], src_a[imm >> 2 & 3],
+                     src_b[imm >> 4 & 3], src_b[imm >> 6 & 3]], 32)
+            return None
+        if opcode == 0xC2:                        # cmpps/pd/ss/sd imm8
+            imm = self._imm(1)
+            operand = self._fix_rip_rel(operand)
+            b = self._xmm_source(operand)
+            bits = 64 if prefix in (0x66, 0xF2) else 32
+            scalar = prefix in (0xF2, 0xF3)
+            out = []
+            for x, y in zip(floats(a, bits), floats(b, bits)):
+                if imm & 7 == 0:
+                    hit = x == y
+                elif imm & 7 == 1:
+                    hit = x < y
+                elif imm & 7 == 2:
+                    hit = x <= y
+                elif imm & 7 == 3:
+                    hit = math.isnan(x) or math.isnan(y)
+                elif imm & 7 == 4:
+                    hit = x != y
+                elif imm & 7 == 5:
+                    hit = not x < y
+                elif imm & 7 == 6:
+                    hit = not x <= y
+                else:
+                    hit = not (math.isnan(x) or math.isnan(y))
+                out.append((1 << bits) - 1 if hit else 0)
+            if scalar:
+                out = out[:1] + lanes(a, bits)[1:]
+            self.xmm[reg] = pack(out, bits)
+            return None
+        if opcode in (0x2E, 0x2F):                # ucomiss/d, comiss/d
+            bits = 64 if prefix == 0x66 else 32
+            x, y = floats(a, bits)[0], floats(b, bits)[0]
+            if math.isnan(x) or math.isnan(y):
+                self.zf = self.pf = self.cf = True
+            elif x > y:
+                self.zf = self.pf = self.cf = False
+            elif x < y:
+                self.zf = self.pf = False
+                self.cf = True
+            else:
+                self.zf = True
+                self.pf = self.cf = False
+            self.of = self.sf = self.af = False
+            return None
+        if opcode == 0x2A:                        # cvtpi2ps/pd, cvtsi2ss/sd
+            if prefix in (0xF2, 0xF3):            # scalar from r/m32/64
+                s = 8 if rex & 8 else 4
+                value = self._signed(self._get(operand, s, rex), s)
+                bits = 64 if prefix == 0xF2 else 32
+                out = bits_of([float(value)], bits) + lanes(a, bits)[1:]
+                self.xmm[reg] = pack(out, bits)
+            else:                                 # packed from MMX pair
+                bits = 64 if prefix == 0x66 else 32
+                pair = lanes(b, 32)[:2]
+                vals = [float(self._signed(x, 32)) for x in pair]
+                if bits == 32:
+                    vals += floats(a, 32)[2:]
+                self.xmm[reg] = pack(bits_of(vals, bits), bits)
+            return None
+        if opcode in (0x2C, 0x2D):                # cvtt/cvt ss/sd to int
+            bits = 64 if prefix == 0xF2 else 32
+            value = floats(b, bits)[0]
+            s = 8 if rex & 8 else 4
+            if math.isnan(value):
+                result = 1 << (s * 8 - 1)
+            elif opcode == 0x2C:
+                result = math.trunc(value)
+            else:
+                result = round(value)
+            lo, hi = -(1 << (s * 8 - 1)), (1 << (s * 8 - 1)) - 1
+            result = result if lo <= result <= hi else lo
+            self._reg_write(reg, s, result, rex)
+            return None
+        if opcode == 0x5A:                        # cvtps2pd/pd2ps/ss2sd/sd2ss
+            if prefix == 0xF3:                    # ss -> sd scalar
+                out = bits_of([floats(b, 32)[0]], 64) + lanes(a, 64)[1:]
+                self.xmm[reg] = pack(out, 64)
+            elif prefix == 0xF2:                  # sd -> ss scalar
+                out = bits_of([floats(b, 64)[0]], 32) + lanes(a, 32)[1:]
+                self.xmm[reg] = pack(out, 32)
+            elif prefix == 0x66:                  # pd -> ps
+                self.xmm[reg] = pack(bits_of(floats(b, 64), 32), 32)
+            else:                                 # ps -> pd (low pair)
+                self.xmm[reg] = pack(bits_of(floats(b, 32)[:2], 64), 64)
+            return None
+        if opcode == 0x5B:                        # cvtdq2ps / cvttps2dq / cvtps2dq
+            if prefix == 0xF3:
+                self.xmm[reg] = pack(bits_of(
+                    [float(self._signed(x, 32)) for x in lanes(b, 32)], 32), 32)
+            else:
+                vals = []
+                for v in floats(b, 32):
+                    if math.isnan(v):
+                        vals.append(1 << 31)
+                    else:
+                        r = math.trunc(v) if prefix == 0x66 else round(v)
+                        vals.append(r if -2**31 <= r < 2**31 else 1 << 31)
+                self.xmm[reg] = pack(vals, 32)
+            return None
+        if opcode == 0xE6:                        # cvttpd2dq / cvtpd2dq / movq2dq
+            if prefix == 0x66:
+                vals = []
+                for v in floats(b, 64):
+                    if math.isnan(v):
+                        vals.append(1 << 31)
+                    else:
+                        r = math.trunc(v)
+                        vals.append(r if -2**31 <= r < 2**31 else 1 << 31)
+                self.xmm[reg] = pack(vals, 32)
+            elif prefix == 0xF3:
+                vals = []
+                for v in floats(b, 64):
+                    if math.isnan(v):
+                        vals.append(1 << 31)
+                    else:
+                        r = round(v)
+                        vals.append(r if -2**31 <= r < 2**31 else 1 << 31)
+                self.xmm[reg] = pack(vals, 32)
+            else:
+                raise Blocked("instruction", "sse 0xe6", start)
+            return None
+        # Arithmetic: 51 sqrt 52 rsqrt 53 rcp 54 and 55 andn 56 or
+        # 57 xor 58 add 59 mul 5c sub 5d min 5e div 5f max,
+        # 7c hadd 7d hsub d0 addsub.
+        bits = 64 if prefix in (0x66, 0xF2) else 32
+        scalar = prefix in (0xF2, 0xF3)
+        xs, ys = floats(a, bits), floats(b, bits)
+        if opcode in (0x54, 0x55, 0x56, 0x57):
+            fn = {0x54: lambda x, y: x & y, 0x55: lambda x, y: ~x & y,
+                  0x56: lambda x, y: x | y, 0x57: lambda x, y: x ^ y}[opcode]
+            self.xmm[reg] = pack(
+                [fn(x, y) for x, y in zip(lanes(a, bits), lanes(b, bits))],
+                bits)
+            return None
+        if opcode in (0x51, 0x52, 0x53):
+            fn = {0x51: lambda y: math.sqrt(y) if y >= 0 else float("nan"),
+                  0x52: lambda y: 1.0 / math.sqrt(y) if y > 0 else
+                  float("inf") if y == 0 else float("nan"),
+                  0x53: lambda y: 1.0 / y if y else float("inf")}[opcode]
+            out = [fn(y) for y in ys]
+        elif opcode in (0x7C, 0x7D):              # hadd / hsub (SSE3)
+            sign = 1 if opcode == 0x7C else -1
+            out = []
+            for vals in (xs, ys):
+                for i in range(0, len(vals), 2):
+                    out.append(vals[i] + sign * vals[i + 1])
+        elif opcode == 0xD0:                      # addsubps/pd
+            out = [x - y if i % 2 == 0 else x + y
+                   for i, (x, y) in enumerate(zip(xs, ys))]
         else:
-            control = self.read(operand[1], 16, pc=self.rip)
-        data = self.xmm[reg].to_bytes(16, "little")
-        self.xmm[reg] = int.from_bytes(
-            bytes(0 if c & 0x80 else data[c & 0x0F] for c in control),
-            "little")
+            fn = {0x58: lambda x, y: x + y, 0x59: lambda x, y: x * y,
+                  0x5C: lambda x, y: x - y,
+                  0x5D: lambda x, y: y if y < x else x,
+                  0x5E: lambda x, y: x / y if y else
+                  float("inf") if x > 0 else float("-inf") if x < 0
+                  else float("nan"),
+                  0x5F: lambda x, y: y if x < y else x}[opcode]
+            out = [fn(x, y) for x, y in zip(xs, ys)]
+        vals = bits_of(out, bits)
+        if scalar:
+            vals = vals[:1] + lanes(a, bits)[1:]
+        self.xmm[reg] = pack(vals, bits)
         return None
 
     def _sse(self, opcode, rex, prefix, start):
@@ -1300,6 +1915,16 @@ class VM:
         if opcode == 0x7E and prefix != 0xF3:     # movd/movq r/m, xmm
             s = 8 if rex & 8 else 4
             self._set(operand, s, self.xmm[reg], rex)
+            return None
+        if opcode == 0xD6:                        # movq r/m64, xmm
+            # Only the 66-prefixed SSE2 form: the low 64 bits of the
+            # xmm register go to a general register or memory, the
+            # high half of memory is untouched. F3/F2 are the MMX
+            # movq2dq/movdq2q pair, which nothing here dispatches to.
+            # Reached at provisioning finish (66 0f d6 04 18).
+            if prefix != 0x66:
+                raise Blocked("instruction", "sse %#04x" % opcode, start)
+            self._set(operand, 8, self.xmm[reg] & MASK64, rex)
             return None
         if opcode == 0x50:                        # movmskps/pd reg, xmm
             if operand[0] != "r":
@@ -1428,6 +2053,40 @@ class VM:
                 else self.xmm[reg] >> 64
             self.write(operand[1], half.to_bytes(8, "little"), pc=self.rip)
             return None
+
+        if opcode in (0x14, 0x15):                # unpcklps/hps, unpcklpd/hpd
+            bits = 64 if prefix == 0x66 else 32
+            half = (128 // bits) // 2
+            left = lanes(self.xmm[reg], bits)
+            right = lanes(source(), bits)
+            left = left[half:] if opcode == 0x15 else left[:half]
+            right = right[half:] if opcode == 0x15 else right[:half]
+            out = []
+            for x, y in zip(left, right):
+                out += [x, y]
+            self.xmm[reg] = pack(out, bits)
+            return None
+        if opcode in (0x2B, 0xE7):                # movntps/pd/dq store
+            if operand[0] != "r":
+                self.write(operand[1],
+                           self.xmm[reg].to_bytes(16, "little"), pc=self.rip)
+            return None
+        if opcode == 0xF7:                        # maskmovdqu
+            mask = self.xmm[reg].to_bytes(16, "little")
+            data = source().to_bytes(16, "little")
+            for i in range(16):
+                if mask[i] & 0x80:
+                    self.write((self.regs[RDI] + i) & MASK64,
+                               bytes([data[i]]), pc=self.rip)
+            return None
+        if opcode == 0xF0 and prefix == 0xF2:     # lddqu
+            self.xmm[reg] = source()
+            return None
+        if opcode in (0x2A, 0x2C, 0x2D, 0x5A, 0xE6,
+                      0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
+                      0x58, 0x59, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F,
+                      0xC2, 0xC6, 0x2E, 0x2F, 0x7C, 0x7D, 0xD0):
+            return self._sse_float(opcode, rex, prefix, start, reg, operand)
 
         # Packed integer binary ops: xmm[reg] = f(xmm[reg], source).
         a, b = self.xmm[reg], source()
@@ -2016,11 +2675,16 @@ _IMPORTS = {
     "pthread_self": _imp_pthread_self,
     "pthread_mutex_lock": _imp_pthread_mutex_lock,
     "pthread_mutex_unlock": _imp_pthread_mutex_lock,
+    # The last two binds in the pinned slice: a stack-check failure
+    # is a guest abort, and dyld_stub_binder should never be reached
+    # (every lazy slot is bound at load) -- if it is, that is a
+    # loader bug and stops loudly instead of answering fake.
+    "__stack_chk_fail": _imp_abort,
 }
 
 
 def _sys_write(vm, args):
-    return _imp_write(vm, args)
+    return _imp_write_file(vm, args)
 
 
 def _sys_read(vm, args):
@@ -2052,16 +2716,68 @@ def _sys_gettimeofday(vm, args):
     return _imp_gettimeofday(vm, args)
 
 
+def _sys_from_import(handler):
+    """An import handler as a syscall: imports answer -1 with errno
+    stored, syscalls answer -errno with carry set (_syscall)."""
+    def run(vm, args):
+        result = handler(vm, args)
+        if result == MASK64:
+            errno = struct.unpack("<i", vm.read(ERRNO_ADDR, 4))[0]
+            return -(errno or 1)
+        return result
+    return run
+
+
+def _sys_access(vm, args):
+    path = vm.read_cstr(args[0]).decode("utf-8", "replace")
+    return 0 if path in vm.files or path in vm.dirs else -2
+
+
+def _sys_lseek(vm, args):
+    entry = vm._fds.get(args[0])
+    if entry is None:
+        return -9                          # EBADF
+    offset, whence = args[1], args[2]
+    if offset >= 1 << 63:
+        offset -= 1 << 64
+    base = 0 if whence == 0 else entry[1] if whence == 1 \
+        else len(vm.files[entry[0]])
+    entry[1] = max(0, base + offset)
+    return entry[1]
+
+
 _BSD = 0x2000000
 _SYSCALLS = {
     _BSD + 1: _sys_exit,                   # exit
-    _BSD + 3: _sys_read,                   # read
+    _BSD + 3: _sys_from_import(_imp_read),  # read (virtual files)
     _BSD + 4: _sys_write,                  # write
-    _BSD + 6: lambda vm, a: 0,             # close
+    _BSD + 5: _sys_from_import(_imp_open),  # open
+    _BSD + 6: _sys_from_import(_imp_close),  # close
+    _BSD + 10: _sys_from_import(_imp_unlink),  # unlink
+    _BSD + 15: _sys_from_import(_imp_chmod),  # chmod
     _BSD + 20: _sys_getpid,                # getpid
+    _BSD + 24: lambda vm, a: 501,          # getuid
+    _BSD + 25: lambda vm, a: 501,          # geteuid
+    _BSD + 33: _sys_access,                # access
+    _BSD + 39: lambda vm, a: 4242,         # getpgrp
+    _BSD + 43: lambda vm, a: 20,           # getegid
+    _BSD + 47: lambda vm, a: 20,           # getgid
+    _BSD + 54: lambda vm, a: -25,          # ioctl: ENOTTY, no terminal
     _BSD + 73: _sys_munmap,                # munmap
     _BSD + 74: lambda vm, a: 0,            # mprotect: permissions stay fake
+    _BSD + 92: _sys_from_import(_imp_fcntl),  # fcntl
     _BSD + 116: _sys_gettimeofday,         # gettimeofday
+    _BSD + 136: _sys_from_import(_imp_mkdir),  # mkdir
+    _BSD + 137: lambda vm, a: -2,          # rmdir: dirs are structural
+    _BSD + 188: _sys_from_import(_imp_stat),  # stat
+    _BSD + 189: _sys_from_import(
+        lambda vm, a: _imp_stat(vm, a, path_at=None)),  # fstat
+    _BSD + 190: _sys_from_import(_imp_stat),  # lstat
     _BSD + 197: _sys_mmap,                 # mmap
+    _BSD + 199: _sys_lseek,                # lseek
+    _BSD + 200: lambda vm, a: -2,          # truncate: no such path answer
+    _BSD + 201: _sys_from_import(_imp_ftruncate),  # ftruncate
     _BSD + 202: lambda vm, a: -2,          # sysctl: nothing supplied, ENOENT
+    _BSD + 157: _sys_from_import(_imp_statfs),  # statfs
+    _BSD + 338: _sys_from_import(_imp_statfs),  # statfs64
 }

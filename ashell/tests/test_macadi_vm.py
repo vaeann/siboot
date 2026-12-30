@@ -694,8 +694,8 @@ class ImportsAndSyscalls(unittest.TestCase):
         buf = machine.alloc(6)
         machine.write(buf, b"secret")
         self.assertEqual(machine.run_entry((1, buf, 6)).return_value, 6)
-        # open (0x2000005) is not whitelisted
-        code = bytes.fromhex("48c7c0050000020f05c3")
+        # socket (0x2000061) is not whitelisted: no network for the guest
+        code = bytes.fromhex("48c7c0610000020f05c3")
         with self.assertRaises(vm.Blocked) as caught:
             run(code, (buf, 0))
         self.assertEqual(caught.exception.kind, "syscall")
@@ -840,9 +840,36 @@ class CoreADIBlockers(unittest.TestCase):
         machine.write(control, bytes([0] * 16))
         machine.run_entry((data, control, dst))
         self.assertEqual(machine.read(dst, 16), bytes([16] * 16))
-        # the rest of the 0F 38 map still blocks by name
+        # an unimplemented 0F 38 opcode still blocks by name
         with self.assertRaises(vm.Blocked):
-            run(bytes.fromhex("660f3801c0c3"))    # phaddw xmm0,xmm0
+            run(bytes.fromhex("660f38dbc0c3"))    # aesenc xmm0,xmm0
+
+    def test_movq_store(self):
+        # Reached at provisioning finish. Ann's exact encoding:
+        # movdqu xmm0,[rdi]; mov rax,rsi; xor ebx,ebx;
+        # movq [rax+rbx],xmm0 (66 0f d6 04 18); ret
+        # Only the low 64 bits land; the high half of the
+        # destination is untouched.
+        machine = vm.VM(build(bytes.fromhex(
+            "f30f6f074889f031db660fd60418c3")))
+        src, dst = machine.alloc(16), machine.alloc(16)
+        machine.write(src, struct.pack("<2Q", 0x1122334455667788,
+                                       0x99AABBCCDDEEFF00))
+        machine.write(dst, b"\xFF" * 16)
+        machine.run_entry((src, dst))
+        self.assertEqual(machine.read(dst, 16),
+                         struct.pack("<Q", 0x1122334455667788) + b"\xFF" * 8)
+        # register form with REX.B: movdqu xmm0,[rdi];
+        # movq r8,xmm0 (66 49 0f d6 c0); mov rax,r8; ret
+        machine = vm.VM(build(bytes.fromhex(
+            "f30f6f0766490fd6c04c89c0c3")))
+        src = machine.alloc(16)
+        machine.write(src, struct.pack("<2Q", 0xDEADBEEFCAFEBABE, 1))
+        self.assertEqual(machine.run_entry((src,)).return_value,
+                         0xDEADBEEFCAFEBABE)
+        # F3 is movq2dq (MMX), still blocked by name
+        with self.assertRaises(vm.Blocked):
+            run(bytes.fromhex("f30fd6c0c3"))
 
     def _call_import(self, machine, name, args):
         if machine.image is None:
@@ -915,6 +942,84 @@ class CoreADIBlockers(unittest.TestCase):
         true_cell = machine.address_for("kCFBooleanTrue")
         want = struct.unpack("<Q", machine.read(true_cell, 8))[0]
         self.assertEqual(struct.unpack("<Q", machine.read(out, 8))[0], want)
+
+
+class AuditCoverage(unittest.TestCase):
+    """Instructions past the provisioning-finish point, covered in
+    one sweep so a deeper path does not stop one opcode at a time:
+    rcl/rcr, xadd/cmpxchg, bit scans, popcnt, crc32, loop, flags
+    push/pop, SSSE3/SSE4.1 three-byte maps, SSE float."""
+
+    def check(self, code, want, args=()):
+        _m, result = run(bytes.fromhex(code), args)
+        self.assertEqual(result.return_value, want, code)
+
+    def test_rcl_rcr_through_carry(self):
+        # mov al,0x80; stc; rcl al,1; movzx eax,al -> 1, carry out
+        self.check("b080f9d0d00fb6c0c3", 1)
+        # mov al,1; clc; rcr al,1 -> al 0, carry out; setc al
+        self.check("b001f8d0d80f92c00fb6c0c3", 1)
+        # mov al,0; stc; rcr al,1; movzx eax,al -> 0x80
+        self.check("b000f9d0d80fb6c0c3", 0x80)
+
+    def test_xadd_cmpxchg(self):
+        # mov eax,5; mov ecx,7; xadd eax,ecx; add eax,ecx -> 12+5
+        self.check("b805000000b9070000000fc1c801c8c3", 17)
+        # mov eax,5; mov ecx,9; mov edx,5; cmpxchg ecx,edx; mov eax,ecx
+        self.check("b809000000b909000000ba050000000fb1d189c8c3", 5)
+        # mismatch: eax takes the memory value
+        self.check("b804000000b909000000ba050000000fb1d1c3", 9)
+
+    def test_bit_scans_and_popcnt(self):
+        self.check("b8400000000fbcc0c3", 6)          # bsf eax, 0x40
+        self.check("b8400000000fbdc0c3", 6)          # bsr
+        self.check("b8f0000000f30fb8c0c3", 4)        # popcnt
+        self.check("31c0f30fbcc0c3", 32)             # tzcnt of 0
+        self.check("31c0f30fbdc0c3", 32)             # lzcnt of 0
+
+    def test_loop_and_flags(self):
+        # xor eax,eax; mov ecx,5; inc eax; loop -4
+        self.check("31c0b905000000ffc0e2fcc3", 5)
+        # stc; pushf; clc; popf; setc al; movzx eax,al
+        self.check("f99cf89d0f92c00fb6c0c3", 1)
+        # mov ah,0x41; sahf; lahf; shr eax,8; and eax,0xff
+        self.check("b4419e9fc1e80825ff000000c3", 0x43)
+
+    def test_crc32(self):
+        # crc32 eax, byte [rdi] with rdi pointing at DATA (zeroed)
+        _m, result = run(bytes.fromhex("31c0f20f38f007c3"), (DATA,))
+        self.assertEqual(result.return_value, 0)
+
+    def test_ssse3_sse41(self):
+        # xmm0 words [1,2,0..]; phaddw xmm0,xmm0; movd eax,xmm0 -> 3
+        self.check("b801000200660f6ec0660f3801c0660f7ec0c3", 3)
+        # pmaddubsw: bytes [2,3] x signed [4,5] -> word 23
+        self.check("b803020000660f6ec0b805040000660f6ec8660f3804c1660f7ec0c3", 23)
+        # pabsb of -5 -> 5
+        self.check("b8fb000000660f6ec0660f381cc0660f7ec0c3", 5)
+        # pmovsxbw: byte 0x80 -> word 0xff80
+        self.check("b880000000660f6ec0660f3820c0660f7ec0c3", 0xFF80)
+        # palignr xmm0,xmm0,4 on dword 0x11223344 -> 0
+        self.check("b844332211660f6ec0660f3a0fc004660f7ec0c3", 0)
+        # pblendw imm 1: low word from source
+        self.check("b801000000660f6ec0b802000000660f6ec8660f3a0ec101660f7ec0c3", 2)
+        # pinsrb/pextrb round trip at byte 3
+        self.check("31c0660f6ec0b87f000000660f3a20c003660f3a14c003c3", 0x7F)
+
+    def test_sse_float(self):
+        # addss 1.5 + 1.5 = 3.0
+        self.check("b80000c03f660f6ec0f30f58c0660f7ec0c3", 0x40400000)
+        # cvtsi2ss eax=7 -> 7.0f; cvttss2si back -> 7
+        self.check("b807000000f30f2ac0f30f2cc0c3", 7)
+        # sqrtss 9.0 -> 3.0
+        self.check("b800001041660f6ec0f30f51c0660f7ec0c3", 0x40400000)
+        # ucomiss equal sets ZF: setz al
+        self.check("b80000c03f660f6ec00f2ec00f94c00fb6c0c3", 1)
+
+    def test_stack_chk_fail_is_guest_abort(self):
+        machine = vm.VM(build(b"\xc3"))
+        with self.assertRaises(vm.GuestExit):
+            machine.call(machine.stub_for("___stack_chk_fail"))
 
 
 
