@@ -4314,7 +4314,7 @@ function aboutBody() {
            'and it starts with the command sibootv.'),
       meta('It runs in ' + APP() + '. An install or a tool goes on while you use other apps, but closing ' + APP() +
            ' stops it. While you pair, a Picture in Picture keeps it running.')),
-    card(sectionTitle('about', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build')), taskBox('about'),
+    card(sectionTitle('about', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build', S.beta_push ? ' ' + S.beta_push : '')), taskBox('about'),
       h('div', {class: 'btns'}, secondary('Check for updates', () => act('update'), {icon: 'refresh', disabled: busy()})),
       h('div', {class: 'rows'}, pageRow('Release notes', null, openNotes, {icon: 'list'}),
         pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))),
@@ -4862,7 +4862,7 @@ function settingsBody() {
       ui.log != null && [meta('Never includes passwords or codes.'),
         h('pre', {class: 'log'}, raw(ui.log) || 'Empty.'),
         h('div', {class: 'rows'}, pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))]),
-    card(sectionTitle('power', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build')),
+    card(sectionTitle('power', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build', S.beta_push ? ' ' + S.beta_push : '')),
       taskBox('about'),
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),

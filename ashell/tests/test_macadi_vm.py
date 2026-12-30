@@ -148,6 +148,14 @@ class Instructions(unittest.TestCase):
         self.check(bytes.fromhex("4889f848c1e8044825ff0000004883f05ac3"), (0x1234,), 0x23 ^ 0x5A)
         # lea rip-relative
         self.check(bytes.fromhex("488d0500000000c3"), (), CODE + 7)
+        # sign-extended imm8 flags: add rax,-1 carries out iff rax != 0;
+        # cmp rax,-1 borrows iff rax < 0xffff...ff. setc al; movzx eax,al
+        add_neg = bytes.fromhex("4889f84883c0ff0f92c00fb6c0c3")
+        self.check(add_neg, (0,), 0)
+        self.check(add_neg, (1,), 1)
+        cmp_neg = bytes.fromhex("4889f84883f8ff0f92c00fb6c0c3")
+        self.check(cmp_neg, (0,), 1)
+        self.check(cmp_neg, ((1 << 64) - 1,), 0)
 
     def test_memory_and_string_ops(self):
         machine = vm.VM(build(bytes.fromhex("488937488b07c3")))  # mov [rdi],rsi; mov rax,[rdi]

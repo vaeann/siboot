@@ -12,6 +12,11 @@ VERSION = "2.6.0(20)"
 REPOSITORY = "vaeann/siboot"
 BRANCH = "beta"
 
+# Which push to the beta branch this build is (Ann, 2026-12-30), written by
+# `build.py --channel beta N out` so the banner and the badge can say
+# 内测版 N and an old beta is told from a new one. 0 on main.
+BETA_PUSH = 4
+
 # The site a beta build is out on, which `build.py --beta` writes here: siboot
 # updates from it, and the SideInstaller it installs is the beta there. Empty
 # in every other build.

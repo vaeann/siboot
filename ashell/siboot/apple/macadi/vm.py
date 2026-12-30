@@ -597,7 +597,12 @@ class VM:
         return result
 
     def _alu(self, op, a, b, size):
-        """op: 0 add 1 or 2 adc 3 sbb 4 and 5 sub 6 xor 7 cmp."""
+        """op: 0 add 1 or 2 adc 3 sbb 4 and 5 sub 6 xor 7 cmp.
+        Operands are masked first: immediates arrive sign-extended, and
+        feeding a negative b to the flag math inverts CF/OF (add rax,-1
+        carries out for every nonzero rax)."""
+        mask = (1 << (size * 8)) - 1
+        a, b = a & mask, b & mask
         if op == 0:
             return self._flags_add(a, b, size)
         if op == 2:

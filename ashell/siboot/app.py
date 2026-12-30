@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import (BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
+from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
                loopback, maps, mobiledata, owncert, planner, report, routes, sidebyside, sources, state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
 from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
@@ -481,7 +481,7 @@ class App:
             if i["custom"] and os.path.isfile(i["custom"]["path"]):
                 customizable.append(catalog.CUSTOM)
             return {
-                "version": VERSION, "channel": BRANCH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
+                "version": VERSION, "channel": BRANCH, "beta_push": BETA_PUSH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
