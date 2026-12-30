@@ -696,7 +696,6 @@
  "Name": "名前",
  "Name it siboot V, tap ⓘ › Add to Home Screen, and pick the icon you just saved.": "名前を siboot V にして、ⓘ › ホーム画面に追加をタップし、保存したアイコンを選びます。",
  "Native": "ネイティブ",
- "Needed with no VPN; cancelling uses Loopback instead": "VPNなしの接続に必要です。キャンセルするとLoopbackを使います",
  "Needs %@, which no tweak here adds, so the app may not open.": "%@ が必要ですが、ここにある tweak はどれも追加しないため、App が開かない可能性があります。",
  "Needs Loopback on their iPhone with iOS 27.": "iOS 27 では、相手の iPhone に Loopback が必要です。",
  "Needs Loopback on their iPhone.": "相手の iPhone に Loopback が必要です。",

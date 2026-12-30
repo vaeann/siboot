@@ -400,7 +400,6 @@ class App:
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.pending_notes = []     # notes waiting for the task slot (note)
         self.pending_error_popups = []  # error popups waiting to be read
-        self.hotspot_decline = threading.Event()   # the hotspot step's own Cancel (not the task's)
         self.developer = devportal.Developer(self)
         self.customizer = customize.Editor(self)
         self.location = location.Location(self)
@@ -410,7 +409,7 @@ class App:
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None, "error_popup": None,
-            "question": None, "hotspot_step": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
+            "question": None, "hotspot_steps": {"run": None, "task": None, "side": None}, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
@@ -489,7 +488,7 @@ class App:
                 "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"], "error_popup": i["error_popup"],
-                "question": i["question"], "hotspot_step": i["hotspot_step"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
+                "question": i["question"], "hotspot_steps": dict(i["hotspot_steps"]), "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
@@ -764,12 +763,12 @@ class App:
             self._stash_note()
             self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": True,
                               "error": "", "result": "", "file": None}
-            self.i["hotspot_step"] = None
-        self.hotspot_decline.clear()
+            self.i["hotspot_steps"]["side" if tool == "side" else "task"] = None
 
         def run():
             started = time.time()
             self.local.cancel, self.worker = cancel, threading.get_ident()
+            self.local.hotspot_owner = "side" if tool == "side" else "task"
             self.local.quiet = quiet
             self.local.tool, self.local.title = tool, title
             self.local.signin_error = None
@@ -790,10 +789,20 @@ class App:
                             "task: %s: %s" % ("cancelled" if silent else
                                               "failed, and nobody asked for it", error))
                         self.i["task"] = None
+                        if tool != "side":
+                            self.i["hotspot_steps"]["task"] = None
                         self._promote_note()
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
+                    if tool != "side":
+                        # The finished task box shows no hotspot step;
+                        # leaving it would put this task's step into a
+                        # finished install's card. Side by Side's card
+                        # keeps its own, as an install's does.
+                        self.i["hotspot_steps"]["task"] = None
+                    elif error is not None:
+                        self._freeze_hotspot("side")
                     if error is None:
                         log("task: done: %s" % (result or ""))
                         if isinstance(result, dict) and result.get("file"):
@@ -858,6 +867,10 @@ class App:
                     self._promote_note()
                 else:
                     t.update(running=False, progress=None, error="Cancelled.")
+                if t["tool"] == "side":
+                    self._freeze_hotspot("side")
+                else:
+                    self.i["hotspot_steps"]["task"] = None
                 self._stop()
                 if t["tool"] == "side":
                     self.side.again()
@@ -878,12 +891,12 @@ class App:
             if what == "run":
                 if not self.i["run"]["running"]:
                     self.i["run"]["done"] = self.i["run"]["error"] = None
-                    self.i["hotspot_step"] = None
+                    self.i["hotspot_steps"]["run"] = None
                 return
             if self.i["task"] and not self.i["task"]["running"]:
                 self.i["task"] = None
                 if not self.i["run"]["running"]:
-                    self.i["hotspot_step"] = None
+                    self.i["hotspot_steps"]["task"] = self.i["hotspot_steps"]["side"] = None
                 self._promote_note()
 
     # ------------------------------------------------------------ the device
@@ -1067,6 +1080,7 @@ class App:
             if session_mod.vpn_up(tries=1, quiet=True):
                 log("device: Loopback answers, after %.0f s (%s)" % (time.monotonic() - started,
                                                                      session_mod.loopback_kind() or "an app siboot V can't tell"))
+                self.set_network_title(False)
                 return True
             why = session_mod.not_up_why()
             return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
@@ -1100,9 +1114,11 @@ class App:
             if new:
                 log("device: on %s after %.0f s" % (netinfo.network_name(new[0].iface), waited))
                 found.extend(new + [w for w in now if w in tried])
+                self.set_network_title(True)
                 return True
             if backup and self.backup_on():
                 log("device: the backup connection is on after %.0f s" % waited)
+                self.set_network_title(False)
                 return True
             stage = FAILED_HERE if tried else NETWORK
             if not tried and not now and netinfo.links().wifi:
@@ -1259,9 +1275,7 @@ class App:
                 verify.mark(record, verify.LOCKDOWN, verify.REFUSED)
                 self.stop_not_this_iphone(record)
             if s is not None:
-                with self.lock:
-                    if self.i["hotspot_step"] == PENDING:
-                        self.i["hotspot_step"] = None
+                self._drop_pending_hotspot()
                 return s
             if said is not None:
                 raise said
@@ -1286,66 +1300,72 @@ class App:
                 return self._dial_loopback(record, kept)
             ways = self.wait_for_way(record, ways)
 
+    def _hotspot_owner(self):
+        """Whose hotspot step this thread moves: the install's, a
+        task's, or Side by Side's -- each card keeps its own, so a
+        refresh's hotspot never lands in a finished install's steps
+        and starting one never takes another's away."""
+        return getattr(self.local, "hotspot_owner", "task")
+
     def _hotspot_step(self, state):
         """The hotspot step shown in the install steps (and a refresh's
-        task box) while Personal Hotspot is turned on automatically:
-        active while it opens, done once its bridge is there, None when
-        it isn't part of this run any more. Ann: no countdown wait any
-        more; the step itself is the notice, with its own Cancel."""
+        task box) only once a check has found Personal Hotspot is
+        needed (Ann: not shown before that): pending from that check
+        until Open the device link, active while it opens (automatically
+        or by hand), done once its bridge is there, None when it isn't
+        part of this run any more. No countdown wait any more; the step
+        itself is the notice, with no Cancel of its own (it opens too
+        fast to tap one)."""
         with self.lock:
-            self.i["hotspot_step"] = state
+            if self.stopped():
+                # A cancelled run's steps freeze as they were when Cancel
+                # was tapped: the worker may still notice the hotspot
+                # bridge, but it must not turn the step done (or active
+                # again) behind the cancelled card.
+                self._freeze_hotspot()
+                return
+            self.i["hotspot_steps"][self._hotspot_owner()] = state
 
-    def decline_hotspot(self):
-        """The hotspot step's Cancel: not the task's. The shortcut wait
-        ends and the backup connection takes over, Mobile Data Mode
-        offer and all, as cancelling the hotspot popup always did."""
-        self.hotspot_decline.set()
+    def _freeze_hotspot(self, owner=None):
+        """The hotspot step as it stands when its run or task stops:
+        opening becomes pending, done stays done. Caller may hold the
+        lock."""
+        with self.lock:
+            owner = owner or self._hotspot_owner()
+            if self.i["hotspot_steps"][owner] in (ACTIVE, PENDING):
+                self.i["hotspot_steps"][owner] = PENDING
 
-    def _hotspot_ahead(self):
-        """The hotspot step from the task's start, when it is coming:
-        automatic hotspot on, mobile data alone, no bridge yet, a
-        lockdown record to dial with. Ann: opening is too fast for a
-        Cancel that only appears while it opens, so the step and its
-        Cancel show from the start; cancelling early marks it skipped
-        and the backup connection is used instead."""
-        record = flow.load_record()
-        if (state.settings()["auto_hotspot"] and self.mobile.can_ask()
-                and netinfo.links().mobile_only and not session_mod.direct_endpoints()
-                and record is not None and flow.opens_directly(record)
-                and verify.state_of(record, verify.LOCKDOWN) != verify.REFUSED):
-            self._hotspot_step(PENDING)
+    def _drop_pending_hotspot(self):
+        """A hotspot step that turned out not to be needed after all
+        (connected another way, or declined): gone, unless its run was
+        cancelled -- then the card freezes as it was, step included."""
+        with self.lock:
+            if self.stopped():
+                self._freeze_hotspot()
+            elif self.i["hotspot_steps"][self._hotspot_owner()] == PENDING:
+                self.i["hotspot_steps"][self._hotspot_owner()] = None
 
     def _auto_hotspot(self):
         """Turn Personal Hotspot on automatically, on mobile data alone
         with no bridge yet: at once, no countdown -- the install steps
-        show it opening, with a Cancel of its own. (Those addresses,
-        False), or ([], True) when it failed -- shortcut missing, or no
-        bridge in time -- so the manual popup that follows can say the
-        shortcut is missing; (None, False) when its Cancel was tapped:
-        the backup connection then, not the manual popup. Open only,
-        never closed again: iOS lets an idle hotspot sleep by itself."""
-        if self.hotspot_decline.is_set():
-            log("device: the hotspot step was cancelled before it came; the backup connection instead")
-            self._hotspot_step(None)
-            return None, False
+        show it opening, with no Cancel of its own (Ann: too fast to
+        tap one; the whole run's Cancel still stops it). (Those
+        addresses, False), or ([], True) when it failed -- shortcut
+        missing, or no bridge in time -- so the manual popup that
+        follows can say the shortcut is missing. Open only, never
+        closed again: iOS lets an idle hotspot sleep by itself."""
         log("device: mobile data alone, no hotspot bridge; turning Personal Hotspot on automatically")
         self._hotspot_step(ACTIVE)
-        ways = self._hotspot_shortcut(decline=self.hotspot_decline)
-        if ways is None:
-            log("device: the hotspot step was cancelled; the backup connection instead")
-            self._hotspot_step(None)
-            return None, False
+        ways = self._hotspot_shortcut()
         if ways:
             self._hotspot_step(DONE)
             return ways, False
         log("device: no hotspot bridge after turning it on automatically; the manual popup instead")
         return [], True
 
-    def _hotspot_shortcut(self, decline=None):
+    def _hotspot_shortcut(self):
         """Run the Control Hotspot shortcut and wait for a bridge
-        address to dial from: those addresses, [] when none came, or
-        None when `decline` was set while waiting (the hotspot step's
-        Cancel).
+        address to dial from: those addresses, or [] when none came.
         openurl can report not opened while the shortcut still ran and
         the hotspot came on (seen on device, and the page switching
         away and back too fast to catch): an address appearing is the
@@ -1356,8 +1376,6 @@ class App:
         opened = self.open_app("shortcuts://run-shortcut?name=%E6%8E%A7%E5%88%B6%E7%83%AD%E7%82%B9")
         for _ in range(60 if opened else 10):
             self.check_cancel()
-            if decline is not None and decline.is_set():
-                return None
             ways = session_mod.direct_endpoints()
             if ways:
                 log("device: %s is there now; connecting with no VPN" % netinfo.network_name(ways[0].iface))
@@ -1393,15 +1411,17 @@ class App:
         still raises Cancelled."""
         action = self.mobile.action()
         if action is not None and action.hotspot_declined:
+            self._drop_pending_hotspot()
             return None
         missing = False
         if state.settings()["auto_hotspot"]:
             ways, missing = self._auto_hotspot()
-            if ways is None:
-                self.mobile.hotspot_declined()
-                return None
             if ways:
                 return ways
+        # Needed, and now being opened by hand: the step shows from
+        # here (it was pending since step 1 found it was needed, or
+        # appears now when the network only turned mobile-only since).
+        self._hotspot_step(ACTIVE)
         log("device: mobile data alone, no hotspot bridge; asking for Personal Hotspot")
         found = []
 
@@ -1467,9 +1487,8 @@ class App:
         alone: it asks for Airplane Mode first (`mobile.prepare`), and once
         more when mobile data came back between the route check and the dial.
         `kept`: the tunnel kept from Airplane Mode has closed."""
-        with self.lock:
-            if self.i["hotspot_step"] == PENDING:
-                self.i["hotspot_step"] = None
+        self._drop_pending_hotspot()
+        self.set_network_title(False)
         for attempt in (1, 2):
             self.ensure_loopback()
             self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
@@ -2143,9 +2162,12 @@ class App:
         return dest
 
     def set_network_title(self, direct):
-        """Step 1's title for the route taken: connecting with no VPN when
-        direct, the VPN on the loopback. Only while an install runs, so a
-        tool's dial doesn't rewrite a finished run's steps."""
+        """Step 1's title for the route found: connecting with no VPN when
+        direct, the VPN on the loopback. Set as soon as a check finds
+        which one it is (Ann: during the run, not only at its end or
+        after Cancel), and again if the dial falls back to the other.
+        Only while an install runs, so a tool's dial doesn't rewrite a
+        finished run's steps."""
         with self.lock:
             if not self.i["run"]["running"]:
                 return
@@ -2155,6 +2177,13 @@ class App:
 
     def set_step(self, key, st):
         with self.lock:
+            # Only a running install moves its steps. After Cancel the
+            # worker can still finish a dial it was in the middle of;
+            # without this it marked pair/connect done behind the
+            # cancelled card (Ann: four checkmarks after cancelling
+            # while the hotspot was still opening).
+            if not self.i["run"]["running"]:
+                return
             for s in self.i["run"]["steps"]:
                 if s["key"] == key:
                     s["state"] = st
@@ -2175,16 +2204,12 @@ class App:
             self.i["run"] = dict(self._run(c["build"]), build=c["build"], name=name, running=True)
             self._stash_note()
             self.i["task"] = None
-            self.i["hotspot_step"] = None
-        self.hotspot_decline.clear()
+            self.i["hotspot_steps"]["run"] = None
 
         def run():
             self.local.cancel, self.worker = cancel, threading.get_ident()
+            self.local.hotspot_owner = "run"
             mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
-            # After `begin`, so `can_ask` sees this install: called from
-            # `start_install`'s thread it never did, and the step (with
-            # its Cancel) never showed from the start.
-            self._hotspot_ahead()
             try:
                 try:
                     done, error, guide = self.install_run(c, custom), None, None
@@ -2199,6 +2224,11 @@ class App:
                         return
                     r = self.i["run"]
                     r.update(running=False, progress=None)
+                    if error is None:
+                        if self.i["hotspot_steps"]["run"] != DONE:
+                            self.i["hotspot_steps"]["run"] = None
+                    else:
+                        self._freeze_hotspot("run")
                     if error is None:
                         log("install: done: %s" % done["title"])
                         r["done"] = done
@@ -2227,6 +2257,7 @@ class App:
                 for s in r["steps"]:
                     if s["state"] in (ACTIVE, WAITING):
                         s["state"] = PENDING
+                self._freeze_hotspot("run")
                 self._stop()
             self.i["pairing"] = None
             self._promote_note()
@@ -2298,26 +2329,33 @@ class App:
         """An install's first step with a pairing file that needs no VPN: Wi-Fi
         or Personal Hotspot on, or else the backup connection; its popup
         waits for one of them. Whether it opens is step 3's (`_dial`).
-        On mobile data alone with automatic hotspot on, the hotspot is
-        turned on here, at once (Ann: tapping Install is when it's
-        needed): waiting for step 3 meant this step's Connect Wi-Fi
-        popup came first whenever the loopback was off, and the
-        shortcut never ran. Cancelling it leaves the backup to step 3
-        (or, with no backup, the Connect Wi-Fi wait below), and
-        `_wait_hotspot` remembers the refusal so step 3 doesn't ask
-        again."""
-        if session_mod.override_endpoint() or self.direct_ready() or session_mod.direct_endpoints():
+        On mobile data alone this step neither turns the hotspot on nor
+        waits for Wi-Fi (Ann: opening it the moment Install is tapped is
+        too early): the pairing file is local, so the hotspot -- turned
+        on automatically, or asked for -- belongs to step 3, Open the
+        device link, the first step that actually dials. `_dial` there
+        asks, and cancelling it leaves the backup (or, with no backup,
+        the Connect Wi-Fi wait) at that step instead. Ann: step 1's
+        title becomes the connection this check found as soon as it
+        finds it, not only once the run ends or is cancelled; and the
+        hotspot step appears only once this check finds the hotspot is
+        needed, never from the start."""
+        if session_mod.override_endpoint():
+            self.set_network_title(False)
+            return
+        if self.direct_ready() or session_mod.direct_endpoints():
+            self.set_network_title(True)
+            return
+        if netinfo.links().mobile_only and self.mobile.can_ask():
+            self.set_network_title(True)
+            self._hotspot_step(PENDING)
             return
         backup = ways_of(record)["backup"]
-        if (state.settings()["auto_hotspot"] and netinfo.links().mobile_only
-                and self.mobile.can_ask()):
-            hot = self._wait_hotspot()
-            if not hot:
-                self.mobile.hotspot_declined()
-            if hot or backup:
-                return
-        if not (backup and self.backup_on(tries=2)):
-            self.wait_for_way(record, [])
+        if backup and self.backup_on(tries=2):
+            self.set_network_title(False)
+            return
+        ways = self.wait_for_way(record, [])
+        self.set_network_title(bool(ways))
 
     def loopback_first(self, build, c):
         """An install's first step with any other pairing file, or before this
@@ -2332,10 +2370,15 @@ class App:
             why = self.note_route(session_mod.route())
             # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
             if why is None or why == session_mod.MOBILE_DATA:
+                self.set_network_title(False)
                 return early
             if why in (session_mod.NO_VPN, session_mod.WIREGUARD_TAKEN) and not asked:
                 asked = True
                 if build != catalog.CUSTOM and not self.pauses_for_vpn():
+                    # The IPA first, Loopback after: while it downloads
+                    # that step spins and this one waits -- never two
+                    # spinners (Ann).
+                    self.set_step("network", WAITING)
                     self.set_step("download", ACTIVE)
                     with self.lock:
                         ios = self.i["device"]["ios"]
@@ -2348,6 +2391,8 @@ class App:
                         # Tried again at step 5, once Loopback is on.
                         log("install: no download before Loopback: %s" % words(e))
                         self.set_step("download", PENDING)
+                # Already waiting when the IPA came early; waiting for
+                # the user either way once Loopback is asked for.
                 self.set_step("network", WAITING)
                 self.wait_for_loopback("Install cancelled.")
                 self.set_step("network", ACTIVE)

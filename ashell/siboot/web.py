@@ -664,9 +664,6 @@ def action(app, r, web):
         if a == "cancel_task":
             app.cancel_task()
             return ok
-        if a == "hotspot_cancel":
-            app.decline_hotspot()
-            return ok
         if a == "dismiss":
             app.dismiss(_s(r, "what") or None)
             return ok

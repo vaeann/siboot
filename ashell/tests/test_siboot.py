@@ -965,15 +965,33 @@ class Page(unittest.TestCase):
         self.assertNotIn("Get the Control Hotspot shortcut", page)
         self.assertIn("knobSwitch('Turn Personal Hotspot on automatically', !!(S.settings || {}).auto_hotspot,", page)
         # Ann: no countdown wait or its setting; the hotspot step in
-        # the install steps is the notice, ? for why, Cancel of its own.
+        # the install steps is the notice, with no ? and no Cancel of
+        # its own (it opens too fast to tap one).
         self.assertNotIn("hotspot_delay", page)
         self.assertNotIn("Wait before turning it on", page)
-        self.assertIn("function hotspotStep()", page)
+        self.assertIn("function hotspotStep(state, running = true)", page)
         self.assertIn("'Turning on Personal Hotspot'", page)
-        self.assertIn("icon: 'help', title: 'Turning on Personal Hotspot'", page)
-        self.assertIn("'Needed with no VPN; cancelling uses Loopback instead'", page)
-        self.assertIn("act('hotspot_cancel')", page)
-        self.assertIn("st !== 'done' && h('button', {class: 'linkish step-cancel'", page)
+        self.assertNotIn("step-help", page)
+        self.assertNotIn("'Needed with no VPN'", page)
+        self.assertNotIn("act('hotspot_cancel')", page)
+        self.assertNotIn("step-cancel", page)
+        # Ann: only one step spins -- while the hotspot step spins,
+        # the install step it belongs to waits instead of spinning too.
+        self.assertIn("hot === 'active' && s.state === 'active' ? 'waiting' : s.state", page)
+        # Ann: the hotspot opens at Open the device link, not the
+        # moment Install is tapped, so its step sits after Get
+        # pairing file, just before that step; one shared step list
+        # draws it for this iPhone and theirs, in its owner's card
+        # only, and every slot that draws it redraws when it changes
+        # (its transitions used to leave the page stale).
+        self.assertIn("s.key === 'pair' && hot && hotspotStep(hot, running)", page)
+        self.assertIn("installSteps(r.steps, r.running, 'run')", page)
+        self.assertIn("installSteps(r.steps, t.running, 'side')", page)
+        self.assertIn("const hot = S.hotspot_steps[owner];", page)
+        self.assertIn("fill('surface', J([S.run, S.hotspot_steps,", page)
+        # A task box spins once too: its own spinner fades out while
+        # the hotspot step spins.
+        self.assertIn("spinner(hot === 'active')", page)
         self.assertIn("(S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement)", page)
         # “I understand” on the hotspot card writes the same dismissal
         # the reminder card uses, the card stays away while it holds,
@@ -1555,7 +1573,7 @@ class Page(unittest.TestCase):
         self.assertIn(".task .line { display: flex; gap: 10px; align-items: flex-start; }", page)
         self.assertIn(".task.running .line { align-items: center; }", page)
         self.assertIn("class: 'task running stuck'", page)
-        self.assertIn("h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},", page)
+        self.assertIn("h('div', {class: 'line'}, spinner(hot === 'active'), h('div', {class: 'grow text'},", page)
         self.assertIn("stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})", page)
 
     def test_the_top_note_card_fades_in_and_out_in_place(self):
