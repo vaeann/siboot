@@ -240,9 +240,12 @@ def provision(home, keychain_id, serial, client_info, apple, progress=None,
     if progress:
         progress("Provisioning identity")
     host_uuid = os.urandom(16)
+    # A provisioning session is Initialize -> start -> end with no other
+    # dispatcher call in between (the shape the public Mac emulations
+    # use); the store is empty here, so there is no identity to check
+    # for first, and an IsProvisioned call would only seed store files
+    # before the spim is even asked for.
     session = _Session(image, {}, host_uuid, cancel)
-    if session.is_provisioned():
-        raise EngineError("Apple's program already holds an identity")
     spim = _raw(apple({}), "spim")
     cpim, session_id = session.provisioning_start(spim)
     answer = apple({"cpim": base64.b64encode(cpim).decode()})

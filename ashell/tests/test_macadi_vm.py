@@ -156,6 +156,11 @@ class Instructions(unittest.TestCase):
         cmp_neg = bytes.fromhex("4889f84883f8ff0f92c00fb6c0c3")
         self.check(cmp_neg, (0,), 1)
         self.check(cmp_neg, ((1 << 64) - 1,), 0)
+        # test rax,-1 (imm32 sign-extended): a high bit alone is nonzero.
+        # mov rax,rdi; test rax,-1; sete al; movzx eax,al; ret
+        test_neg = bytes.fromhex("4889f848a9ffffffff0f94c00fb6c0c3")
+        self.check(test_neg, (1 << 63,), 0)
+        self.check(test_neg, (0,), 1)
 
     def test_memory_and_string_ops(self):
         machine = vm.VM(build(bytes.fromhex("488937488b07c3")))  # mov [rdi],rsi; mov rax,[rdi]
@@ -809,6 +814,36 @@ class CoreADIBlockers(unittest.TestCase):
         machine.run_entry((a, b, dst))
         self.assertEqual(machine.read(dst, 16), bytes([44] * 16))
 
+    def test_pshufb(self):
+        # The pinned CoreADI slice's only 0F 38 instruction, reached
+        # during provisioning start. Ann's exact encoding first:
+        # movdqu xmm1,[rdi]; movdqu xmm8,[rsi];
+        # pshufb xmm1,xmm8 (66 41 0f 38 00 c8); movdqu [rdx],xmm1; ret
+        # The source is the control: high bit zeroes, low nibble
+        # indexes the destination's own bytes.
+        machine = vm.VM(build(bytes.fromhex(
+            "f30f6f0ff3440f6f0666410f3800c8f30f7f0ac3")))
+        data, control, dst = (machine.alloc(16) for _ in range(3))
+        machine.write(data, bytes(range(16)))
+        machine.write(control, bytes(
+            [15, 14, 0x80, 0, 1, 0x8F, 7, 7,
+             3, 2, 1, 0, 0xFF, 10, 11, 12]))
+        machine.run_entry((data, control, dst))
+        self.assertEqual(machine.read(dst, 16), bytes(
+            [15, 14, 0, 0, 1, 0, 7, 7, 3, 2, 1, 0, 0, 10, 11, 12]))
+        # memory control: movdqu xmm0,[rdi]; pshufb xmm0,[rsi];
+        # movdqu [rdx],xmm0; ret
+        machine = vm.VM(build(bytes.fromhex(
+            "f30f6f07660f380006f30f7f02c3")))
+        data, control, dst = (machine.alloc(16) for _ in range(3))
+        machine.write(data, bytes(range(16, 32)))
+        machine.write(control, bytes([0] * 16))
+        machine.run_entry((data, control, dst))
+        self.assertEqual(machine.read(dst, 16), bytes([16] * 16))
+        # the rest of the 0F 38 map still blocks by name
+        with self.assertRaises(vm.Blocked):
+            run(bytes.fromhex("660f3801c0c3"))    # phaddw xmm0,xmm0
+
     def _call_import(self, machine, name, args):
         if machine.image is None:
             # mov rax,rdi; shift args down; jmp rax (stub in first arg)
@@ -826,7 +861,7 @@ class CoreADIBlockers(unittest.TestCase):
         self.assertTrue(info)
         machine.write(selector, b"operatingSystem\0")
         self.assertEqual(self._call_import(machine, "objc_msgSend",
-                                           (info, selector)), 0x0D)
+                                           (info, selector)), 5)  # NSMACHOperatingSystem
         machine.write(selector, b"isOperatingSystemAtLeastVersion:\0")
         self.assertEqual(self._call_import(machine, "objc_msgSend",
                                            (info, selector)), 1)
@@ -842,6 +877,27 @@ class CoreADIBlockers(unittest.TestCase):
         machine.write(path, b"/Users/Shared/adi/nope.pb\0")
         self.assertEqual(self._call_import(machine, "lstat$INODE64",
                                            (path, buf)), (1 << 64) - 1)
+
+    def test_fcntl_getpath_umask_and_statfs(self):
+        machine = vm.VM(files={"/Users/Shared/adi/adi-gb.lck": b""})
+        path = machine.alloc(64)
+        machine.write(path, b"/Users/Shared/adi/adi-gb.lck\0")
+        fd = self._call_import(machine, "open", (path, 0))
+        buf = machine.alloc(1024)
+        machine.write(buf, b"X" * 1024)
+        self.assertEqual(self._call_import(machine, "fcntl", (fd, 50, buf)), 0)
+        self.assertEqual(machine.read_cstr(buf),
+                         b"/Users/Shared/adi/adi-gb.lck")
+        # umask returns the previous mask, save/restore style
+        self.assertEqual(self._call_import(machine, "umask", (0,)), 0o022)
+        self.assertEqual(self._call_import(machine, "umask", (0o022,)), 0)
+        # statfs: a local APFS volume, not all zeros
+        sbuf = machine.alloc(2168)
+        self.assertEqual(self._call_import(machine, "statfs$INODE64",
+                                           (path, sbuf)), 0)
+        self.assertEqual(struct.unpack("<I", machine.read(sbuf, 4))[0], 4096)
+        self.assertEqual(machine.read_cstr(sbuf + 72), b"apfs")
+        self.assertEqual(machine.read_cstr(sbuf + 88), b"/")
 
     def test_cf_url_directory_property_by_key_identity(self):
         machine = vm.VM()

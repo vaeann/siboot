@@ -32,7 +32,13 @@ def asked(accept):
 def table(code):
     if code == "en" or code not in NAMES:
         return {}
-    return json.loads(pkgutil.get_data(__package__, "assets/lang/%s.json" % code))
+    try:
+        return json.loads(pkgutil.get_data(__package__, "assets/lang/%s.json" % code))
+    except (OSError, TypeError, ValueError):
+        # The build this runs from may be gone under it (an update placed
+        # the next one and removed this zip before the handover line was
+        # first translated, 2026-12-30): English, never a crash.
+        return {}
 
 
 class Translator:

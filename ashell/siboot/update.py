@@ -11,6 +11,7 @@ never one Python has open."""
 import hashlib
 import os
 import re
+import sys
 import zipfile
 
 from . import BETA, BRANCH, REPOSITORY, VERSION, catalog, http, state
@@ -122,13 +123,23 @@ def command_path():
 
 def place(zip_path, sha256):
     """A checked build put in place: kept as app/siboot-<SHA-256>.zip, the
-    command written from it, `current` naming it, older builds removed. Its
-    version."""
+    command written from it, `current` naming it, older builds removed but
+    the one being replaced. Its version. The replaced build stays until
+    the next update: the siboot running from it is still finishing the
+    handover (its language table, page and certs are read lazily from its
+    zip), and deleting it under it crashed that line (2026-12-30)."""
     version = version_in(zip_path)
     if not version:
         raise RuntimeError("the download holds no siboot V")
     os.makedirs(app_dir(), exist_ok=True)
     name = "siboot-%s.zip" % sha256[:16]
+    keep = {name}
+    replaced = current()
+    if replaced:
+        keep.add(os.path.basename(replaced))
+    for path in sys.path:       # the build this process runs from, if installed
+        if os.path.dirname(os.path.abspath(path)) == os.path.abspath(app_dir()):
+            keep.add(os.path.basename(path))
     target = os.path.join(app_dir(), name)
     if os.path.realpath(zip_path) != os.path.realpath(target):
         with open(zip_path, "rb") as src:
@@ -143,7 +154,7 @@ def place(zip_path, sha256):
     os.replace(tmp, command_path())
     state.write_private(os.path.join(app_dir(), "current"), name)
     for other in os.listdir(app_dir()):
-        if other.startswith("siboot-") and other.endswith(".zip") and other != name:
+        if other.startswith("siboot-") and other.endswith(".zip") and other not in keep:
             try:
                 os.remove(os.path.join(app_dir(), other))
             except OSError:

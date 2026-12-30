@@ -6,12 +6,13 @@ published with it read as About shows them.
 import os
 import sys
 import unittest
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_tools import Case  # noqa: E402
-from siboot import VERSION, http, main, notes, update  # noqa: E402
+from siboot import VERSION, http, language, main, notes, state, update  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -77,6 +78,32 @@ class Updates(Case):
         self.assertEqual(main.update(), 0)
         self.assertEqual(said, ["Checking raw.githubusercontent.com", "Downloading siboot V",
                                 "siboot V %s is the newest." % VERSION])
+
+    def test_placing_a_build_keeps_the_one_it_replaces(self):
+        """The running build finishes the handover from its own zip (its
+        language table is read lazily): placing the next build must not
+        delete it under it (2026-12-30). Older than that goes."""
+        def build(name):
+            path = os.path.join(state.home(), name)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("siboot/__init__.py", 'VERSION = "99.0.0"\n')
+                z.writestr("siboot/command.py", "# command\n")
+            return path
+
+        self.patch(update, "command_path", lambda: os.path.join(state.home(), "bin", "sibootv"))
+        os.makedirs(update.app_dir())
+        for old in ("siboot-1111111111111111.zip", "siboot-2222222222222222.zip"):
+            with open(os.path.join(update.app_dir(), old), "wb") as f:
+                f.write(b"old")
+        state.write_private(os.path.join(update.app_dir(), "current"), "siboot-2222222222222222.zip")
+        self.assertEqual(update.place(build("new.zip"), "33" * 32), "99.0.0")
+        self.assertEqual(sorted(os.listdir(update.app_dir())),
+                         ["current", "siboot-2222222222222222.zip", "siboot-3333333333333333.zip"])
+        self.assertEqual(os.path.basename(update.current()), "siboot-3333333333333333.zip")
+
+    def test_a_missing_language_table_is_english_not_a_crash(self):
+        with mock.patch.object(language.pkgutil, "get_data", side_effect=FileNotFoundError("zip gone")):
+            self.assertEqual(language.table("zh-Hans"), {})
 
     def test_not_looked_for_from_source(self):
         self.patch(update, "bases", lambda: self.fail("siboot doesn't run from its install here"))

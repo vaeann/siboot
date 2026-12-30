@@ -160,6 +160,7 @@ class VM:
         self.data_values = {}     # data-import marker -> symbol name
         self._process_info = 0
         self._fds = {}            # fd -> [path, offset]
+        self._umask = 0o022
         self._next_fd = 3
         self.regions = []
         self.regs = [0] * 16
@@ -263,7 +264,11 @@ class VM:
                     raise LimitExceeded("no heap for data import %s" % clean)
                 marker = 0xAD1000 + len(self._data_cells)
                 self.data_values[marker] = clean
-                self.write(cell, struct.pack("<Q", marker), guest=False)
+                # kCFAllocatorDefault really is NULL; the rest are
+                # distinct nonzero constants the guest may compare.
+                self.write(cell, struct.pack(
+                    "<Q", 0 if clean == "kCFAllocatorDefault" else marker),
+                    guest=False)
                 self._data_cells[clean] = cell
             return self._data_cells[clean]
         return self.stub_for(name)
@@ -725,7 +730,7 @@ class VM:
                 self._flags_logic(self._get(operand, s, rex)
                                   & self._reg_read(reg, s, rex), s)
             else:
-                imm = self._imm(1 if s == 1 else 2 if s == 2 else 4)
+                imm = self._imm(1 if s == 1 else 2 if s == 2 else 4, signed=True)
                 self._flags_logic(self._reg_read(RAX, s, rex) & imm, s)
         elif opcode in (0x86, 0x87):                     # xchg
             s = 1 if opcode == 0x86 else size
@@ -761,19 +766,23 @@ class VM:
         elif opcode == 0xC9:                             # leave
             self.regs[RSP] = self.regs[RBP]
             self.regs[RBP] = self._pop()
-        elif opcode == 0x90:                             # nop / xchg rax,rax
-            pass
+        elif 0x90 <= opcode <= 0x97:                     # nop / xchg rax,reg
+            idx = (opcode & 7) + (8 if rex & 1 else 0)
+            if idx:
+                self.regs[RAX], self.regs[idx] = self.regs[idx], self.regs[RAX]
         elif opcode in (0x98, 0x99):                     # cwde/cdqe, cdq/cqo
-            if opcode == 0x98:
-                value = self._reg_read(RAX, 4 if size == 8 else 2, rex)
-                bits = 32 if size == 8 else 16
-                if value >> (bits - 1):
-                    value -= 1 << bits
+            if opcode == 0x98:      # cbw / cwde / cdqe
+                src = {2: 1, 4: 2, 8: 4}[size]
+                value = self._signed(self._reg_read(RAX, src, rex), src)
                 self._reg_write(RAX, size, value, rex)
-            else:
+            elif size == 2:         # cwd: DX from AX sign, rest kept
+                self._reg_write(RDX, 2,
+                                0xFFFF if self.regs[RAX] >> 15 & 1 else 0, rex)
+            elif size == 4:         # cdq
+                self._reg_write(RDX, 4,
+                                0xFFFFFFFF if self.regs[RAX] >> 31 & 1 else 0, rex)
+            else:                   # cqo
                 self.regs[RDX] = MASK64 if self.regs[RAX] >> 63 else 0
-                if size == 4:
-                    self.regs[RDX] = 0xFFFFFFFF if self.regs[RAX] >> 31 else 0
         elif opcode in (0xF6, 0xF7):                     # group 3
             s = 1 if opcode == 0xF6 else size
             self._group3(rex, s, start)
@@ -903,7 +912,8 @@ class VM:
         op, operand = self._modrm(rex)
         op &= 7
         if op == 0:                               # test r/m, imm
-            imm = self._imm(1 if size == 1 else 2 if size == 2 else 4)
+            imm = self._imm(1 if size == 1 else 2 if size == 2 else 4,
+                            signed=True)  # imm32 sign-extends to 64
             operand = self._fix_rip_rel(operand)
             self._flags_logic(self._get(operand, size, rex) & imm, size)
             return
@@ -947,7 +957,7 @@ class VM:
                 if (dividend < 0) != (divisor < 0):
                     q = -q
                 r = dividend - q * divisor
-                if not -128 <= q <= 255:
+                if not (-128 <= q <= 127 if op == 7 else q <= 255):
                     raise Blocked("instruction", "divide overflow", start)
                 self.regs[RAX] = (self.regs[RAX] & ~0xFFFF) | ((r & 0xFF) << 8) | (q & 0xFF)
             else:
@@ -963,7 +973,9 @@ class VM:
                 if (dividend < 0) != (divisor < 0):
                     q = -q
                 r = dividend - q * divisor
-                if q >> bits and not (op == 7 and -(1 << (bits - 1)) <= q < (1 << (bits - 1))):
+                lo = -(1 << (bits - 1)) if op == 7 else 0
+                hi = (1 << (bits - 1)) - 1 if op == 7 else (1 << bits) - 1
+                if not lo <= q <= hi:
                     raise Blocked("instruction", "divide overflow", start)
                 self._reg_write(RAX, size, q, rex)
                 self._reg_write(RDX, size, r, rex)
@@ -993,8 +1005,8 @@ class VM:
 
     def _string_op(self, opcode, size, rep):
         step = 1 if opcode in (0xA4, 0xAA, 0xAC, 0xAE) else size
-        count = self.regs[RCX] if rep == 0xF3 else 1
-        if rep == 0xF3:
+        count = self.regs[RCX] if rep in (0xF2, 0xF3) else 1
+        if rep in (0xF2, 0xF3):
             self._count(count)
         direction = -step if self.df else step
         for _ in range(count):
@@ -1019,7 +1031,7 @@ class VM:
                 if rep in (0xF2, 0xF3) and self.zf == (rep == 0xF2):
                     self.regs[RCX] = (self.regs[RCX] - 1) & MASK64
                     return
-            if rep == 0xF3:
+            if rep in (0xF2, 0xF3):
                 self.regs[RCX] = (self.regs[RCX] - 1) & MASK64
 
     def _cpuid(self):
@@ -1068,8 +1080,9 @@ class VM:
             self._cpuid()
             return None
         if opcode == 0x31:                        # rdtsc: instruction count
-            self.regs[RAX] = self.instructions & 0xFFFFFFFF
-            self.regs[RDX] = (self.instructions >> 32) & 0xFFFFFFFF
+            ticks = time.monotonic_ns() * 3   # ~3 GHz TSC, real elapsed
+            self.regs[RAX] = ticks & 0xFFFFFFFF
+            self.regs[RDX] = (ticks >> 32) & 0xFFFFFFFF
             return None
         if 0x80 <= opcode <= 0x8F:                # jcc rel32
             disp = self._imm(4, signed=True)
@@ -1196,11 +1209,38 @@ class VM:
             self._reg_write(idx, size,
                             int.from_bytes(value.to_bytes(size, "little"), "big"), rex)
             return None
+        if opcode == 0x38:                        # SSSE3 three-byte map
+            return self._step_0f38(rex, prefix, start)
         if opcode in (0x10, 0x11, 0x12, 0x13, 0x16, 0x17, 0x28, 0x29,
                       0x50, 0x6E, 0x7E) or 0x60 <= opcode <= 0x7F \
                 or 0xC4 <= opcode <= 0xC6 or 0xD0 <= opcode <= 0xFF:
             return self._sse(opcode, rex, prefix, start)
         raise Blocked("instruction", "opcode 0f %#04x" % opcode, start)
+
+    def _step_0f38(self, rex, prefix, start):
+        """The 0F 38 map. The pinned CoreADI slice uses exactly one
+        instruction from it -- PSHUFB, at ten sites -- and reaches it
+        during provisioning even though CPUID does not claim SSSE3,
+        so the instruction is implemented without advertising the
+        feature (claiming it could reroute dispatch elsewhere)."""
+        opcode = self._imm(1)
+        if opcode != 0x00 or prefix != 0x66:
+            raise Blocked("instruction",
+                          "opcode 0f 38 %#04x" % opcode, start)
+        # pshufb xmm, xmm/m128: the source bytes are the shuffle
+        # control; the destination's own bytes are the data. A
+        # control byte with its high bit set yields zero, otherwise
+        # its low nibble indexes the destination.
+        reg, operand = self._modrm(rex)
+        if operand[0] == "r":
+            control = self.xmm[operand[1]].to_bytes(16, "little")
+        else:
+            control = self.read(operand[1], 16, pc=self.rip)
+        data = self.xmm[reg].to_bytes(16, "little")
+        self.xmm[reg] = int.from_bytes(
+            bytes(0 if c & 0x80 else data[c & 0x0F] for c in control),
+            "little")
+        return None
 
     def _sse(self, opcode, rex, prefix, start):
         """SSE/SSE2 moves and packed-integer arithmetic (the subset a
@@ -1322,14 +1362,21 @@ class VM:
             if prefix == 0xF3 and opcode == 0x10:  # movss
                 self.xmm[reg] = (self.xmm[reg] & ~0xFFFFFFFF) | source(4)
             elif prefix == 0xF2 and opcode == 0x10:  # movsd
-                self.xmm[reg] = source(8)
+                self.xmm[reg] = ((self.xmm[reg] & (MASK64 << 64)) | source(8)
+                                 if operand[0] == "r" else source(8))
             elif opcode == 0x7E:                  # movq xmm, xmm/m64
                 self.xmm[reg] = source(8)
             else:
                 self.xmm[reg] = source(16)
             return None
         if opcode in (0x11, 0x29, 0x7F):          # stores
-            if operand[0] == "r":
+            if operand[0] == "r" and prefix == 0xF3 and opcode == 0x11:
+                self.xmm[operand[1]] = (self.xmm[operand[1]] & ~0xFFFFFFFF) | \
+                    (self.xmm[reg] & 0xFFFFFFFF)
+            elif operand[0] == "r" and prefix == 0xF2 and opcode == 0x11:
+                self.xmm[operand[1]] = (self.xmm[operand[1]] & (MASK64 << 64)) | \
+                    (self.xmm[reg] & MASK64)
+            elif operand[0] == "r":
                 self.xmm[operand[1]] = self.xmm[reg]
             elif prefix == 0xF3 and opcode == 0x11:
                 self.write(operand[1],
@@ -1549,7 +1596,9 @@ def _imp_strcpy(vm, args):
 
 
 def _imp_strncpy(vm, args):
-    data = vm.read_cstr(args[1], cap=args[2])[:args[2]]
+    raw = vm.read(args[1], args[2])
+    end = raw.find(b"\0")
+    data = raw if end < 0 else raw[:end]
     vm.write(args[0], data + b"\0" * (args[2] - len(data)))
     return args[0]
 
@@ -1610,10 +1659,14 @@ def _imp_sysctlbyname(vm, args):
         return MASK64                      # -1
     if isinstance(answer, str):
         answer = answer.encode() + b"\0"
-    if args[1] and args[2]:
+    if args[2]:
         cap = struct.unpack("<Q", vm.read(args[2], 8))[0]
-        vm.write(args[1], answer[:cap])
-        vm.write(args[2], struct.pack("<Q", min(len(answer), cap)))
+        vm.write(args[2], struct.pack("<Q", len(answer)))
+        if args[1]:
+            if cap < len(answer):
+                vm.set_errno(12)            # ENOMEM: size needed is in *lenp
+                return MASK64
+            vm.write(args[1], answer)
     return 0
 
 
@@ -1657,7 +1710,8 @@ def _imp_gethostuuid(vm, args):
 
 
 def _imp_umask(vm, args):
-    return 0o022
+    old, vm._umask = vm._umask, args[0] & 0o7777
+    return old
 
 
 def _imp_open(vm, args):
@@ -1734,7 +1788,8 @@ def _imp_stat(vm, args, path_at=0):
         if entry is None:
             vm.set_errno(9)
             return MASK64
-        size = len(vm.files[entry[0]])
+        path = entry[0]
+        size = len(vm.files[path])
     else:
         path = vm.read_cstr(args[path_at]).decode("utf-8", "replace")
         if path in vm.dirs:
@@ -1746,8 +1801,12 @@ def _imp_stat(vm, args, path_at=0):
             return MASK64
     vm.write(args[1], b"\0" * 144)
     mode = 0o40755 if directory else 0o100600
+    ino = 2 + (sum(path.encode()) % 100000)
     vm.write(args[1], struct.pack("<iHHQIIi", 1, mode,
-                                  2 if directory else 1, 2, 501, 20, 0))
+                                  2 if directory else 1, ino, 501, 20, 0))
+    now = int(time.time())
+    for at in (32, 48, 64, 80):             # atime/mtime/ctime/birthtime
+        vm.write(args[1] + at, struct.pack("<qq", now, 0))
     vm.write(args[1] + 96, struct.pack("<q", size))
     vm.write(args[1] + 104, struct.pack("<q", (size + 511) // 512))
     vm.write(args[1] + 112, struct.pack("<i", 4096))
@@ -1811,7 +1870,7 @@ def _imp_objc_msg_send(vm, args):
             vm.objects[vm._process_info] = ("processInfo", None)
         return vm._process_info
     if sel == "operatingSystem":
-        return 0x0D                        # NSMACHOperatingSystem
+        return 5                           # NSMACHOperatingSystem
     if sel == "isOperatingSystemAtLeastVersion:":
         return 1
     return 0
@@ -1870,6 +1929,37 @@ def _imp_one(vm, args):
     return 1
 
 
+def _imp_fcntl(vm, args):
+    """fcntl(fd, cmd, ...): F_GETPATH (50) writes the fd's path into
+    the caller's MAXPATHLEN buffer; CoreADI asks it for its lock file
+    and reads the buffer afterwards, so answering 0 without writing
+    leaves stale stack bytes where a path should be."""
+    if args[1] == 50:                       # F_GETPATH
+        entry = vm._fds.get(args[0])
+        if entry is None:
+            vm.set_errno(9)                 # EBADF
+            return MASK64
+        path = entry[0].encode()[:1023]
+        vm.write(args[2], path + b"\0" * (1024 - len(path)))
+    return 0
+
+
+def _imp_statfs(vm, args):
+    """statfs(path, buf): a plausible local APFS volume. All-zero
+    fields read as a filesystem with no type, no space and no mount
+    point, which is not a machine CoreADI would provision on."""
+    buf = bytearray(2168)
+    struct.pack_into("<IiQQQQQ", buf, 0, 4096, 4096,
+                     1 << 22, 1 << 21, 1 << 21, 1 << 20, 1 << 20)
+    struct.pack_into("<I", buf, 60, 0x1A)   # f_type
+    struct.pack_into("<I", buf, 64, 0x1000)  # f_flags: MNT_LOCAL
+    buf[72:77] = b"apfs\0"
+    buf[88:90] = b"/\0"
+    buf[1112:1124] = b"/dev/disk1s1"
+    vm.write(args[1], bytes(buf))
+    return 0
+
+
 _IMPORTS = {
     "malloc": _imp_malloc, "calloc": _imp_calloc, "realloc": _imp_realloc,
     "free": _imp_free, "memset": _imp_memset, "memcpy": _imp_memcpy,
@@ -1885,9 +1975,9 @@ _IMPORTS = {
     "close": _imp_close, "unlink": _imp_unlink, "ftruncate": _imp_ftruncate,
     "lstat$INODE64": _imp_stat, "stat$INODE64": _imp_stat,
     "fstat$INODE64": lambda vm, a: _imp_stat(vm, a, path_at=None),
-    "statfs$INODE64": lambda vm, a: (vm.write(a[1], b"\0" * 2168), 0)[1],
+    "statfs$INODE64": _imp_statfs,
     "mkdir": _imp_mkdir, "chmod": _imp_chmod, "fchmod": _imp_zero,
-    "lockf": _imp_zero, "fcntl": _imp_zero, "notify_post": _imp_zero,
+    "lockf": _imp_zero, "fcntl": _imp_fcntl, "notify_post": _imp_zero,
     "getuid": _imp_getuid, "gethostuuid": _imp_gethostuuid,
     "umask": _imp_umask,
     "CFRelease": _imp_zero, "CFErrorGetCode": _imp_zero,
@@ -1899,7 +1989,7 @@ _IMPORTS = {
     "CSBackupIsItemExcluded": _imp_zero,
     "CSBackupSetItemExcluded": _imp_one,
     "objc_msgSend": _imp_objc_msg_send,
-    "NSVersionOfRunTimeLibrary": lambda vm, a: 0x100000000,
+    "NSVersionOfRunTimeLibrary": lambda vm, a: 0x00010000,  # int32 current_version
     "pthread_rwlock_init": _imp_zero, "pthread_rwlock_destroy": _imp_zero,
     "pthread_rwlock_rdlock": _imp_zero, "pthread_rwlock_wrlock": _imp_zero,
     "pthread_rwlock_unlock": _imp_zero,
