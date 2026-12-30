@@ -21,7 +21,7 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=eaf6d08d96be4a832d1f0efb45607546d7c849e63dd95331fdadd674e9f4921c
+SHA256=c96f943a43332d37875c35a3f47220b9e35cb9fe2593655f72532cd743b17f11
 VERSION="2.6.0(20)"
 BRANCH=beta
 FILE=ashell/bin/siboot.zip
@@ -49,6 +49,9 @@ if [ "$ok" = 1 ]; then
   # modules an earlier run left loaded in a-Shell's Python let go first).
   # Written with dash's own printf: a heredoc fed to cat, an a-Shell
   # command, read the terminal instead, and the line hung (2026-12-01).
+  # Its Chinese is \u escapes, ASCII only: a-Shell's printf mangles the
+  # UTF-8 bytes it is handed (echo's are fine), and check.py printed
+  # mojibake on an iPhone (2026-12-30).
   printf '%s\n' \
     'import hashlib' \
     'import sys' \
@@ -61,9 +64,9 @@ if [ "$ok" = 1 ]; then
     'except OSError:' \
     '    data = b""' \
     'if not data:' \
-    '    print("%s 没有响应，换下一个。" % host)' \
+    '    print("%s \u6ca1\u6709\u54cd\u5e94\uff0c\u6362\u4e0b\u4e00\u4e2a\u3002" % host)' \
     'elif hashlib.sha256(data).hexdigest() != want:' \
-    '    print("%s 上的包和这条安装命令带的版本对不上。" % host)' \
+    '    print("%s \u4e0a\u7684\u5305\u548c\u8fd9\u6761\u5b89\u88c5\u547d\u4ee4\u5e26\u7684\u7248\u672c\u5bf9\u4e0d\u4e0a\u3002" % host)' \
     'else:' \
     '    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:' \
     '        del sys.modules[name]' \
@@ -72,7 +75,7 @@ if [ "$ok" = 1 ]; then
     '    version = update.place(path, want)' \
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
-    '    print("siboot V %s 已安装。" % version)' \
+    '    print("siboot V %s \u5df2\u5b89\u88c5\u3002" % version)' \
     > "$WORK/check.py"
   echo "正在下载 siboot V $VERSION…"
   # Each copy is checked, and the next host tried, by what check.py leaves

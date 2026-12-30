@@ -403,6 +403,11 @@ class Serving(Case):
         self.assertIn("原作 FrizzleM · siboot V 由 vaeann 维护", said)
         self.assertIn("siboot V 在这个窗口里运行。", said)
         self.assertTrue(said.endswith("siboot V 已关闭。输入 sibootv 重新打开。\n"))
+        # The restart line too: its styled tick kept say() from looking the
+        # line up, and it stayed English (Ann's iPhone, 2026-12-30).
+        code, said, _ = self.start(View(), ends="restart")
+        self.assertEqual(code, main.RESTART)
+        self.assertIn("siboot V 正在重启。", said)
 
     def test_a_shells_browser_where_that_cant_be(self):
         view = View(works=False)

@@ -1093,6 +1093,57 @@ class VM:
             self._imul_flags(a * b, size)
             self._reg_write(reg, size, a * b, rex)
             return None
+        if opcode in (0xA4, 0xA5, 0xAC, 0xAD):   # shld / shrd
+            reg, operand = self._modrm(rex)
+            if opcode in (0xA4, 0xAC):           # imm8 count
+                count = self._imm(1)
+                operand = self._fix_rip_rel(operand)
+            else:                                # CL count
+                count = self.regs[RCX] & 0xFF
+            # The count mask is 6 bits only for a 64-bit operand
+            # (REX.W upgrades it, Intel SDM SHLD/SHRD); 16/32-bit
+            # operands mask to 5 bits, so 32 on eax/ax is a no-op
+            # but 32 on rax really shifts 32 places.
+            count &= 63 if size == 8 else 31
+            if count == 0:
+                # Flags untouched; a register destination is still
+                # written back at operand width, so a 32-bit double
+                # shift by 0 zero-extends (as in _shift).
+                if operand[0] == "r":
+                    self._reg_write(operand[1], size,
+                                    self._reg_read(operand[1], size, rex),
+                                    rex)
+                return None
+            # Read both operands before writing: the destination
+            # may be the source register (or RCX, whose low byte
+            # was the count -- already captured above).
+            dest = self._get(operand, size, rex)
+            src = self._reg_read(reg, size, rex)
+            bits = size * 8
+            mask = (1 << bits) - 1
+            # One funnel: shld takes the top half of dest:src
+            # shifted left, shrd the bottom half of src:dest
+            # shifted right. A 16-bit count of 17..31 is
+            # architecturally undefined (result and flags); the
+            # funnel value and the flags below are the
+            # deterministic choice here.
+            if opcode in (0xA4, 0xA5):           # shld
+                pair = (dest << bits) | src
+                result = (pair << count >> bits) & mask
+                carry = bool((pair >> (2 * bits - count)) & 1)
+            else:                                # shrd
+                pair = (src << bits) | dest
+                result = (pair >> count) & mask
+                carry = bool((pair >> (count - 1)) & 1)
+            self._flags_logic(result, size)      # SF/ZF/PF; AF undefined
+            self.cf = carry                      # last bit shifted out
+            if count == 1:
+                # OF is defined only for a 1-bit shift: set when
+                # the sign changed. Above 1 it is undefined and
+                # stays cleared from _flags_logic.
+                self.of = bool(dest >> (bits - 1)) != bool(result >> (bits - 1))
+            self._set(operand, size, result, rex)
+            return None
         if opcode in (0xA3, 0xAB, 0xB3, 0xBB, 0xBA):   # bt/bts/btr/btc
             reg, operand = self._modrm(rex)
             bits = size * 8

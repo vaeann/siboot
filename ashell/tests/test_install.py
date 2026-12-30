@@ -225,6 +225,17 @@ class InstallLine(unittest.TestCase):
             for bad in ("<<", "$(", "`"):
                 self.assertNotIn(bad, line)
             self.assertNotRegex(line, r"^\s*(exit|cd)\b")
+        # check.py is written by printf, which mangles UTF-8 in a-Shell:
+        # its lines stay ASCII, Chinese as \u escapes (Ann's iPhone,
+        # 2026-12-30, printed mojibake for 已安装).
+        writing = False
+        for line in code:
+            if "printf '%s" in line:
+                writing = True
+            if writing:
+                self.assertTrue(line.isascii(), line)
+            if 'check.py"' in line:
+                writing = False
 
     def test_installs_checks_and_falls_over_to_the_next_copy(self):
         home = tempfile.mkdtemp(prefix="siboot-home-")

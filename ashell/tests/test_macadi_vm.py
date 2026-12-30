@@ -298,6 +298,141 @@ class ShiftCounts(unittest.TestCase):
         self.assertTrue(machine.zf)
 
 
+class DoubleShift(unittest.TestCase):
+    """shld/shrd (0F A4/A5/AC/AD): the destination shifts and the
+    vacated bits come from the source register -- its top bits for
+    shld, its bottom bits for shrd. Count mask is 6 bits for a
+    64-bit operand, 5 bits otherwise."""
+
+    def test_64bit_imm_and_cl(self):
+        # mov rax,rdi; shld rax,rsi,4; ret
+        code = bytes.fromhex("4889f8480fa4f004c3")
+        machine, result = run(code, (0x123456789ABCDEF0,
+                                     0xFEDCBA9876543210))
+        self.assertEqual(result.return_value, 0x23456789ABCDEF0F)
+        self.assertTrue(machine.cf)            # dest bit 60 was 1
+        self.assertFalse(machine.of)           # count > 1: cleared
+        # mov rax,rdi; shrd rax,rsi,4; ret
+        code = bytes.fromhex("4889f8480facf004c3")
+        machine, result = run(code, (0x123456789ABCDEF0,
+                                     0xFEDCBA9876543210))
+        self.assertEqual(result.return_value, 0x0123456789ABCDEF)
+        self.assertFalse(machine.cf)           # dest bit 3 was 0
+        # CL forms: mov rax,rdi; mov ecx,edx; shld/shrd rax,rsi,cl
+        for opcode, want in [(0xA5, 0x23456789ABCDEF0F),
+                             (0xAD, 0x0123456789ABCDEF)]:
+            code = bytes.fromhex("4889f889d1480f") + bytes([opcode]) \
+                + bytes.fromhex("f0c3")
+            _m, result = run(code, (0x123456789ABCDEF0,
+                                    0xFEDCBA9876543210, 4))
+            self.assertEqual(result.return_value, want)
+        # Overlap: shld rax,rax,4 fills from its own top bits.
+        _m, result = run(bytes.fromhex("4889f8480fa4c004c3"),
+                         (0x123456789ABCDEF0,))
+        self.assertEqual(result.return_value, 0x23456789ABCDEF01)
+
+    def test_count_masking(self):
+        # 64-bit: imm32 really shifts 32 (mask is 6 bits, not 5);
+        # the source's top half lands in the low half.
+        code = bytes.fromhex("4889f8480fa4f020c3")   # shld rax,rsi,32
+        machine, result = run(code, (0xFFFFFFFF00000000,
+                                     0x0123456789ABCDEF))
+        self.assertEqual(result.return_value, 0x0000000001234567)
+        self.assertTrue(machine.cf)            # dest bit 32 was 1
+        code = bytes.fromhex("4889f8480facf020c3")   # shrd rax,rsi,32
+        machine, result = run(code, (0x00000000FFFFFFFF,
+                                     0x0123456789ABCDEF))
+        self.assertEqual(result.return_value, 0x89ABCDEF00000000)
+        self.assertTrue(machine.cf)            # dest bit 31 was 1
+        # imm64 masks to 0: destination and flags untouched
+        # (cmp edi,edi presets ZF; mov rax,rdi).
+        code = bytes.fromhex("39ff4889f8480fa4f040c3")
+        machine, result = run(code, (0x123456789ABCDEF0,
+                                     0xFEDCBA9876543210))
+        self.assertEqual(result.return_value, 0x123456789ABCDEF0)
+        self.assertTrue(machine.zf)
+        self.assertFalse(machine.cf)
+        # CL 65 masks to 1.
+        code = bytes.fromhex("4889f889d1480fa5f0c3")
+        _m, result = run(code, (0x4000000000000000, 0x8000000000000000,
+                                65))
+        self.assertEqual(result.return_value, 0x8000000000000001)
+        # 32-bit: imm32 masks to 0 -- flags untouched, but the
+        # 32-bit write-back still zero-extends rax.
+        code = bytes.fromhex("39ff4889f80fa4f020c3")  # shld eax,esi,32
+        machine, result = run(code, (0xFFFFFFFF12345678, 0x9ABCDEF0))
+        self.assertEqual(result.return_value, 0x12345678)
+        self.assertTrue(machine.zf)
+        self.assertFalse(machine.cf)
+        # imm33 masks to 1.
+        code = bytes.fromhex("4889f80fa4f021c3")      # shld eax,esi,33
+        machine, result = run(code, (0xFFFFFFFF40000000, 0x80000000))
+        self.assertEqual(result.return_value, 0x80000001)
+        self.assertFalse(machine.cf)           # dest bit 31 was 0
+        self.assertTrue(machine.of)            # sign changed, count 1
+        self.assertTrue(machine.sf)
+
+    def test_16bit_and_flags(self):
+        # mov rax,rdi; shld ax,si,4; ret -- upper bits kept.
+        code = bytes.fromhex("4889f8660fa4f004c3")
+        machine, result = run(code, (0x123456789ABC1234, 0xFEDC))
+        self.assertEqual(result.return_value, 0x123456789ABC234F)
+        self.assertTrue(machine.cf)            # dest bit 12 was 1
+        # shrd ax,si,4
+        code = bytes.fromhex("4889f8660facf004c3")
+        machine, result = run(code, (0x123456789ABC1234, 0xFEDC))
+        self.assertEqual(result.return_value, 0x123456789ABCC123)
+        self.assertFalse(machine.cf)           # dest bit 3 was 0
+        # Count 16: the whole source lands in ax.
+        code = bytes.fromhex("4889f8660fa4f010c3")
+        machine, result = run(code, (0x123456789ABC0001, 0xBEEF))
+        self.assertEqual(result.return_value, 0x123456789ABCBEEF)
+        self.assertTrue(machine.cf)            # dest bit 0 was 1
+        # 1-bit shrd: CF is the old low bit, OF the sign change.
+        code = bytes.fromhex("4889f8480facf001c3")   # shrd rax,rsi,1
+        machine, result = run(code, (0x7FFFFFFFFFFFFFFF,
+                                     0x0000000000000001))
+        self.assertEqual(result.return_value, 0xBFFFFFFFFFFFFFFF)
+        self.assertTrue(machine.cf)
+        self.assertTrue(machine.of)
+        self.assertTrue(machine.sf)
+        self.assertFalse(machine.zf)
+        # Result zero sets ZF/PF.
+        code = bytes.fromhex("4889f8480fa4f004c3")   # shld rax,rsi,4
+        machine, result = run(code, (0xF000000000000000, 0))
+        self.assertEqual(result.return_value, 0)
+        self.assertTrue(machine.cf)            # dest bit 60 was 1
+        self.assertTrue(machine.zf)
+        self.assertTrue(machine.pf)
+
+    def test_memory_destination(self):
+        # shld qword [rdi],rsi,4; xor eax,eax; ret
+        machine = vm.VM(build(bytes.fromhex("480fa4370431c0c3")))
+        cell = machine.alloc(8)
+        machine.write(cell, struct.pack("<Q", 0x123456789ABCDEF0))
+        machine.run_entry((cell, 0xFEDCBA9876543210))
+        self.assertEqual(struct.unpack("<Q", machine.read(cell, 8))[0],
+                         0x23456789ABCDEF0F)
+        # mov ecx,edx; shrd qword [rdi],rsi,cl; xor eax,eax; ret
+        machine = vm.VM(build(bytes.fromhex("89d1480fad3731c0c3")))
+        cell = machine.alloc(8)
+        machine.write(cell, struct.pack("<Q", 0x123456789ABCDEF0))
+        machine.run_entry((cell, 0xFEDCBA9876543210, 4))
+        self.assertEqual(struct.unpack("<Q", machine.read(cell, 8))[0],
+                         0x0123456789ABCDEF)
+        # RIP-relative with an imm8 after the displacement: the
+        # immediate shifts the base (see _fix_rip_rel).
+        target = DATA + 0x100
+        shld = b"\x48\x0f\xa4\x35" + struct.pack(
+            "<i", target - (CODE + 9)) + b"\x04"
+        load = b"\x48\x8b\x05" + struct.pack(
+            "<i", target - (CODE + 9 + 7)) + b"\xc3"
+        machine = vm.VM(build(shld + load))
+        machine.write(target, struct.pack("<Q", 0x123456789ABCDEF0))
+        result = machine.run_entry((0, 0xFEDCBA9876543210))
+        self.assertEqual(result.return_value, 0x23456789ABCDEF0F)
+
+
 class BitTest(unittest.TestCase):
     """bt/bts/btr/btc: register offsets on memory are signed and
     move the access by whole operand-size units; immediate offsets

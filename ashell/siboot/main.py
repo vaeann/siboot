@@ -116,10 +116,14 @@ def say(text="", as_is=False):
         pass
 
 
+def words(text):
+    """`text` in the terminal's language, for a line say() can't look up
+    whole because part of it is styled already."""
+    return language.translate(text, spoken) if spoken else text
+
+
 def style(code, text):
-    if spoken:
-        text = language.translate(text, spoken)
-    return "\x1b[%sm%s\x1b[0m" % (code, text)
+    return "\x1b[%sm%s\x1b[0m" % (code, words(text))
 
 
 def usage():
@@ -930,11 +934,11 @@ def serve(saved, restarted, kept, page="", steps=None):
     loopback(False)
     held.stop()
     if event == "updated":
-        say(style(GREEN, "✓") + " siboot V updated; starting it.")
+        say(style(GREEN, "✓") + " " + words("siboot V updated; starting it."))
         return UPDATED
     if event == "restart":
         log("restarting")
-        say(style(GREEN, "✓") + " siboot V restarting.")
+        say(style(GREEN, "✓") + " " + words("siboot V restarting."))
         return RESTART
     log("quit")
     say("siboot V closed. Type sibootv to open it again.")
