@@ -1,6 +1,6 @@
 #!/bin/sh
 # siboot V for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/beta/ashell/install.sh | sh
 # It installs siboot and opens it. BRANCH below is where it downloads from.
 #
 # Puts siboot V (ashell/bin/siboot.zip, checked against SHA256 below) in
@@ -21,9 +21,9 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=522e2a59b7c8cdd33433b371e3f71107d6dd87f09d554a60b412f5ba40607979
+SHA256=eaf6d08d96be4a832d1f0efb45607546d7c849e63dd95331fdadd674e9f4921c
 VERSION="2.6.0(20)"
-BRANCH=main
+BRANCH=beta
 FILE=ashell/bin/siboot.zip
 BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://cdn.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastly.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://gcore.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastgit.cc/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://gh-proxy.com/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH}"
 
@@ -34,7 +34,7 @@ installed=0
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
   echo "siboot V 在 a-Shell 或 a-Shell mini 里运行，App Store"
   echo "免费下载。打开其中一个，把这行粘贴进去："
-  echo "  curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/$BRANCH/ashell/install.sh | sh"
+  echo "  curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/beta/ashell/install.sh | sh"
   ok=0
 fi
 if [ "$ok" = 1 ]; then

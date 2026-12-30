@@ -206,6 +206,7 @@
  "Bean-paste pink": "Bean-paste pink",
  "Before you start:": "Trước khi bắt đầu:",
  "Beta": "Beta",
+ "Beta build": "Bản beta",
  "Blue": "Xanh dương",
  "Brings %@ more libraries": "Kèm thêm %@ thư viện",
  "Brings 1 more library": "Kèm thêm 1 thư viện",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "“%@” đã hết hạn. Hãy nhập chứng chỉ và hồ sơ mới trong Cài đặt, ở mục Ký, hoặc chọn Apple ID của bạn ở đó.",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "“%@” không phải địa chỉ IPv4. Nó phải có dạng như 192.168.1.42.",
  "› Developer Mode": "› Chế độ nhà phát triển",
- "✓ Paired": "✓ Đã ghép nối"
+ "✓ Paired": "✓ Đã ghép nối",
+ "Generate anisette on this iPhone": "Tạo anisette trên iPhone này",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Không cần máy chủ anisette: tạo ngay tại đây. Lần đăng nhập đầu tải khoảng 3,5 MB từ Apple.",
+ "Generated on this iPhone": "Tạo trên iPhone này",
+ "Auto rotate is off while this is on.": "Tự động xoay vòng tắt khi bật mục này.",
+ "Generating anisette on this iPhone failed": "Tạo anisette trên iPhone này thất bại",
+ "Retry with a server": "Thử lại bằng máy chủ",
+ "Sign-in won't carry over": "Đăng nhập sẽ không được chuyển sang",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s sẽ yêu cầu bạn đăng nhập ngay trong ứng dụng: anisette tạo trên iPhone này không thể chuyển sang."
 }

@@ -206,6 +206,7 @@
  "Bean-paste pink": "Bean-paste pink",
  "Before you start:": "Başlamadan önce:",
  "Beta": "Beta",
+ "Beta build": "Beta",
  "Blue": "Mavi",
  "Brings %@ more libraries": "%@ kitaplık daha getirir",
  "Brings 1 more library": "1 kütüphane daha getiriyor",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "“%@” süresi doldu. Ayarlar'da İmzalama altında yeni bir sertifika ve profil içe aktar ya da orada Apple kimliğini seç.",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "“%@” bir IPv4 adresi değil. 192.168.1.42 gibi görünmeli.",
  "› Developer Mode": "› Geliştirici Modu",
- "✓ Paired": "✓ Eşlendi"
+ "✓ Paired": "✓ Eşlendi",
+ "Generate anisette on this iPhone": "Anisette'i bu iPhone'da oluştur",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Anisette sunucusu yok: burada oluşturulur. İlk girişte Apple'dan yaklaşık 3,5 MB indirilir.",
+ "Generated on this iPhone": "Bu iPhone'da oluşturuldu",
+ "Auto rotate is off while this is on.": "Bu açıkken otomatik döndürme kapalıdır.",
+ "Generating anisette on this iPhone failed": "Bu iPhone'da anisette oluşturulamadı",
+ "Retry with a server": "Sunucuyla yeniden dene",
+ "Sign-in won't carry over": "Oturum aktarılmayacak",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s, uygulamanın kendisinde oturum açmanızı isteyecek: bu iPhone'da oluşturulan anisette ona aktarılamaz."
 }

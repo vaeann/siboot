@@ -12,6 +12,13 @@ ashell/siboot/__init__.py). It goes into a folder, laid out as the site has
 it, and nothing here changes:
 
     python3 ashell/build.py --beta https://beta.example.com 2.6.0-beta.1 out
+
+The beta channel (Ann, 2026-12-30) is the same build on the repository's
+beta branch instead: the package and install.sh name that branch, so it
+installs and updates from there and never from main. Built into a folder
+laid out as the branch has it, and nothing here changes:
+
+    python3 ashell/build.py --channel beta out
 """
 
 import hashlib
@@ -114,6 +121,30 @@ def beta(site, v, folder):
     return sha, size, out
 
 
+def channel(branch, folder):
+    """A build for the repository's `branch` (the beta channel), in `folder`
+    laid out as the branch has it: the package names the branch, so it
+    updates from there, and install.sh downloads from there and carries
+    this build's SHA-256. Nothing here changes."""
+    if branch not in ("main", "beta"):
+        sys.exit("give a channel: main or beta")
+    v = version()
+    init = replaced("__init__.py", r'^BRANCH = "[^"]+"$', 'BRANCH = "%s"' % branch,
+                    read(os.path.join(PACKAGE, "__init__.py")))
+    out = os.path.join(folder, "ashell", "bin", "siboot.zip")
+    sha, size = build(out, {"siboot/__init__.py": init.encode()})
+    script = replaced("install.sh", r"^BRANCH=\S+$", "BRANCH=" + branch, stamped(sha, v))
+    script = re.sub(LINE, "https://raw.githubusercontent.com/vaeann/siboot/%s/ashell/install.sh" % branch, script)
+    for name, text in (("ashell/install.sh", script),
+                       ("ashell/siboot/__init__.py", init),
+                       ("ashell/CHANGELOG.md", read(os.path.join(HERE, "CHANGELOG.md")))):
+        path = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    return sha, size, out
+
+
 def check(out=None):
     """The zip, alone on the path, imports and names its version."""
     probe = "import sys; sys.path[:0] = [sys.argv[1]]; import siboot.main, siboot.web; print(siboot.VERSION)"
@@ -129,6 +160,9 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--beta"] and len(sys.argv) == 5:
         v = sys.argv[3]
         sha, size, made = beta(sys.argv[2], v, sys.argv[4])
+    elif sys.argv[1:2] == ["--channel"] and len(sys.argv) == 4:
+        sha, size, made = channel(sys.argv[2], sys.argv[3])
+        v = version()
     elif len(sys.argv) > 1:
         sys.exit(__doc__)
     else:

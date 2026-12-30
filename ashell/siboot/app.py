@@ -14,7 +14,7 @@ import threading
 import time
 import traceback
 
-from . import (VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
+from . import (BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
                loopback, maps, mobiledata, owncert, planner, report, routes, sidebyside, sources, state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
 from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
@@ -481,7 +481,7 @@ class App:
             if i["custom"] and os.path.isfile(i["custom"]["path"]):
                 customizable.append(catalog.CUSTOM)
             return {
-                "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
+                "version": VERSION, "channel": BRANCH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
@@ -1641,6 +1641,15 @@ class App:
         saved here."""
         try:
             return gsa.login(email, password, self.ask_code, self.status, sources.client(), home)
+        except gsa.LocalFailed as e:
+            # Never fall back silently: the user picks.
+            pick = self.choose("Generating anisette on this iPhone failed",
+                               str(e),
+                               ["Retry with a server", "Cancel"])
+            if pick != "Retry with a server":
+                raise Cancelled("Sign-in cancelled.") from e
+            return gsa.login(email, password, self.ask_code, self.status,
+                             sources.client(), home, local=False)
         except gsa.Cancelled:
             raise Cancelled("Sign-in cancelled.")
 
@@ -1747,7 +1756,9 @@ class App:
         with gs.anisette_lock:
             a = gs.anisette
             identifier, adi_pb, server, serial = a.keychain_id, a.adi_pb, a.server, a.serial
-        if not adi_pb:
+        if not adi_pb or server == "local":
+            # A locally minted identity cannot travel to SideStore; never
+            # write it into the handoff. It signs in itself there.
             return None
         servers = anisette.same_kind(server)
         try:
@@ -2212,6 +2223,17 @@ class App:
         if why:
             raise Failure(why)
         own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else build)
+        known = custom["recognized"] if build == catalog.CUSTOM else build
+        if own is None and anisette.local_enabled() and known in (
+                catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
+            # A locally minted identity cannot travel (sign_in_handoff):
+            # say so before anything is signed or installed, not after.
+            if not self.confirm(
+                    "Sign-in won't carry over",
+                    "%s will ask you to sign in itself: anisette generated "
+                    "on this iPhone can't be handed to it."
+                    % catalog.NAMES[known], "Install"):
+                raise Cancelled("Install cancelled.")
         record = flow.load_record()
         if record is None and not flow.can_self_pair():
             # Before anything about a network: which one it takes depends on the file.

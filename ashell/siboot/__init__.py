@@ -10,7 +10,7 @@ VERSION = "2.6.0(20)"
 # ashell/install.sh and ashell/bin/siboot.zip from this branch. A version in
 # the works has its own, here and in install.sh; a release is on main.
 REPOSITORY = "vaeann/siboot"
-BRANCH = "main"
+BRANCH = "beta"
 
 # The site a beta build is out on, which `build.py --beta` writes here: siboot
 # updates from it, and the SideInstaller it installs is the beta there. Empty

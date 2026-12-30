@@ -206,6 +206,7 @@
  "Bean-paste pink": "Bean-paste pink",
  "Before you start:": "始める前に：",
  "Beta": "ベータ",
+ "Beta build": "ベータ版",
  "Blue": "ブルー",
  "Brings %@ more libraries": "ほかに%@個のライブラリが付属",
  "Brings 1 more library": "ほかに 1 個のライブラリを含む",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "「%@」の期限が切れました。「設定」の「署名」で新しい証明書とプロファイルをインポートするか、自分の Apple ID を選んでください。",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "「%@」は IPv4 アドレスではありません。192.168.1.42 のような形式で入力してください。",
  "› Developer Mode": "› デベロッパモード",
- "✓ Paired": "✓ ペアリング済み"
+ "✓ Paired": "✓ ペアリング済み",
+ "Generate anisette on this iPhone": "この iPhone で anisette を生成",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "anisette サーバー不要。この iPhone で生成します。初回ログイン時に Apple から約 3.5 MB ダウンロードします。",
+ "Generated on this iPhone": "この iPhone で生成",
+ "Auto rotate is off while this is on.": "オンの間、自動ローテーションは無効です。",
+ "Generating anisette on this iPhone failed": "この iPhone での anisette 生成に失敗しました",
+ "Retry with a server": "サーバーで再試行",
+ "Sign-in won't carry over": "ログインは引き継がれません",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s ではアプリ内でログインが必要です。この iPhone で生成した anisette は渡せません。"
 }

@@ -136,6 +136,11 @@ class AnisetteFailed(Other):
     """The anisette server's failure: Apple wasn't asked."""
 
 
+class LocalFailed(Other):
+    """Generating anisette on this iPhone failed. Never falls back to a
+    server by itself: the caller asks the user (app.login)."""
+
+
 def check(response):
     status = response.get("Status") if isinstance(response.get("Status"), dict) else {}
     code = status.get("ec", 0) if isinstance(status.get("ec", 0), int) else 0
@@ -177,7 +182,8 @@ def bare_plist(data):
 class GrandSlam:
     def __init__(self, server, adv, claim, home=""):
         self.http = http_client()
-        a = anisette.Anisette.for_claim(server, adv, claim, home)
+        a = (anisette.LocalAnisette(home) if server == "local"
+             else anisette.Anisette.for_claim(server, adv, claim, home))
         if a is None:
             raise RuntimeError("%s cannot sign in as %s" % (server, claim))
         self.anisette = a
@@ -948,7 +954,35 @@ def _says(e):
     return 1 if isinstance(e, (ServiceRefused, IdentityRefused)) else 2
 
 
-def login(email, password, ask, status, store_client, home=""):
+def login(email, password, ask, status, store_client, home="", local=None):
+    if anisette.local_enabled() if local is None else local:
+        # One route only, read once: no Auto rotate, no silent server
+        # fallback. -29004 identity swaps share login_through's cap.
+        flow, attempts = {}, 0
+
+        def trying():
+            nonlocal attempts
+            attempts += 1
+            status("Signing in to Apple" if attempts == 1
+                   else "Signing in to Apple (attempt %d)" % attempts)
+        try:
+            gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home)
+            account = login_through(gs, email.strip().lower(), password, ask,
+                                    trying, saved_session(home) is not None, flow)
+        except (WrongPassword, Stop, Cancelled):
+            raise
+        except LoginError as e:
+            if flow.get("code_sent"):
+                raise
+            raise LocalFailed(str(e)) from e
+        account.home = home
+        with gs.anisette_lock:
+            gs.anisette.signed_in()
+        return gs, account
+    return _login_servers(email, password, ask, status, store_client, home)
+
+
+def _login_servers(email, password, ask, status, store_client, home=""):
     """Signs in through every server and claim in turn until one works.
     `home`: the account's folder (accounts.home_for).
 

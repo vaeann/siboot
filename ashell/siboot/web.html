@@ -4314,7 +4314,7 @@ function aboutBody() {
            'and it starts with the command sibootv.'),
       meta('It runs in ' + APP() + '. An install or a tool goes on while you use other apps, but closing ' + APP() +
            ' stops it. While you pair, a Picture in Picture keeps it running.')),
-    card(sectionTitle('about', raw('siboot V ' + S.version)), taskBox('about'),
+    card(sectionTitle('about', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build')), taskBox('about'),
       h('div', {class: 'btns'}, secondary('Check for updates', () => act('update'), {icon: 'refresh', disabled: busy()})),
       h('div', {class: 'rows'}, pageRow('Release notes', null, openNotes, {icon: 'list'}),
         pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))),
@@ -4824,9 +4824,13 @@ function settingsBody() {
     card(entryHead('seal', 'Developer portal', 'Team details', false,
         () => openSettings('portal'))),
     lookCard(),
-    card(entryHead('lock', 'Anisette server', S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
+    card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
+        : S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
         () => { ui.aniOpen = !ui.aniOpen; render(); }),
-      ui.aniOpen && [meta('Auto rotate tries each server in turn.'),
+      ui.aniOpen && [switchNoteRow('Generate anisette on this iPhone',
+          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.', 'anisette_local'),
+        meta(S.settings.anisette_local ? 'Auto rotate is off while this is on.'
+          : 'Auto rotate tries each server in turn.'),
         h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }),
           S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u,
             () => { ui.aniOpen = false; act('anisette', {url: u}); })),
@@ -4858,7 +4862,7 @@ function settingsBody() {
       ui.log != null && [meta('Never includes passwords or codes.'),
         h('pre', {class: 'log'}, raw(ui.log) || 'Empty.'),
         h('div', {class: 'rows'}, pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))]),
-    card(sectionTitle('power', raw('siboot V ' + S.version)),
+    card(sectionTitle('power', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build')),
       taskBox('about'),
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),

@@ -206,6 +206,7 @@
  "Bean-paste pink": "豆沙粉",
  "Before you start:": "开始前：",
  "Beta": "测试版",
+ "Beta build": "内测版",
  "Blue": "蓝色",
  "Brings %@ more libraries": "另带 %@ 个库",
  "Brings 1 more library": "另带 1 个库",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "“%@”已过期。请在“设置”的“签名”下导入新的证书和描述文件，或在那里选择你的 Apple ID。",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "“%@”不是 IPv4 地址。它应该类似 192.168.1.42。",
  "› Developer Mode": "› 开发者模式",
- "✓ Paired": "✓ 已配对"
+ "✓ Paired": "✓ 已配对",
+ "Generate anisette on this iPhone": "本机生成 anisette",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "不用 anisette 服务器，在这台 iPhone 上生成。首次登录从苹果下载约 3.5 MB。",
+ "Generated on this iPhone": "本机生成",
+ "Auto rotate is off while this is on.": "打开时自动轮换停用。",
+ "Generating anisette on this iPhone failed": "本机生成 anisette 失败",
+ "Retry with a server": "改用服务器重试",
+ "Sign-in won't carry over": "登录带不过去",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s 里要自己登录：本机生成的 anisette 没法交给它。"
 }

@@ -95,7 +95,7 @@ def read_text(name, default=""):
 DEFAULTS = {"jit_scripts": {}, "theme": "mist", "appearance": "system", "keepalive": True,
             "pause_for_vpn": False, "main_color": "", "secondary_color": "",
             "saved_themes": [], "saved_theme": "",
-            "auto_hotspot": False, "hotspot_tip": True, "anisette_client": {},
+            "auto_hotspot": False, "hotspot_tip": True, "anisette_client": {}, "anisette_local": False,
             "signing_certificate": "", "device_ip": "", "apple_id": "",
             "side_app": "", "language": "", "ignored_updates": {}}
 

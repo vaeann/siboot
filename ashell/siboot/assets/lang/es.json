@@ -206,6 +206,7 @@
  "Bean-paste pink": "Bean-paste pink",
  "Before you start:": "Antes de empezar:",
  "Beta": "Beta",
+ "Beta build": "Beta",
  "Blue": "Azul",
  "Brings %@ more libraries": "Trae %@ bibliotecas más",
  "Brings 1 more library": "Trae una biblioteca más",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "“%@” ha caducado. Importa un certificado y un perfil nuevos en Ajustes, en Firma, o elige allí tu Apple ID.",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "“%@” no es una dirección IPv4. Debe parecerse a 192.168.1.42.",
  "› Developer Mode": "› Modo desarrollador",
- "✓ Paired": "✓ Emparejado"
+ "✓ Paired": "✓ Emparejado",
+ "Generate anisette on this iPhone": "Generar anisette en este iPhone",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Sin servidor anisette: se genera aquí. El primer inicio de sesión descarga unos 3,5 MB de Apple.",
+ "Generated on this iPhone": "Generado en este iPhone",
+ "Auto rotate is off while this is on.": "La rotación automática está desactivada mientras esto está activado.",
+ "Generating anisette on this iPhone failed": "No se pudo generar anisette en este iPhone",
+ "Retry with a server": "Reintentar con un servidor",
+ "Sign-in won't carry over": "El inicio de sesión no se transfiere",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s te pedirá que inicies sesión en la propia app: el anisette generado en este iPhone no se le puede pasar."
 }

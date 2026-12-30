@@ -206,6 +206,7 @@
  "Bean-paste pink": "Bean-paste pink",
  "Before you start:": "시작하기 전에:",
  "Beta": "베타",
+ "Beta build": "베타",
  "Blue": "파란색",
  "Brings %@ more libraries": "라이브러리 %@개가 더 딸려 옴",
  "Brings 1 more library": "라이브러리 1개 추가 포함",
@@ -1690,5 +1691,13 @@
  "“%@” has run out. Import a new certificate and profile in Settings, under Signing, or pick your Apple ID there.": "“%@”이(가) 만료되었습니다. 설정의 서명에서 새 인증서와 프로파일을 가져오거나 내 Apple ID를 선택하세요.",
  "“%@” isn't an IPv4 address. It should look like 192.168.1.42.": "“%@”은(는) IPv4 주소가 아닙니다. 192.168.1.42와 같은 형식이어야 합니다.",
  "› Developer Mode": "› 개발자 모드",
- "✓ Paired": "✓ 페어링됨"
+ "✓ Paired": "✓ 페어링됨",
+ "Generate anisette on this iPhone": "이 iPhone에서 anisette 생성",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "anisette 서버 없이 이 iPhone에서 생성합니다. 첫 로그인 시 Apple에서 약 3.5 MB를 다운로드합니다.",
+ "Generated on this iPhone": "이 iPhone에서 생성",
+ "Auto rotate is off while this is on.": "켜져 있는 동안 자동 교체가 꺼집니다.",
+ "Generating anisette on this iPhone failed": "이 iPhone에서 anisette 생성에 실패했습니다",
+ "Retry with a server": "서버로 다시 시도",
+ "Sign-in won't carry over": "로그인이 이어지지 않습니다",
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s에서는 앱에서 직접 로그인해야 합니다. 이 iPhone에서 생성한 anisette는 넘길 수 없습니다."
 }

@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 
-from . import VERSION, ashell, held, language, state
+from . import BRANCH, VERSION, ashell, held, language, state
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
@@ -879,7 +879,7 @@ def serve(saved, restarted, kept, page="", steps=None):
     from . import bridge as bridge_mod
     from . import sidebyside, web
     if not restarted:
-        say(style(BOLD, "siboot V %s" % VERSION))
+        say(style(BOLD, "siboot V %s" % VERSION) + (style(DIM, " · ") + style(DIM, "Beta build") if BRANCH != "main" else ""))
         credit = "By FrizzleM · siboot V maintained by vaeann"
         if spoken:
             credit = language.translate(credit, spoken)

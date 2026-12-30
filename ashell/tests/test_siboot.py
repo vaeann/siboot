@@ -941,8 +941,9 @@ class Page(unittest.TestCase):
         # not plain “Auto” — that word stays for the language picker.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("entryHead('lock', 'Anisette server', S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate'", page)
-        self.assertIn("meta('Auto rotate tries each server in turn.')", page)
+        self.assertIn("entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'", page)
+        self.assertIn("switchNoteRow('Generate anisette on this iPhone'", page)
+        self.assertIn("'Auto rotate tries each server in turn.'", page)
         self.assertIn("radio('Auto rotate', !S.anisette", page)
         self.assertIn("h('option', {value: ''}, 'Auto')", page)
 
