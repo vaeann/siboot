@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› 开发者模式",
  "✓ Paired": "✓ 已配对",
  "Generate anisette on this iPhone": "本机生成 anisette",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "不用 anisette 服务器，在这台 iPhone 上生成。首次登录从苹果下载约 3.5 MB。",
  "Generated on this iPhone": "本机生成",
  "Auto rotate is off while this is on.": "打开时自动轮换停用。",
  "Generating anisette on this iPhone failed": "本机生成 anisette 失败",
  "Retry with a server": "改用服务器重试",
  "Sign-in won't carry over": "登录带不过去",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s 里要自己登录：本机生成的 anisette 没法交给它。"
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s 里要自己登录：本机生成的 anisette 没法交给它。",
+ "Generating anisette on this iPhone": "在本机生成 anisette",
+ "Downloading Apple's program": "正在下载苹果程序",
+ "Provisioning on this iPhone": "正在本机开通身份",
+ "Generating sign-in data": "正在生成登录数据",
+ "First time takes about a minute. Later sign-ins are faster.": "首次约一分钟，以后登录更快。",
+ "It stopped while downloading Apple's program.": "卡在下载苹果程序这一步。",
+ "It stopped while provisioning the identity on this iPhone.": "卡在本机开通身份这一步。",
+ "It stopped while generating the sign-in data.": "卡在生成登录数据这一步。",
+ "It stopped before Apple was asked.": "还没问到苹果就停了。",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "不用 anisette 服务器，在这台 iPhone 上生成。首次登录从苹果下载约 3.5 MB，约一分钟。"
 }

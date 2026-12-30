@@ -509,6 +509,9 @@ class LocalAnisette(Anisette):
     are the shared ones above -- no second retry loop."""
 
     def __init__(self, home=""):
+        self.progress = None    # callable(stage text) or None (app.py)
+        self.cancel = None      # threading.Event or None
+        self.stage = ""         # last stage, for the failure words
         from .macadi import identity as mac_identity
         self._mac_identity = mac_identity
         self._ident = None
@@ -546,24 +549,37 @@ class LocalAnisette(Anisette):
         if not self.held:
             self._mac_identity.reset(self.home)
 
+    def _report(self, stage):
+        if stage:
+            self.stage = stage   # kept for the failure words
+        if self.progress:
+            self.progress(stage)
+
     def headers(self, client, gs, sim=None):
         from .macadi import engine, fetch
-        for _ in range(3):          # -45061 cap, shared with the server path
-            try:
-                if self._ident is None:
-                    self._provision_local(gs, engine)
-                machine, otp, routing, self._ident = engine.generate(
-                    self.home, self._ident, sim)
-                self._save()       # no-op while held, by design
-            except engine.EngineError as e:
-                if e.code == -45061:
-                    self.forget()
-                    continue
-                raise AnisetteError("local anisette: %s" % e) from e
-            except fetch.FetchError as e:
-                raise AnisetteError("local anisette: %s" % e) from e
-            return Headers(machine, otp, routing, self.device_id(), self.sent())
-        raise AnisetteError("local anisette provisioning kept failing")
+        from .macadi.vm import Cancelled as _Cancelled
+        try:
+            for _ in range(3):      # -45061 cap, shared with the server path
+                try:
+                    if self._ident is None:
+                        self._provision_local(gs, engine)
+                    machine, otp, routing, self._ident = engine.generate(
+                        self.home, self._ident, sim,
+                        progress=self._report, cancel=self.cancel)
+                    self._save()   # no-op while held, by design
+                except engine.EngineError as e:
+                    if e.code == "cancelled":
+                        raise _Cancelled("local anisette cancelled") from e
+                    if e.code == -45061:
+                        self.forget()
+                        continue
+                    raise AnisetteError("local anisette: %s" % e) from e
+                except fetch.FetchError as e:
+                    raise AnisetteError("local anisette: %s" % e) from e
+                return Headers(machine, otp, routing, self.device_id(), self.sent())
+            raise AnisetteError("local anisette provisioning kept failing")
+        finally:
+            self._report("")        # the popup closes, success or not
 
     def _provision_local(self, gs, engine):
         # Same serial rule as _provision: refused with one, retry without,
@@ -588,7 +604,8 @@ class LocalAnisette(Anisette):
             try:
                 ident = engine.provision(self.home, self.keychain_id,
                                          self.serial, self.info["client_info"],
-                                         apple, device=self._device)
+                                         apple, progress=self._report,
+                                         cancel=self.cancel, device=self._device)
                 break
             except NotMade:
                 if not self.serial or attempt:

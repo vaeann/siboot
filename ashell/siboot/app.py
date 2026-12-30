@@ -408,7 +408,7 @@ class App:
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
-            "question": None, "hotspot_step": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
+            "question": None, "hotspot_step": None, "signin_progress": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
@@ -487,7 +487,7 @@ class App:
                 "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"],
-                "question": i["question"], "hotspot_step": i["hotspot_step"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
+                "question": i["question"], "hotspot_step": i["hotspot_step"], "signin_progress": i["signin_progress"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
@@ -1635,20 +1635,79 @@ class App:
                 if self.i["question"] and self.i["question"]["id"] == qid:
                     self.i["question"] = None
 
+    def signin_popup(self, title, stage, note=""):
+        """The one sign-in progress popup, server and local alike (Ann:
+        no split styles): centred title, spinner and stage, the note
+        under it, one Cancel -- the task's own, which the local VM
+        checks every few thousand instructions. An empty stage closes it."""
+        with self.lock:
+            self.i["signin_progress"] = (
+                {"title": title, "stage": stage, "note": note} if stage else None)
+        if stage:
+            self.show(stage)
+
+    def local_progress(self, stage):
+        """Local anisette's stages in that same popup. The minute note
+        is only for a first provisioning (download or provision seen
+        this sign-in); a later sign-in that only generates shows no
+        note. "" (generation done) falls back to the plain signing-in
+        stage, so the popup doesn't vanish mid-sign-in."""
+        if not stage:
+            if getattr(self.local, "signing_in", False):
+                self.signin_popup("Signing in", "Signing in to Apple")
+            else:
+                self.signin_popup("", "")
+            return
+        if stage != "Generating sign-in data":
+            self.local.local_first = True
+        note = ("First time takes about a minute. Later sign-ins are faster."
+                if getattr(self.local, "local_first", False) else "")
+        self.signin_popup("Generating anisette on this iPhone", stage, note)
+
+    def signin_status(self, text):
+        """`status` while signing in: the task line, and the popup's
+        stage for the server route's attempts (the local route's
+        stages replace it as they come)."""
+        self.status(text)
+        if text.startswith("Signing in to Apple"):
+            self.signin_popup("Signing in", text)
+
     def login(self, email, password, home):
         """(GrandSlam, Account): signs in with Apple, from the folder `home`,
         asking for a verification code when Apple does. Nothing of it is
-        saved here."""
+        saved here. The progress popup is up from the start, whichever
+        anisette route, and closes when the sign-in ends; a code
+        question covers it while it waits."""
+        self.local.signing_in, self.local.local_first = True, False
+        self.signin_popup("Signing in", "Signing in to Apple")
         try:
-            return gsa.login(email, password, self.ask_code, self.status, sources.client(), home)
+            return self._login(email, password, home)
+        finally:
+            self.local.signing_in = False
+            self.signin_popup("", "")
+
+    def _login(self, email, password, home):
+        try:
+            return gsa.login(email, password, self.ask_code, self.signin_status,
+                             sources.client(), home,
+                             progress=self.local_progress,
+                             cancel=getattr(self.local, "cancel", None))
         except gsa.LocalFailed as e:
-            # Never fall back silently: the user picks.
+            # Never fall back silently: the user picks. The popup says
+            # where it stopped in plain words; the detail is in the log.
+            log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
+            where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
+                     "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
+                     "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
+                         e.stage, "It stopped before Apple was asked.")
             pick = self.choose("Generating anisette on this iPhone failed",
-                               str(e),
-                               ["Retry with a server", "Cancel"])
+                               where,
+                               ["Retry with a server"])
             if pick != "Retry with a server":
                 raise Cancelled("Sign-in cancelled.") from e
-            return gsa.login(email, password, self.ask_code, self.status,
+            self.local.local_first = False
+            self.signin_popup("Signing in", "Signing in to Apple")
+            return gsa.login(email, password, self.ask_code, self.signin_status,
                              sources.client(), home, local=False)
         except gsa.Cancelled:
             raise Cancelled("Sign-in cancelled.")

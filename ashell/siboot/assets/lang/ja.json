@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› デベロッパモード",
  "✓ Paired": "✓ ペアリング済み",
  "Generate anisette on this iPhone": "この iPhone で anisette を生成",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "anisette サーバー不要。この iPhone で生成します。初回ログイン時に Apple から約 3.5 MB ダウンロードします。",
  "Generated on this iPhone": "この iPhone で生成",
  "Auto rotate is off while this is on.": "オンの間、自動ローテーションは無効です。",
  "Generating anisette on this iPhone failed": "この iPhone での anisette 生成に失敗しました",
  "Retry with a server": "サーバーで再試行",
  "Sign-in won't carry over": "ログインは引き継がれません",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s ではアプリ内でログインが必要です。この iPhone で生成した anisette は渡せません。"
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s ではアプリ内でログインが必要です。この iPhone で生成した anisette は渡せません。",
+ "Generating anisette on this iPhone": "この iPhone で anisette を生成中",
+ "Downloading Apple's program": "Apple のプログラムをダウンロード中",
+ "Provisioning on this iPhone": "この iPhone でプロビジョニング中",
+ "Generating sign-in data": "サインインデータを生成中",
+ "First time takes about a minute. Later sign-ins are faster.": "初回は約1分かかります。次回からは速くなります。",
+ "It stopped while downloading Apple's program.": "Apple のプログラムのダウンロード中に止まりました。",
+ "It stopped while provisioning the identity on this iPhone.": "この iPhone での ID のプロビジョニング中に止まりました。",
+ "It stopped while generating the sign-in data.": "サインインデータの生成中に止まりました。",
+ "It stopped before Apple was asked.": "Apple に問い合わせる前に止まりました。",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "anisette サーバーなし：ここで生成します。初回サインインでは Apple から約 3.5 MB をダウンロードし、約1分かかります。"
 }

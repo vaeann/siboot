@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› Modalità sviluppatore",
  "✓ Paired": "✓ Abbinato",
  "Generate anisette on this iPhone": "Genera anisette su questo iPhone",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Nessun server anisette: generato qui. Il primo accesso scarica circa 3,5 MB da Apple.",
  "Generated on this iPhone": "Generato su questo iPhone",
  "Auto rotate is off while this is on.": "La rotazione automatica è disattivata mentre è attivo.",
  "Generating anisette on this iPhone failed": "Generazione anisette su questo iPhone non riuscita",
  "Retry with a server": "Riprova con un server",
  "Sign-in won't carry over": "L'accesso non viene trasferito",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s ti chiederà di accedere nell'app: l'anisette generato su questo iPhone non può essergli passato."
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s ti chiederà di accedere nell'app: l'anisette generato su questo iPhone non può essergli passato.",
+ "Generating anisette on this iPhone": "Generazione anisette su questo iPhone",
+ "Downloading Apple's program": "Download del programma Apple",
+ "Provisioning on this iPhone": "Provisioning su questo iPhone",
+ "Generating sign-in data": "Generazione dei dati di accesso",
+ "First time takes about a minute. Later sign-ins are faster.": "La prima volta richiede circa un minuto. Poi è più veloce.",
+ "It stopped while downloading Apple's program.": "Si è fermato durante il download del programma Apple.",
+ "It stopped while provisioning the identity on this iPhone.": "Si è fermato durante il provisioning dell'identità su questo iPhone.",
+ "It stopped while generating the sign-in data.": "Si è fermato durante la generazione dei dati di accesso.",
+ "It stopped before Apple was asked.": "Si è fermato prima di chiedere ad Apple.",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "Nessun server anisette: generato qui. Il primo accesso scarica circa 3,5 MB da Apple e richiede circa un minuto."
 }

@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› Mode développeur",
  "✓ Paired": "✓ Jumelé",
  "Generate anisette on this iPhone": "Générer anisette sur cet iPhone",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Sans serveur anisette : généré ici. La première connexion télécharge environ 3,5 Mo depuis Apple.",
  "Generated on this iPhone": "Généré sur cet iPhone",
  "Auto rotate is off while this is on.": "La rotation automatique est désactivée pendant que ceci est activé.",
  "Generating anisette on this iPhone failed": "Échec de la génération d'anisette sur cet iPhone",
  "Retry with a server": "Réessayer avec un serveur",
  "Sign-in won't carry over": "La connexion ne sera pas transmise",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s vous demandera de vous connecter dans l'app : l'anisette généré sur cet iPhone ne peut pas lui être transmis."
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s vous demandera de vous connecter dans l'app : l'anisette généré sur cet iPhone ne peut pas lui être transmis.",
+ "Generating anisette on this iPhone": "Génération de l'anisette sur cet iPhone",
+ "Downloading Apple's program": "Téléchargement du programme d'Apple",
+ "Provisioning on this iPhone": "Approvisionnement sur cet iPhone",
+ "Generating sign-in data": "Génération des données de connexion",
+ "First time takes about a minute. Later sign-ins are faster.": "La première fois prend environ une minute. Ensuite, c'est plus rapide.",
+ "It stopped while downloading Apple's program.": "Arrêt pendant le téléchargement du programme d'Apple.",
+ "It stopped while provisioning the identity on this iPhone.": "Arrêt pendant l'approvisionnement de l'identité sur cet iPhone.",
+ "It stopped while generating the sign-in data.": "Arrêt pendant la génération des données de connexion.",
+ "It stopped before Apple was asked.": "Arrêt avant de demander à Apple.",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "Pas de serveur anisette : généré ici. La première connexion télécharge environ 3,5 Mo depuis Apple et prend environ une minute."
 }

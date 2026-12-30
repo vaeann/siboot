@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› Chế độ nhà phát triển",
  "✓ Paired": "✓ Đã ghép nối",
  "Generate anisette on this iPhone": "Tạo anisette trên iPhone này",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Không cần máy chủ anisette: tạo ngay tại đây. Lần đăng nhập đầu tải khoảng 3,5 MB từ Apple.",
  "Generated on this iPhone": "Tạo trên iPhone này",
  "Auto rotate is off while this is on.": "Tự động xoay vòng tắt khi bật mục này.",
  "Generating anisette on this iPhone failed": "Tạo anisette trên iPhone này thất bại",
  "Retry with a server": "Thử lại bằng máy chủ",
  "Sign-in won't carry over": "Đăng nhập sẽ không được chuyển sang",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s sẽ yêu cầu bạn đăng nhập ngay trong ứng dụng: anisette tạo trên iPhone này không thể chuyển sang."
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s sẽ yêu cầu bạn đăng nhập ngay trong ứng dụng: anisette tạo trên iPhone này không thể chuyển sang.",
+ "Generating anisette on this iPhone": "Đang tạo anisette trên iPhone này",
+ "Downloading Apple's program": "Đang tải chương trình của Apple",
+ "Provisioning on this iPhone": "Đang cấp phát trên iPhone này",
+ "Generating sign-in data": "Đang tạo dữ liệu đăng nhập",
+ "First time takes about a minute. Later sign-ins are faster.": "Lần đầu mất khoảng một phút. Các lần sau nhanh hơn.",
+ "It stopped while downloading Apple's program.": "Đã dừng khi tải chương trình của Apple.",
+ "It stopped while provisioning the identity on this iPhone.": "Đã dừng khi cấp phát danh tính trên iPhone này.",
+ "It stopped while generating the sign-in data.": "Đã dừng khi tạo dữ liệu đăng nhập.",
+ "It stopped before Apple was asked.": "Đã dừng trước khi hỏi Apple.",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "Không có máy chủ anisette: tạo tại đây. Lần đăng nhập đầu tải khoảng 3,5 MB từ Apple và mất khoảng một phút."
 }

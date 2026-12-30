@@ -23,6 +23,7 @@ import base64
 import binascii
 import os
 import struct
+import threading
 
 from . import fetch, identity, macho, vm
 
@@ -59,17 +60,54 @@ class EngineError(RuntimeError):
         self.code = code
 
 
+_program_cache = {}     # (path, size, mtime) -> parsed image
+_program_lock = threading.Lock()
+_session_cache = {}     # (home, keychain_id, host_uuid) -> _Session
+_session_lock = threading.Lock()
+
+
 def _program(progress=None):
     if progress:
-        progress("Downloading from Apple")
+        progress("Downloading Apple's program")
     path = fetch.ensure()
+    st = os.stat(path)
+    key = (path, st.st_size, st.st_mtime_ns)
+    with _program_lock:
+        image = _program_cache.get(key)
+    if image is not None:
+        return image
     with open(path, "rb") as f:
         data = f.read()
     try:
-        return macho.parse(data)
+        image = macho.parse(data)
     except Exception as e:
         raise EngineError("Apple's program could not be read (%s)"
                           % type(e).__name__) from e
+    with _program_lock:
+        _program_cache.clear()      # one program; a re-download replaces it
+        _program_cache[key] = image
+    return image
+
+
+def _reuse_session(home, ident, cancel):
+    """The session provision/generate last left for this identity, when
+    its store is exactly the identity's: Initialize (about 900k
+    instructions) then runs once per sign-in, not once per headers.
+    The VM's cancel flag is re-pointed at this call's."""
+    key = (home, bytes(ident.keychain_id), bytes(ident.host_uuid))
+    with _session_lock:
+        session = _session_cache.get(key)
+    if session is None or session.store() != identity.clean_store(ident.store):
+        return None
+    session.machine.cancel = cancel
+    return session
+
+
+def _keep_session(home, ident, session):
+    key = (home, bytes(ident.keychain_id), bytes(ident.host_uuid))
+    with _session_lock:
+        _session_cache.clear()      # one identity at a time
+        _session_cache[key] = session
 
 
 def _raw(value, what):
@@ -130,6 +168,8 @@ class _Session:
         params_at = self._alloc(params + b"\0" * (0x20 - len(params)))
         try:
             result = self.machine.call_symbol(DISPATCHER, (code, params_at))
+        except vm.Cancelled as e:
+            raise EngineError("cancelled at %s" % step, code="cancelled") from e
         except vm.VMError as e:
             raise EngineError("Apple's program stopped at %s (%s)"
                               % (step, e)) from e
@@ -238,7 +278,7 @@ def provision(home, keychain_id, serial, client_info, apple, progress=None,
     identity behind."""
     image = _program(progress)
     if progress:
-        progress("Provisioning identity")
+        progress("Provisioning on this iPhone")
     host_uuid = os.urandom(16)
     # A provisioning session is Initialize -> start -> end with no other
     # dispatcher call in between (the shape the public Mac emulations
@@ -262,10 +302,12 @@ def provision(home, keychain_id, serial, client_info, apple, progress=None,
     store = session.store()
     if not store:
         raise EngineError("provisioning returned no identity")
-    return identity.Identity(keychain_id=keychain_id, host_uuid=host_uuid,
-                             store=store, serial=serial,
-                             routing=str(routing) if routing else "",
-                             client_info=client_info, device=device)
+    ident = identity.Identity(keychain_id=keychain_id, host_uuid=host_uuid,
+                              store=store, serial=serial,
+                              routing=str(routing) if routing else "",
+                              client_info=client_info, device=device)
+    _keep_session(home, ident, session)   # first headers reuse it
+    return ident
 
 
 def generate(home, ident, sim=None, progress=None, cancel=None):
@@ -277,10 +319,12 @@ def generate(home, ident, sim=None, progress=None, cancel=None):
     so the updated identity comes back for the caller to save: only the
     caller knows whether this identity is held pending a successful
     sign-in, and saving here would overwrite the kept identity early."""
-    image = _program(progress)
+    session = _reuse_session(home, ident, cancel)
+    if session is None:
+        image = _program(progress)
+        session = _Session(image, ident.store, ident.host_uuid, cancel)
     if progress:
         progress("Generating sign-in data")
-    session = _Session(image, ident.store, ident.host_uuid, cancel)
     if not session.is_provisioned():
         raise EngineError("local identity is not provisioned",
                           code=_NOT_PROVISIONED)
@@ -296,5 +340,6 @@ def generate(home, ident, sim=None, progress=None, cancel=None):
         ident.keychain_id, ident.host_uuid, store, ident.serial,
         str(routing) if routing else ident.routing, ident.client_info,
         ident.device)
+    _keep_session(home, updated, session)
     return (base64.b64encode(mid).decode(), base64.b64encode(otp).decode(),
             str(routing) if routing else "17106176", updated)

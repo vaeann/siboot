@@ -138,7 +138,13 @@ class AnisetteFailed(Other):
 
 class LocalFailed(Other):
     """Generating anisette on this iPhone failed. Never falls back to a
-    server by itself: the caller asks the user (app.login)."""
+    server by itself: the caller asks the user (app.login). `stage`:
+    where it stopped, in the progress words; the technical detail is
+    the message, for the log."""
+
+    def __init__(self, message, stage=""):
+        super().__init__(message)
+        self.stage = stage
 
 
 def check(response):
@@ -180,10 +186,12 @@ def bare_plist(data):
 
 
 class GrandSlam:
-    def __init__(self, server, adv, claim, home=""):
+    def __init__(self, server, adv, claim, home="", progress=None, cancel=None):
         self.http = http_client()
         a = (anisette.LocalAnisette(home) if server == "local"
              else anisette.Anisette.for_claim(server, adv, claim, home))
+        if server == "local" and a is not None:
+            a.progress, a.cancel = progress, cancel
         if a is None:
             raise RuntimeError("%s cannot sign in as %s" % (server, claim))
         self.anisette = a
@@ -269,6 +277,8 @@ class GrandSlam:
             try:
                 h = self.anisette.headers(self.http, self)
             except anisette.AnisetteError as e:
+                if isinstance(self.anisette, anisette.LocalAnisette):
+                    raise       # a minute's work: never silently redo it
                 log("gsa: anisette headers failed (%s); asking the same server again" % e)
                 time.sleep(1)
                 h = self.anisette.headers(self.http, self)
@@ -954,7 +964,7 @@ def _says(e):
     return 1 if isinstance(e, (ServiceRefused, IdentityRefused)) else 2
 
 
-def login(email, password, ask, status, store_client, home="", local=None):
+def login(email, password, ask, status, store_client, home="", local=None, progress=None, cancel=None):
     if anisette.local_enabled() if local is None else local:
         # One route only, read once: no Auto rotate, no silent server
         # fallback. -29004 identity swaps share login_through's cap.
@@ -966,7 +976,7 @@ def login(email, password, ask, status, store_client, home="", local=None):
             status("Signing in to Apple" if attempts == 1
                    else "Signing in to Apple (attempt %d)" % attempts)
         try:
-            gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home)
+            gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home, progress, cancel)
             account = login_through(gs, email.strip().lower(), password, ask,
                                     trying, saved_session(home) is not None, flow)
         except (WrongPassword, Stop, Cancelled):
@@ -974,7 +984,7 @@ def login(email, password, ask, status, store_client, home="", local=None):
         except LoginError as e:
             if flow.get("code_sent"):
                 raise
-            raise LocalFailed(str(e)) from e
+            raise LocalFailed(str(e), getattr(gs.anisette, "stage", "")) from e
         account.home = home
         with gs.anisette_lock:
             gs.anisette.signed_in()

@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› Modo de Desenvolvedor",
  "✓ Paired": "✓ Pareado",
  "Generate anisette on this iPhone": "Gerar anisette neste iPhone",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Sem servidor anisette: gerado aqui. O primeiro login baixa cerca de 3,5 MB da Apple.",
  "Generated on this iPhone": "Gerado neste iPhone",
  "Auto rotate is off while this is on.": "A rotação automática fica desativada enquanto isto está ligado.",
  "Generating anisette on this iPhone failed": "Falha ao gerar anisette neste iPhone",
  "Retry with a server": "Tentar novamente com um servidor",
  "Sign-in won't carry over": "O login não será transferido",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s pedirá que você entre no próprio app: o anisette gerado neste iPhone não pode ser passado para ele."
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s pedirá que você entre no próprio app: o anisette gerado neste iPhone não pode ser passado para ele.",
+ "Generating anisette on this iPhone": "Gerando anisette neste iPhone",
+ "Downloading Apple's program": "Baixando o programa da Apple",
+ "Provisioning on this iPhone": "Provisionando neste iPhone",
+ "Generating sign-in data": "Gerando os dados de entrada",
+ "First time takes about a minute. Later sign-ins are faster.": "Na primeira vez leva cerca de um minuto. Depois é mais rápido.",
+ "It stopped while downloading Apple's program.": "Parou ao baixar o programa da Apple.",
+ "It stopped while provisioning the identity on this iPhone.": "Parou ao provisionar a identidade neste iPhone.",
+ "It stopped while generating the sign-in data.": "Parou ao gerar os dados de entrada.",
+ "It stopped before Apple was asked.": "Parou antes de perguntar à Apple.",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "Sem servidor anisette: gerado aqui. A primeira entrada baixa cerca de 3,5 MB da Apple e leva cerca de um minuto."
 }

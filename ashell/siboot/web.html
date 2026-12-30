@@ -664,6 +664,14 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .popup .tip .icon { margin-top: 1px; }
 .popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
+.popup .wait.centered { justify-content: center; text-align: center; }
+/* Ann's sign-in popup: the stage is the text (15, full colour), the
+   note under it smaller and grey, the group centred and tight. */
+.popup.signin-progress { padding: 28px 24px 24px; gap: 0; }
+.popup.signin-progress .head { margin-bottom: 20px; }
+.popup.signin-progress .wait { font-size: 15px; color: inherit; }
+.popup.signin-progress .msg { font-size: 13px; margin: 8px 0 0; }
+.popup.signin-progress .actions { margin-top: 20px; }
 .popup .wait.warning { color: var(--warning); }
 .popup h2 .badge { vertical-align: 3px; }
 .bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
@@ -4828,7 +4836,7 @@ function settingsBody() {
         : S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
         () => { ui.aniOpen = !ui.aniOpen; render(); }),
       ui.aniOpen && [switchNoteRow('Generate anisette on this iPhone',
-          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.', 'anisette_local'),
+          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.', 'anisette_local'),
         meta(S.settings.anisette_local ? 'Auto rotate is off while this is on.'
           : 'Auto rotate tries each server in turn.'),
         h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }),
@@ -5407,6 +5415,14 @@ function drawOverlay() {
     sig = JSON.stringify([S.question, ui.backupFor]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
+  } else if (S.signin_progress) {
+    // One popup for both anisette routes (Ann: no split styles): the
+    // server's attempts and the local stages alike, all centred.
+    shape = 'signin-progress'; sig = JSON.stringify(S.signin_progress);
+    build = () => popup({cls: 'centered signin-progress', title: S.signin_progress.title,
+      body: [h('div', {class: 'wait centered'}, spinner(), h('span', null, S.signin_progress.stage)),
+             S.signin_progress.note && h('p', {class: 'msg'}, S.signin_progress.note)],
+      actions: closing('Cancel', () => act(S.run.running ? 'cancel' : 'cancel_task'))});
   } else if (S.pairing) {
     sig = JSON.stringify([S.pairing, S.run.running, S.run.status, S.task && S.task.status]);
     shape = 'pairing';

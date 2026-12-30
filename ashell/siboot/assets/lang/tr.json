@@ -1693,11 +1693,20 @@
  "› Developer Mode": "› Geliştirici Modu",
  "✓ Paired": "✓ Eşlendi",
  "Generate anisette on this iPhone": "Anisette'i bu iPhone'da oluştur",
- "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple.": "Anisette sunucusu yok: burada oluşturulur. İlk girişte Apple'dan yaklaşık 3,5 MB indirilir.",
  "Generated on this iPhone": "Bu iPhone'da oluşturuldu",
  "Auto rotate is off while this is on.": "Bu açıkken otomatik döndürme kapalıdır.",
  "Generating anisette on this iPhone failed": "Bu iPhone'da anisette oluşturulamadı",
  "Retry with a server": "Sunucuyla yeniden dene",
  "Sign-in won't carry over": "Oturum aktarılmayacak",
- "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s, uygulamanın kendisinde oturum açmanızı isteyecek: bu iPhone'da oluşturulan anisette ona aktarılamaz."
+ "%s will ask you to sign in itself: anisette generated on this iPhone can't be handed to it.": "%s, uygulamanın kendisinde oturum açmanızı isteyecek: bu iPhone'da oluşturulan anisette ona aktarılamaz.",
+ "Generating anisette on this iPhone": "Bu iPhone'da anisette oluşturuluyor",
+ "Downloading Apple's program": "Apple'ın programı indiriliyor",
+ "Provisioning on this iPhone": "Bu iPhone'da sağlama yapılıyor",
+ "Generating sign-in data": "Oturum açma verileri oluşturuluyor",
+ "First time takes about a minute. Later sign-ins are faster.": "İlk sefer yaklaşık bir dakika sürer. Sonraki oturumlar daha hızlıdır.",
+ "It stopped while downloading Apple's program.": "Apple'ın programı indirilirken durdu.",
+ "It stopped while provisioning the identity on this iPhone.": "Bu iPhone'da kimlik sağlanırken durdu.",
+ "It stopped while generating the sign-in data.": "Oturum açma verileri oluşturulurken durdu.",
+ "It stopped before Apple was asked.": "Apple'a sorulmadan önce durdu.",
+ "No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.": "Anisette sunucusu yok: burada oluşturulur. İlk oturumda Apple'dan yaklaşık 3,5 MB indirilir ve yaklaşık bir dakika sürer."
 }
