@@ -53,7 +53,13 @@ STACK_TOP = 0x7000000000
 ERRNO_ADDR = 0x5000000000
 
 DEFAULT_MAX_INSTRUCTIONS = 20_000_000
-DEFAULT_MAX_SECONDS = 10.0
+# Per dispatcher call, not per session: Initialize alone is ~900k
+# instructions and provisioning start runs deeper, and on a real
+# iPhone (a-Shell, pure Python) one call legitimately passes 10 s.
+# The instruction cap above is the runaway bound; this is the
+# wall-clock backstop, and cancel is still checked every
+# _CHECK_EVERY instructions either way.
+DEFAULT_MAX_SECONDS = 60.0
 DEFAULT_MAX_MEMORY = 64 * 1024 * 1024
 DEFAULT_HEAP = 4 * 1024 * 1024
 DEFAULT_STACK = 1024 * 1024
@@ -120,6 +126,7 @@ class _Region:
 
 
 _PARITY = tuple(bin(i).count("1") % 2 == 0 for i in range(256))
+_MASKS = {1: 0xFF, 2: 0xFFFF, 4: 0xFFFFFFFF, 8: MASK64}
 
 
 _RUN_LOCK = threading.Lock()
@@ -379,16 +386,21 @@ class VM:
             self.regs[reg] = value & MASK64
         self.rip = addr
         self._check_limits(force=True)
+        stubs, step, return_to = self._stubs, self._step, self._return_to
+        until_check = _CHECK_EVERY
         try:
             while True:
-                if self.rip == self._return_to:
+                if self.rip == return_to:
                     break
-                if self.rip in self._stubs:
-                    self._import(self._stubs[self.rip])
+                stub = stubs.get(self.rip)
+                if stub is not None:
+                    self._import(stub)
                     continue
-                self._step()
+                step()
                 self.instructions += 1
-                if self.instructions % _CHECK_EVERY == 0:
+                until_check -= 1
+                if not until_check:
+                    until_check = _CHECK_EVERY
                     self._check_limits()
         except (Blocked, MemoryFault) as e:
             self._log(getattr(e, "kind", "fault"),
@@ -473,7 +485,15 @@ class VM:
         self._cur = cur + size
         return bytes(region.data[at:at + size])
 
+    _IMM_FORMATS = {(1, False): "<B", (1, True): "<b",
+                    (2, False): "<H", (2, True): "<h",
+                    (4, False): "<I", (4, True): "<i",
+                    (8, False): "<Q", (8, True): "<q"}
+
     def _imm(self, size, signed=False):
+        # The hottest call in the VM (millions per session): unpack in
+        # place, no slice copy, and the common 1-byte fetch is a plain
+        # index. Bounds/permission still go through _region on a miss.
         region = self._region_cache
         cur = self._cur
         if region is None or not region.prot & 4 \
@@ -481,24 +501,27 @@ class VM:
             region = self._region(cur, size, 4, pc=self.rip)
         at = cur - region.base
         self._cur = cur + size
-        return int.from_bytes(region.data[at:at + size], "little",
-                              signed=signed)
+        data = region.data
+        if size == 1:
+            value = data[at]
+            return value - 256 if signed and value > 127 else value
+        return struct.unpack_from(self._IMM_FORMATS[size, signed],
+                                  data, at)[0]
 
     def _reg_read(self, idx, size, rex):
         value = self.regs[idx]
         if size == 1 and not rex and 4 <= idx <= 7:
             return (self.regs[idx - 4] >> 8) & 0xFF   # ah/ch/dh/bh
-        return value & ((1 << (size * 8)) - 1)
+        return value & _MASKS[size]
 
     def _reg_write(self, idx, size, value, rex):
-        bits = size * 8
-        value &= (1 << bits) - 1
+        value &= _MASKS[size]
         if size == 8 or size == 4:
             self.regs[idx] = value              # 32-bit writes zero-extend
         elif size == 1 and not rex and 4 <= idx <= 7:
             self.regs[idx - 4] = (self.regs[idx - 4] & ~0xFF00) | (value << 8)
         else:
-            self.regs[idx] = (self.regs[idx] & ~((1 << bits) - 1)) | value
+            self.regs[idx] = (self.regs[idx] & ~_MASKS[size]) | value
 
     def _modrm(self, rex):
         """Decode ModRM (+SIB/displacement). Returns (reg_field, operand)
@@ -556,7 +579,7 @@ class VM:
         if kind == "r":
             return self._reg_read(value, size, rex)
         if kind == "i":
-            return value & ((1 << (size * 8)) - 1)
+            return value & _MASKS[size]
         return int.from_bytes(self.read(value, size, pc=self.rip), "little")
 
     def _set(self, operand, size, value, rex):
@@ -564,8 +587,9 @@ class VM:
         if kind == "r":
             self._reg_write(at, size, value, rex)
         else:
-            self.write(at, (value & ((1 << (size * 8)) - 1)).to_bytes(size, "little"),
-                       pc=self.rip)
+            region = self._region(at, size, 2, pc=self.rip)
+            struct.pack_into(self._IMM_FORMATS[size, False], region.data,
+                             at - region.base, value & _MASKS[size])
 
     def _flags_logic(self, result, size):
         bits = size * 8
@@ -656,27 +680,23 @@ class VM:
         size = 8 if rex & 8 else 2 if opsize16 else 4
         nxt = None                              # branch target, if any
 
-        def rm_operands(op_size):
-            reg, operand = self._modrm(rex)
-            return reg, operand
-
         if opcode == 0x0F:
             nxt = self._step_0f(rex, size, prefix, start)
         elif opcode in (0x88, 0x89, 0x8A, 0x8B):        # mov r/m,reg / reg,r/m
             s = 1 if opcode in (0x88, 0x8A) else size
-            reg, operand = rm_operands(s)
+            reg, operand = self._modrm(rex)
             if opcode in (0x88, 0x89):
                 self._set(operand, s, self._reg_read(reg, s, rex), rex)
             else:
                 self._reg_write(reg, s, self._get(operand, s, rex), rex)
         elif opcode == 0x8D:                             # lea
-            reg, operand = rm_operands(size)
+            reg, operand = self._modrm(rex)
             if operand[0] != "m":
                 raise Blocked("instruction", "lea of a register", start)
             self._reg_write(reg, size, operand[1], rex)
         elif opcode in (0xC6, 0xC7):                     # mov r/m, imm
             s = 1 if opcode == 0xC6 else size
-            _reg, operand = rm_operands(s)
+            _reg, operand = self._modrm(rex)
             imm = self._imm(1 if s == 1 else 2 if s == 2 else 4, signed=True)
             operand = self._fix_rip_rel(operand)
             self._set(operand, s, imm, rex)
@@ -688,7 +708,7 @@ class VM:
             imm = self._imm(8 if rex & 8 else 2 if opsize16 else 4)
             self._reg_write(idx, size, imm, rex)
         elif opcode in (0x63,):                          # movsxd
-            reg, operand = rm_operands(4)
+            reg, operand = self._modrm(rex)
             value = self._get(operand, 4, rex)
             if value >> 31:
                 value -= 1 << 32
@@ -699,7 +719,7 @@ class VM:
             op, form = opcode >> 3, opcode & 7
             s = 1 if form in (0, 2, 4) else size
             if form <= 3:
-                reg, operand = rm_operands(s)
+                reg, operand = self._modrm(rex)
                 a = self._get(operand, s, rex)
                 b = self._reg_read(reg, s, rex)
                 if form <= 1:
@@ -717,7 +737,7 @@ class VM:
                     self._reg_write(RAX, s, result, rex)
         elif opcode in (0x80, 0x81, 0x83):               # group 1: alu r/m, imm
             s = 1 if opcode == 0x80 else size
-            op, operand = rm_operands(s)
+            op, operand = self._modrm(rex)
             imm = self._imm(1 if opcode in (0x80, 0x83) else 2 if s == 2 else 4, signed=True)
             operand = self._fix_rip_rel(operand)
             result = self._alu(op & 7, self._get(operand, s, rex), imm, s)
@@ -726,7 +746,7 @@ class VM:
         elif opcode in (0x84, 0x85, 0xA8, 0xA9):         # test
             s = 1 if opcode in (0x84, 0xA8) else size
             if opcode in (0x84, 0x85):
-                reg, operand = rm_operands(s)
+                reg, operand = self._modrm(rex)
                 self._flags_logic(self._get(operand, s, rex)
                                   & self._reg_read(reg, s, rex), s)
             else:
@@ -734,7 +754,7 @@ class VM:
                 self._flags_logic(self._reg_read(RAX, s, rex) & imm, s)
         elif opcode in (0x86, 0x87):                     # xchg
             s = 1 if opcode == 0x86 else size
-            reg, operand = rm_operands(s)
+            reg, operand = self._modrm(rex)
             old = self._get(operand, s, rex)
             self._set(operand, s, self._reg_read(reg, s, rex), rex)
             self._reg_write(reg, s, old, rex)
@@ -746,7 +766,7 @@ class VM:
         elif opcode in (0x68, 0x6A):                     # push imm
             self._push(self._imm(4 if opcode == 0x68 else 1, signed=True) & MASK64)
         elif opcode == 0x8F:                             # pop r/m
-            _reg, operand = rm_operands(8)
+            _reg, operand = self._modrm(rex)
             self._set(operand, 8, self._pop(), rex)
         elif opcode == 0xE8:                             # call rel32
             disp = self._imm(4, signed=True)
@@ -789,7 +809,7 @@ class VM:
         elif opcode == 0xFF:                             # group 5
             nxt = self._group5(rex, size, start)
         elif opcode == 0xFE:                             # inc/dec r/m8
-            op, operand = rm_operands(1)
+            op, operand = self._modrm(rex)
             if (op & 7) > 1:
                 raise Blocked("instruction", "fe /%d" % (op & 7), start)
             value = self._get(operand, 1, rex)
@@ -799,7 +819,7 @@ class VM:
             self._set(operand, 1, result, rex)
         elif opcode in (0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3):   # shifts
             s = 1 if opcode in (0xC0, 0xD0, 0xD2) else size
-            op, operand = rm_operands(s)
+            op, operand = self._modrm(rex)
             if opcode in (0xC0, 0xC1):
                 count = self._imm(1)
                 operand = self._fix_rip_rel(operand)
@@ -815,7 +835,7 @@ class VM:
             self._shift(op & 7, operand, s,
                         count & (63 if s == 8 else 31), rex)
         elif opcode in (0x69, 0x6B):                     # imul reg, r/m, imm
-            reg, operand = rm_operands(size)
+            reg, operand = self._modrm(rex)
             imm = self._imm((2 if size == 2 else 4) if opcode == 0x69 else 1, signed=True)
             operand = self._fix_rip_rel(operand)
             a = self._signed(self._get(operand, size, rex), size)
