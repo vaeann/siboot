@@ -365,6 +365,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
 .row.choice.on { background: rgb(var(--tint) / .09); }
+/* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
+.row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
+.row.check-device:disabled { opacity: .45; }
+.row.check-device:active:not(:disabled) { opacity: .6; }
 /* Settings › Apple ID: three rows as usual; the switch button by the title
    turns the card into the account list, the one in use tinted with a check
    disc (Ann's pick). Colors follow the theme through --tint/--accent. */
@@ -1829,7 +1833,7 @@ const NOTE_JUMP = {'Pair first': ['Go pair', () => go('tools/pairing')],
   'Direct connection to verify': ['Check connection', () => checkConnection()],
   'Pairing file is not for this iPhone': ['Import this iPhone’s pairing file', () => go('tools/pairing')],
   'Loopback is off': ['Set up Loopback', () => loopbackLocal()],
-  'Check pairing file': ['Pair again', () => go('tools/pairing')]};
+  'Check pairing file': ['Go pair', () => go('tools/pairing')]};
 /** Apps in the local install records expiring within two days, or already
  *  expired; an unknown expiry (0) doesn't count. */
 const expiringApps = () => (S.installed || [])
@@ -1884,7 +1888,7 @@ function statusNote() {
 }
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
-/** 设置页「检查连接」：按钮转圈禁用，真查免回环和本机回环两条路，查完报一句结果。 */
+/** 设置页「检查设备连接」：居中文字行转圈禁用，真查两条路并顺带查开发者模式，查完报一句。 */
 async function checkConnection() {
   if (ui.checking) return;
   ui.checking = true; render();
@@ -1897,7 +1901,9 @@ async function checkConnection() {
                     pending: 'Direct connection is still to verify',
                     refused: 'Pairing file is not for this iPhone'}[j.direct];
     const loop = j.loopback === 'on' ? 'Backup connection on' : j.loopback === 'off' ? 'Backup connection is off' : null;
-    toast([direct, loop].filter(Boolean).map(t => tr(t)).join(LANG === 'zh-Hans' || LANG === 'ja' ? '，' : ', ') + (LANG === 'zh-Hans' || LANG === 'ja' ? '。' : '.'),
+    const said = [direct, loop].filter(Boolean).map(t => tr(t))
+      .join(LANG === 'zh-Hans' || LANG === 'ja' ? '，' : ', ') + (LANG === 'zh-Hans' || LANG === 'ja' ? '。' : '.');
+    toast(said + (j.devmode_message ? (LANG === 'zh-Hans' || LANG === 'ja' ? '' : ' ') + tr(j.devmode_message) : ''),
           j.direct !== 'ready' && j.loopback !== 'on');
   }
   render(); pollSoon();
@@ -3412,8 +3418,8 @@ function recordRows(d) {
   const row = (name, present, verdict, yes, no) => {
     const text = !present ? no
       : verdict === 'verified' ? yes
-      : verdict === 'refused' ? 'Not this iPhone'
-      : 'Still to verify';
+      : verdict === 'refused' ? "Not this iPhone's record"
+      : 'Record still to verify';
     const tone = !present || verdict === 'refused' ? 'off' : verdict === 'verified' ? 'on' : 'wait';
     return h('div', {class: 'row record-row' + (present ? '' : ' record-missing'), 'data-k': name},
       h('span', {class: 'k'}, name),
@@ -3425,21 +3431,32 @@ function recordRows(d) {
           row('RemotePairing record', records.remote, verdictOf(d, 'remote'),
               'Loopback available', 'No VPN connection')];
 }
+/** Ann: 解除配对只在配对页，占原重新配对按钮的位置；解除后这里
+ *  显示配对这台 iPhone 和导入配对文件，不再单独给重新配对。 */
+function forgetPairing() {
+  localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
+    message: S.self_pair ? 'siboot V pairs again next time.' : 'siboot V needs a pairing file imported again.',
+    onok: () => act('forget_pairing')});
+}
 function pairingBody() {
   const d = S.device, t = S.targets, own = S.self_pair;
   return [
     taskBox('pairing'),
     card(sectionTitle('phone', 'This iPhone'),
       d.paired ? h('div', {class: 'rows'}, kv('Name', raw(d.name || 'iPhone')), kv('Model', d.model), kv('iOS', d.ios), kv('UDID', d.udid), d.file_udid && d.file_udid !== d.udid && kv('UDID in the file', raw(d.file_udid)),
-                   kv('Pairing file', raw(d.imported)), recordRows(d))
+                   kv('Pairing file', d.imported ? raw(d.imported) : 'This iPhone'), recordRows(d))
                : meta(own ? 'Not paired yet.' : 'iOS ' + S.this_ios + ' can’t pair with itself: that takes iOS 27. Import a pairing file made on a computer instead.'),
-      h('div', {class: 'btns'},
-        own && primary(d.paired ? 'Pair again' : 'Pair this iPhone', () => act('pair_again'), {disabled: busy()}),
-        importPairingButton({primary: !own}),
-        d.paired && secondary('Export pairing file', async () => {
-          const j = await act('export_pairing');
-          if (j.ok && j.file) offerFile(j.file);
-        }, {icon: 'share'})),
+      d.paired ? [h('div', {class: 'btns'},
+                    secondary('Forget pairing', forgetPairing, {danger: true, disabled: busy()})),
+                  h('div', {class: 'btns halves'},
+                    importPairingButton({primary: !own}),
+                    secondary('Export pairing file', async () => {
+                      const j = await act('export_pairing');
+                      if (j.ok && j.file) offerFile(j.file);
+                    }, {icon: 'share'}))]
+               : h('div', {class: 'btns'},
+                   own && primary('Pair this iPhone', () => act('pair_again'), {disabled: busy()}),
+                   importPairingButton({primary: !own})),
       own ? !(d.records || {}).lockdown && meta('With a pairing file made on a computer (iLoader’s, or idevice_pair’s “Lockdown”), siboot V connects ' +
                               'with no VPN, over Wi-Fi or Personal Hotspot.')
           : meta(PAIRING_FILE)),
@@ -4801,7 +4818,11 @@ function settingsBody() {
                          d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off'),
           S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
           (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
-          kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off')),
+          kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off'),
+          h('button', {class: 'row check-device', type: 'button', disabled: busy() || ui.checking,
+                       'data-k': ui.checking ? 'Checking device connection' : 'Check device connection',
+                       onclick: checkConnection},
+            ui.checking && loadDots(), h('span', null, ui.checking ? 'Checking device connection' : 'Check device connection'))),
         (d.paired || S.self_pair) && meta(d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
           : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
           : d.direct
@@ -4816,14 +4837,9 @@ function settingsBody() {
         pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp)),
       taskBox('settings'),
       h('div', {class: 'btns'},
-        d.devmode !== true && secondary('Show the Developer Mode entry', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
           message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary(ui.checking ? 'Checking connection' : 'Check connection', checkConnection, {disabled: busy() || ui.checking, dots: ui.checking}),
-        d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal),
-        d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
-          message: S.self_pair ? 'siboot V pairs again next time.' : 'siboot V needs a pairing file imported again.',
-          onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))) : [];
+        d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal))) : [];
   return [
     accountCard(),
     card(entryHead('phone', 'iPhone', reachText(d), ui.iphoneOpen,

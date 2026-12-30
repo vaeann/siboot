@@ -873,8 +873,10 @@ class App:
         return verdicts
 
     def check_connection(self):
-        """设置页「检查连接」手动检查：免回环真连验本机（StartSession）、
-        回环开着时远程记录 pair-verify，两行状态更新后把结果给页面报一句。"""
+        """设置页「检查设备连接」手动检查：免回环真连验本机（StartSession）、
+        回环开着时远程记录 pair-verify，两行状态更新后把结果给页面报一句。
+        Ann: 显示开发者模式入口并进来——没确认已开启时，连接验通顺带查
+        开发者模式，没开启就把入口显示出来；已开启记住，后面点不再查。"""
         record = flow.load_record()
         with self.lock:
             backup = self.i["device"]["backup"]
@@ -895,8 +897,21 @@ class App:
         else:
             direct = "pending" if session_mod.direct_endpoints() else "network"
         self.note_reach(bool(on))
-        log("检查连接：免回环 %s，本机回环 %s" % (direct, loopback))
-        return {"direct": direct, "loopback": loopback, "via": via, "verification": verdicts}
+        devmode_message = ""
+        with self.lock:
+            devmode = self.i["device"]["devmode"]
+        # Only on a route just proved: no route, no hotspot/loopback popup
+        # from a check. Already on is remembered and never rechecked here.
+        if devmode is not True and record is not None and (direct == "ready" or loopback == "on"):
+            try:
+                devmode_message = self.developer_mode(False)
+            except Exception as e:
+                log("检查设备连接：开发者模式没查成（%s）" % e)
+            with self.lock:
+                devmode = self.i["device"]["devmode"]
+        log("检查设备连接：免回环 %s，本机回环 %s，开发者模式 %s" % (direct, loopback, devmode))
+        return {"direct": direct, "loopback": loopback, "via": via, "verification": verdicts,
+                "devmode": devmode, "devmode_message": devmode_message}
 
     def direct_ready(self):
         """Whether this iPhone is reached with no VPN as things are, kept for
@@ -3342,7 +3357,11 @@ class App:
 
     def developer_mode(self, turn_on):
         s = self.device_for_tool()
-        if services.developer_mode(s) is True:
+        dm = services.developer_mode(s)
+        if isinstance(dm, bool):
+            with self.lock:
+                self.i["device"]["devmode"] = dm
+        if dm is True:
             return "Developer Mode is already on."
         try:
             services.developer_mode_request(s, services.TURN_ON_DEVELOPER_MODE if turn_on

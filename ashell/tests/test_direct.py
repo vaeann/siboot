@@ -628,8 +628,19 @@ class Way(unittest.TestCase):
         self.patch(session, "route", lambda: session.NO_VPN)
         self.patch(session, "verify_remote", lambda record: (verify.PENDING, ""))
         self.patch(session, "verify_lockdown", lambda record: (verify.VERIFIED, UDID))
+        devmode_calls = []
+        def fake_devmode(turn_on):
+            devmode_calls.append(turn_on)
+            with self.app.lock:
+                self.app.i["device"]["devmode"] = True
+            return "Developer Mode is already on."
+        self.patch(app_mod.App, "developer_mode", lambda a, turn_on: fake_devmode(turn_on))
         got = self.app.check_connection()
+        self.assertEqual(devmode_calls, [False])  # Ann: merged into the check
         self.assertEqual((got["direct"], got["loopback"], got["via"]), ("ready", "off", None))
+        self.assertEqual((got["devmode"], got["devmode_message"]), (True, "Developer Mode is already on."))
+        self.app.check_connection()
+        self.assertEqual(devmode_calls, [False])  # already on: remembered, not rechecked
         self.assertEqual(got["verification"][verify.LOCKDOWN], verify.VERIFIED)
         self.assertEqual(self.app.snapshot()["device"]["reach"], "direct")
         self.net = LO

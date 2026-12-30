@@ -977,7 +977,7 @@ class Page(unittest.TestCase):
         # “Pair with siboot V (Side by Side)”), so every guide —
         # Picture in Picture included — says that, never the old
         # name without the V. The record rows read short (Ann):
-        # 免回环可用 / 免回环不可用 / 回环可用 / 待验证 / 不是本机
+        # 免回环可用 / 免回环不可用 / 回环可用 / 记录待验证 / 不是本机记录
         # (Ann: a standalone 直连 label is unclear; 免回环直连 stays
         # in explanatory sentences, and the button is 设置免回环),
         # labels keep 记录, badge stays on the same line.
@@ -991,8 +991,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("Pair with siboot at", page)
         self.assertIn("'Direct connection available', 'Direct connection not supported'", page)
         self.assertIn("'Loopback available', 'No VPN connection'", page)
-        self.assertIn("'Not this iPhone'", page)
-        self.assertIn("'Still to verify'", page)
+        self.assertIn('"Not this iPhone\'s record"', page)
+        self.assertIn("'Record still to verify'", page)
         self.assertIn(".row.record-row .k { flex: none; white-space: nowrap; }", page)
         self.assertIn(".row.record-row .record-mark { flex: none; margin-left: 0; }", page)
         self.assertNotIn("No direct connection", page)
@@ -1005,8 +1005,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("设置直连", zh)
         self.assertNotIn("直连可用", zh)
         self.assertIn('"Loopback available": "回环可用"', zh)
-        self.assertIn('"Still to verify": "待验证"', zh)
-        self.assertIn('"Not this iPhone": "不是本机"', zh)
+        self.assertIn('"Record still to verify": "记录待验证"', zh)
+        self.assertIn("\"Not this iPhone's record\": \"不是本机记录\"", zh)
         self.assertIn('"Lockdown record": "Lockdown 记录"', zh)
         self.assertIn('"RemotePairing record": "RemotePairing 记录"', zh)
         self.assertNotIn("不能免回环直连", zh)
@@ -1224,7 +1224,7 @@ class Page(unittest.TestCase):
         # is picked in statusNote: hotspot or direct setup).
         self.assertIn("'Pair first': ['Go pair', () => go('tools/pairing')]", page)
         self.assertIn("'Loopback is off': ['Set up Loopback', () => loopbackLocal()]", page)
-        self.assertIn("'Check pairing file': ['Pair again', () => go('tools/pairing')]", page)
+        self.assertIn("'Check pairing file': ['Go pair', () => go('tools/pairing')]", page)
         self.assertNotIn("'Direct needs hotspot': ['", page.split("const NOTE_JUMP")[1].split("};")[0])
         # The seventh card: apps expiring within two days (or expired)
         # in the local install records, behind a bad connection, with
