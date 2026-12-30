@@ -42,6 +42,12 @@ _STORAGE_DISPOSE = 0x3E58E7F9
 _NOT_PROVISIONED = -45061
 _MAX_OUTPUT = 1024 * 1024       # MID/OTP/cpim/srm are hundreds of bytes
 _ENV = {"HOME": "/Users/aditest", "USER": "aditest", "TMPDIR": "/tmp/"}
+# The machine the library is told it runs on, matching the current-Mac
+# client info sign-in claims (anisette.CURRENT_MAC_CLIENT_INFO). Other
+# emulations answer these; an ENOENT here can read as a machine that
+# does not match the spim Apple issued for that client info.
+_SYSCTL = {"hw.model": "MacBookPro18,3", "hw.machine": "x86_64",
+           "kern.osrelease": "25.6.0", "kern.ostype": "Darwin"}
 
 
 class EngineError(RuntimeError):
@@ -92,6 +98,7 @@ class _Session:
     def __init__(self, image, store, host_uuid, cancel=None):
         self.machine = vm.VM(image, heap_size=16 * 1024 * 1024,
                              cancel=cancel, env=_ENV,
+                             sysctl_answers=_SYSCTL,
                              host_uuid=host_uuid,
                              files=identity.clean_store(store))
         self.instructions = 0
@@ -165,7 +172,14 @@ class _Session:
         cpim_ptr, cpim_len, session = self._cell(), self._cell(), self._cell()
         message = struct.pack(">qQIQQQ", DS_ID, spim_at,
                               len(spim), cpim_ptr, cpim_len, session)
-        self._dispatch(_PROVISIONING_START, message, "provisioning start")
+        try:
+            self._dispatch(_PROVISIONING_START, message, "provisioning start")
+        except EngineError as e:
+            # Length and the version word only -- never the spim itself.
+            version = struct.unpack(">I", spim[:4])[0] if len(spim) >= 4 else -1
+            raise EngineError("%s (spim %d bytes, version %d, %d instructions)"
+                              % (e, len(spim), version, self.instructions),
+                              code=e.code) from e
         _, cpim = self._output(cpim_ptr, cpim_len, "cpim")
         session_id = struct.unpack("<I", self.machine.read(session, 4))[0]
         return cpim, session_id

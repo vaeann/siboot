@@ -573,7 +573,9 @@ class LocalAnisette(Anisette):
                 url = gs.url("midStartProvisioning" if not request
                              else "midFinishProvisioning")
                 extra = {"X-Apple-I-MD-LU": self.local_user(),
-                         "X-Mme-Device-Id": self.device_id()}
+                         "X-Mme-Device-Id": self.device_id(),
+                         "X-Apple-I-Client-Time": time.strftime(
+                             "%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
                 extra.update(extra_headers(self.sent()))
                 r = gs.plist_post(url, {"Header": {}, "Request": request}, extra)
                 status = r.get("Status")
