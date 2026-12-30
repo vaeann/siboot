@@ -668,7 +668,7 @@ def action(app, r, web):
             app.decline_hotspot()
             return ok
         if a == "dismiss":
-            app.dismiss()
+            app.dismiss(_s(r, "what") or None)
             return ok
         if a == "answer":
             value = r.get("value")
@@ -707,11 +707,6 @@ def action(app, r, web):
             return task("apps", "Deleting", lambda x: x.delete_app(bid))
         if a == "signing_import":
             return dict(app.import_signing(_files(r), _s(r, "password")), ok=True)
-        if a == "signing_order":
-            link = _s(r, "link")
-            if owncert.order_id(link) is None:
-                return {"ok": False, "message": "That isn't a link to an order at sideinstaller.net."}
-            return task("signing", "Getting your certificate", lambda x: x.order_certificate(link))
         if a == "signing_choose":
             owncert.choose(_s(r, "id"))
             app.signing_changed()
@@ -726,7 +721,9 @@ def action(app, r, web):
             serial = _s(r, "serial")
             return task("certs", "Revoking", lambda x: x.revoke(serial))
         if a == "export_cert":
-            return {"ok": True, "file": app.export_certificate(_s(r, "password"))}
+            password = _s(r, "password")
+            return task("certs", "Export certificate",
+                        lambda x: {"file": x.export_certificate(password)})
         if a == "import_cert":
             # A wrong password is answered here, with its popup still open.
             key = app.open_certificate(_s(r, "data"), _s(r, "password"))
@@ -777,9 +774,13 @@ def action(app, r, web):
             sent = [_strings(r, k) if k == "groups" else _s(r, k) for k in fields]
             return task("portal", title, lambda x: x.developer.change(a, *sent))
         if a == "app_profile":
-            return {"ok": True, "file": app.developer.app_profile(_s(r, "id"))}
+            ident = _s(r, "id")
+            return task("portal", "Save its profile",
+                        lambda x: {"file": x.developer.app_profile(ident)})
         if a == "profile":
-            return {"ok": True, "file": app.developer.profile(_s(r, "id"))}
+            ident = _s(r, "id")
+            return task("portal", "Save the file",
+                        lambda x: {"file": x.developer.profile(ident)})
         if a == "settings":
             # Tools › JIT's script per app, Settings' switch, colors and Device IP (state.settings).
             patch = _dict(r, "settings")
@@ -845,10 +846,10 @@ def action(app, r, web):
             key, url = _s(r, "key"), _s(r, "url")
             return task("install", "Downloading from the source", lambda x: x.source_download(key, url))
         if a == "account_add":
-            return task("settings", "Signing in", lambda x: x.add_account())
+            return task("account", "Signing in", lambda x: x.add_account())
         if a == "account_use":
             if app.use_account(_s(r, "email")):
-                return task("settings", "Reading your developer teams", lambda x: x.read_team())
+                return task("account", "Reading your developer teams", lambda x: x.read_team())
             return ok
         if a == "sign_out":
             app.sign_out(_s(r, "email"))
@@ -856,7 +857,7 @@ def action(app, r, web):
         if a == "change_team":
             # From the portal its lists are read again for the team picked.
             portal = r.get("portal") is True
-            return task("portal" if portal else "settings", "Reading your developer teams",
+            return task("portal" if portal else "account", "Reading your developer teams",
                         lambda x: x.change_team(portal))
         if a == "forget_pairing":
             app.forget_pairing()

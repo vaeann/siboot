@@ -207,6 +207,10 @@ class Portal(Case):
     def refused(self, action, **r):
         task = self.do(action, **r)
         self.assertEqual(task["result"], "")
+        # Every portal error is a popup, not the red box (Ann).
+        self.assertTrue(task["error_popup"])
+        self.assertTrue(task["error_title"])
+        self.siboot.dismiss("error")        # read, as the page's button does
         return task["error"]
 
     def names(self, part, key="name"):
@@ -270,6 +274,36 @@ class Lists(Portal):
             self.at.refuse["ios/" + call] = (1100, "Your session has expired. Please log in.")
         self.assertEqual(self.refused("portal"), "Your session has expired. Please log in. (Apple code 1100)")
         self.assertIsNone(self.state["app_ids"])
+        # Behind the one popup, every list is said refused in its place.
+        self.assertEqual(sorted(self.state["portal"]["refused"]),
+                         ["app_ids", "certs", "devices", "groups", "profiles"])
+
+    def test_signing_in_is_said_in_the_button_not_a_popup(self):
+        """Ann: in the portal the sign-in stage goes in the refresh
+        button (the task's status), no progress popup over the page;
+        its error is a popup, and cancelling leaves nothing behind."""
+        seen = []
+
+        def signing_in(app):
+            app.local_progress("Generating sign-in data")
+            snap = app.snapshot()
+            seen.append(("signin_progress" in snap, snap["task"]["status"]))
+            raise app_mod.Failure("Apple said no.")
+
+        self.assertTrue(self.siboot.spawn_task(
+            "portal", "Reading the developer portal", signing_in))
+        task = self.ended()
+        self.assertEqual(seen, [(False, "Generating sign-in data")])
+        self.assertEqual((task["error"], task["error_popup"], task["error_title"]),
+                         ("Apple said no.", True, "Reading the developer portal"))
+
+        self.siboot.dismiss("error")        # the popup read
+        def cancelled(app):
+            raise app_mod.Cancelled("Sign-in cancelled.")
+
+        self.assertTrue(self.siboot.spawn_task(
+            "portal", "Reading the developer portal", cancelled))
+        self.assertIsNone(self.ended())
 
     def test_no_connection_is_said_once(self):
         self.done("portal")
@@ -342,6 +376,8 @@ class Cache(Portal):
         self.at.refuse["ios/listProvisioningProfiles"] = (1200, "Not for free teams.")
         self.done("portal")
         self.assertEqual(len(self.state["portal"]["profiles"]), 2)   # the cached list stays
+        # A whole load says nothing over an older copy (a free team's
+        # profiles are refused every time).
         self.assertEqual(self.state["portal"]["refused"], {})
         for call in ("listAppIds", "listProvisioningProfiles", "listAllDevelopmentCerts", "listApplicationGroups",
                      "listDevices"):
@@ -542,8 +578,10 @@ class OneList(Portal):
     def test_one_that_cant_be_read_stays_shown_and_is_said(self):
         self.done("portal")
         self.at.refuse["ios/listApplicationGroups"] = (1200, "Not now.")
+        # The user tapped refresh on this very list: one popup, the
+        # cache stays, and no second saying in its place.
         self.assertEqual(self.refused("portal", part="groups"), "Not now. (Apple code 1200)")
-        self.assertEqual(self.names("groups"), ["One", "Two"])          # the cache stays
+        self.assertEqual(self.names("groups"), ["One", "Two"])
         self.assertEqual(self.state["portal"]["refused"], {})
         self.at.refuse.clear()
         self.at.down = True
@@ -552,7 +590,7 @@ class OneList(Portal):
 
     def test_one_never_read_yet_is_said_to_be_refused(self):
         self.at.refuse["ios/listProvisioningProfiles"] = (1200, "Not for free teams.")
-        self.assertIn("Not for free teams.", self.refused("portal", part="profiles"))
+        self.done("portal", part="profiles")        # said refused in its place, no popup
         self.assertEqual(self.state["portal"]["refused"], {"profiles": "Not for free teams. (Apple code 1200)"})
         self.assertIsNone(self.state["portal"]["groups"])              # the others weren't read
         self.at.refuse.clear()
@@ -606,6 +644,7 @@ class Changes(Portal):
         self.at.refuse["ios/listApplicationGroups"] = (500, "Later.")
         self.assertEqual(self.done("delete_group", id="G1"), "Deleted “group.com.example.one”.")
         self.assertIsNone(self.state["portal"]["groups"])               # to load again, not a list that's wrong
+        self.assertEqual(self.state["portal"]["refused"], {"groups": "Later. (Apple code 500)"})
         self.at.refuse["ios/listAppIds"] = (500, "Later.")
         self.assertEqual(self.done("delete_app_id", id="A1"), "Deleted “com.example.one”.")
         self.assertIsNone(self.state["app_ids"])
@@ -650,16 +689,22 @@ class Changes(Portal):
         self.assertEqual(self.refused("delete_profiles"), "No. (Apple code 35)")
 
     def test_profiles_as_files(self):
-        r = self.act("profile", id="P2")
-        self.assertEqual((r["ok"], r["file"]["name"], base64.b64decode(r["file"]["data"])),
-                         (True, "By hand.mobileprovision", b"profile P2"))
+        # A task, like every portal read: its stage in the refresh
+        # button, the file delivered with the ended task.
+        def fetched(action, **r):
+            self.assertEqual(self.act(action, **r), {"ok": True})
+            return self.ended()
+        task = fetched("profile", id="P2")
+        self.assertEqual((task["error"], task["file"]["name"], base64.b64decode(task["file"]["data"])),
+                         ("", "By hand.mobileprovision", b"profile P2"))
         # A name with a colon and slashes makes no path.
-        self.assertEqual(self.act("profile", id="P1")["file"]["name"],
+        self.assertEqual(fetched("profile", id="P1")["file"]["name"],
                          "iOS Team Provisioning Profile- com.example.one.mobileprovision")
-        r = self.act("app_profile", id="A1")
+        task = fetched("app_profile", id="A1")
+        r = {"file": task["file"]}
         self.assertEqual(r["file"]["name"], "com.example.one.mobileprovision")
         self.assertIn(b"application-groups", base64.b64decode(r["file"]["data"]))
-        self.assertFalse(self.act("profile", id="gone")["ok"])
+        self.assertIn("isn't in the list", self.refused("profile", id="gone"))
         # Files shows it once it's saved.
         said = self.act("save_file", name=r["file"]["name"], data=r["file"]["data"])["message"]
         self.assertIn("siboot › com.example.one.mobileprovision", said)

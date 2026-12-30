@@ -707,6 +707,82 @@ class Page(unittest.TestCase):
         self.assertIsNone(web.certificate_link("data=%%%"))
         self.assertEqual(web.percent_decode("a%2Bb%zz%4"), b"a+b%zz%4")
 
+    def test_an_error_popup_and_a_note_wait_their_turn(self):
+        """Ann: progress in its button, errors a popup. The popup has
+        its own slot: a note and a new task don't overwrite it, a
+        second error queues behind it, and reading it clears neither
+        the install's card nor the note behind it."""
+        app = app_mod.App()
+        app.i["run"]["error"] = "install stopped"
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: (_ for _ in ()).throw(
+            app_mod.Failure("first"))))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertEqual(app.snapshot()["error_popup"], {"title": "Reading", "error": "first"})
+        app.note("certs", "Use SideStore's certificate", result="done")
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: (_ for _ in ()).throw(
+            app_mod.Failure("second"))))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        app.dismiss("error")
+        self.assertEqual(app.snapshot()["error_popup"]["error"], "second")
+        app.dismiss("error")
+        snap = app.snapshot()
+        self.assertIsNone(snap["error_popup"])
+        self.assertEqual(snap["task"]["result"], "done")       # the note, not dropped
+        self.assertEqual(snap["run"]["error"], "install stopped")
+        app.dismiss("task")
+        self.assertEqual(app.snapshot()["run"]["error"], "install stopped")
+        # An unread note isn't overwritten by a new task either: it
+        # waits, and is said when the task ends.
+        app.note("location", "Route", result="arrived")
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: "read"))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertEqual(app.snapshot()["task"]["result"], "read")
+        app.dismiss()                       # the default: the task alone
+        self.assertEqual(app.snapshot()["task"]["result"], "arrived")
+        self.assertEqual(app.snapshot()["run"]["error"], "install stopped")
+
+    def test_cancelling_a_refresh_is_silent(self):
+        app = app_mod.App()
+        started = threading.Event()
+        def job(a):
+            started.set()
+            for _ in range(500):
+                a.check_cancel()
+                time.sleep(0.01)
+        self.assertTrue(app.spawn_task("portal", "Reading", job))
+        self.assertTrue(started.wait(2))
+        app.cancel_task()
+        self.assertIsNone(app.snapshot()["task"])
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertIsNone(app.snapshot()["task"])
+        self.assertIsNone(app.snapshot()["error_popup"])
+
+    def test_progress_and_errors_stay_where_they_were_started(self):
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertNotIn("taskBox('signing')", page)     # no signing task any more
+        self.assertIn("ui.side.picker, ui.side.net, ui.keptOpen, S.downloads", page)
+        self.assertIn("...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])", page)
+        self.assertIn("!ui.iphoneOpen && taskBox('settings')", page)
+        self.assertIn("S.error_popup", page)
+        self.assertIn("act('cancel_task')", page)
+        self.assertIn("t.title === 'Reading the developer portal'", page)   # only reading hides in the button
+        self.assertIn("'task running stuck'", page)                          # a change stays in reach
+        self.assertIn("!S.error_popup && h('p', {class: 'error'}, error)", page)
+        self.assertIn("!r.running && r.error && !stopped && !ui.runPopup", page)
+
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
@@ -798,7 +874,7 @@ class Page(unittest.TestCase):
         # straight away, no chevron, and collapse-all leaves it alone.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("card(sectionTitle('power', raw('siboot V ' + S.version))", page)
+        self.assertIn("card(sectionTitle('power', raw('siboot V ' + S.version)", page)
         self.assertNotIn("aboutOpen", page)
         self.assertIn("secondary('Check for updates', () => act('update'), {disabled: busy()}),\n"
                       "        secondary('Add to Home Screen'", page)
@@ -1445,7 +1521,7 @@ class Page(unittest.TestCase):
             page = f.read()
         self.assertIn(".task .line { display: flex; gap: 10px; align-items: flex-start; }", page)
         self.assertIn(".task.running .line { align-items: center; }", page)
-        self.assertIn("class: tool === 'portal' ? 'task running centered' : 'task running'", page)
+        self.assertIn("class: 'task running stuck'", page)
         self.assertIn("h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},", page)
         self.assertIn("stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})", page)
 
@@ -2496,9 +2572,12 @@ class Tools(unittest.TestCase):
     def task(self, siboot, tool, job):
         self.assertTrue(siboot.spawn_task(tool, "t", job))
         for _ in range(200):
-            t = siboot.snapshot()["task"]
+            snap = siboot.snapshot()
+            t = snap["task"]
             if t and not t["running"]:
                 return t
+            if t is None and snap["error_popup"]:
+                return {"error": snap["error_popup"]["error"], "result": ""}
             time.sleep(0.05)
         self.fail("the task didn't end")
 
@@ -2744,6 +2823,8 @@ class Tools(unittest.TestCase):
         t = self.task(siboot, "settings", lambda a: a.developer_mode(False))
         self.assertEqual((t["result"], asked), ("Developer Mode is now in Settings › Privacy & Security.",
                                                 [services.SHOW_DEVELOPER_MODE]))
+        t = self.task(siboot, "settings", lambda a: a.developer_mode(True))
+        self.assertEqual((t["result"], asked[-1]), ("", services.TURN_ON_DEVELOPER_MODE))
         t = self.task(siboot, "jit", lambda a: a.load_jit_apps())
         self.assertEqual(siboot.snapshot()["jit_apps"], [])
 

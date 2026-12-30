@@ -225,6 +225,7 @@ a { color: var(--accent); text-decoration: none; }
 .card:has(> .log-head) { padding: 8px 16px 20px; margin-block: -4px; }
 .card:has(> .entry-head[aria-expanded="false"]),
 .card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }
+.card:has(> .entry-head[aria-expanded="false"]):has(> .task) { padding-bottom: 20px; }
 /* Settings › iPhone, unfolded: status, switches, device IP and buttons,
    each its own group with the same spacing between them. */
 .iphone-more { display: flex; flex-direction: column; gap: 16px; }
@@ -540,9 +541,6 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .task.running .line { align-items: center; }
 .task .line > .icon { width: 20px; height: 20px; margin-top: 1px; }
 .task .msg { font-size: 15px; overflow-wrap: anywhere; }
-/* Ann: the developer portal loading lines sit in the middle, spinner and all. */
-.task.centered .line { justify-content: center; }
-.task.centered .grow { flex: 0 1 auto; text-align: center; }
 .x { background: none; border: 0; color: var(--muted); padding: 0; margin-left: auto; display: grid; }
 .x .icon { width: 18px; height: 18px; }
 
@@ -668,14 +666,15 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .popup .tip .icon { margin-top: 1px; }
 .popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
-.popup .wait.centered { justify-content: center; text-align: center; }
-/* Ann's sign-in popup: the stage is the text (15, full colour), the
-   note under it smaller and grey, the group centred and tight. */
-.popup.signin-progress { padding: 28px 24px 24px; gap: 0; }
-.popup.signin-progress .head { margin-bottom: 20px; }
-.popup.signin-progress .wait { font-size: 15px; color: inherit; }
-.popup.signin-progress .msg { font-size: 13px; margin: 8px 0 0; }
-.popup.signin-progress .actions { margin-top: 20px; }
+/* Ann: signing in is said in the sign-in button itself, stage and
+   dots centred, the cancel × at its right edge -- no progress popup;
+   popups are for errors and questions. The side padding keeps the
+   stage centred clear of the ×, and a long stage wraps inside. */
+.btn.signin-btn { position: relative; flex: 1 1 auto; min-width: 0; padding-left: 52px; padding-right: 52px; }
+.signin-stage { min-width: 0; overflow-wrap: anywhere; }
+.signin-cancel { position: absolute; right: 0; top: 0; width: 44px; height: 100%; min-height: 44px;
+                 margin: 0; place-items: center; }
+.signin-cancel:active { opacity: .6; }
 .popup .wait.warning { color: var(--warning); }
 .popup h2 .badge { vertical-align: 3px; }
 .bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
@@ -699,7 +698,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 /* While reading, the refresh button says which list: a long one wraps
    inside the button instead of pushing it past the page. */
 .portal-actions .btn { min-width: 0; }
-.portal-actions .btn > span { min-width: 0; overflow-wrap: anywhere; }
+.portal-actions .btn > span, .portal-summary .btn > span { min-width: 0; overflow-wrap: anywhere; }
 .portal-summary { gap: 14px; }
 .portal-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .portal-summary .mark { width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-items: center;
@@ -1914,15 +1913,19 @@ const APP = () => (S && S.app_name) || 'a-Shell';
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
 const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
-/** The portal lists being read (all, or one from its page): Ann has the
- *  status said in the refresh button alone, no task box above it. */
-const portalReading = t => !!(t && t.running && t.title === 'Reading the developer portal');
+/** A portal task under way (its lists read, a change, signing in for
+ *  either): Ann has the stage said in the refresh button alone, no
+ *  task box above it and no sign-in popup over it. */
+const portalBusy = t => !!(t && t.running && t.title === 'Reading the developer portal');
 /** The one refresh button every portal page has, the portal's own page and
  *  Tools › Certificates included: while its lists are read it says which
  *  stage, with the dots, in place of a task box at the top of the page. */
-const refreshButton = (t, reading, onclick) =>
-  secondary(reading ? (t.status || t.title) : 'Refresh data', onclick,
-            {icon: reading ? null : 'refresh', dots: reading, disabled: busy()});
+const refreshButton = (t, reading, onclick) => reading
+  ? h('div', {class: 'btn secondary signin-btn', role: 'status'},
+      h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
+      h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                   onclick: () => act('cancel_task')}, icon('close')))
+  : secondary('Refresh data', onclick, {icon: 'refresh', disabled: busy()});
 const appArt = key => logo(ART[key] || 'DownloadsLogo');
 
 // ---------------------------------------------------------------- talking
@@ -1989,7 +1992,7 @@ const answer = (id, value) => act('answer', {id, value});
 function dismissRun() {
   const r = S && S.run;
   if (!r || r.running || !(r.done || r.error)) return;
-  r.done = r.error = null; ui.runPopup = false; render(); act('dismiss', null, true);
+  r.done = r.error = null; ui.runPopup = false; render(); act('dismiss', {what: 'run'}, true);
 }
 function choose(build, channel) {
   dismissRun();
@@ -2227,8 +2230,12 @@ function track(old, next) {
   const t = old.task, n = next.task;
   if (next.side.run.asks && !old.side.run.asks && !toolShown('side')) toast('Side by Side is waiting for their iPhone: see Tools.');
   // A task that ended, and what a tool said with none (a route that got to its end).
+  // A popup error never lands in the task slot, so it is never a toast as well.
   if (n && !n.running && (n.error || n.result) && !toolShown(n.tool) && JSON.stringify(t) !== JSON.stringify(n)) toast(n.error || n.result, !!n.error);
   if (n && n.tool === 'portal' && !n.running && !n.error) ui.draft = {};
+  // A file a task fetched (exported certificate, a profile): offered
+  // once, when the task lands, wherever the page is by then.
+  if (n && !n.running && n.file) { offerFile(n.file); next.task = null; act('dismiss', {what: 'task'}, true); }
   if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
     ui.local = null;
     toast('Loopback is on' + (next.device.via ? ' · ' + next.device.via : '') + '.');
@@ -2236,10 +2243,14 @@ function track(old, next) {
 }
 
 function toolShown(tool) {
+  // Account tasks (sign-in, switching, teams) are said in the account
+  // card's button, their errors a popup (drawOverlay), never a box in
+  // the iPhone card and never a toast (Ann).
+  if (tool === 'account') return true;
   const r = ui.route;
   if (tool === 'report') return r === 'settings/report';
   if (tool === 'portal') return ui.portal !== null;
-  if (tool === 'settings' || tool === 'signing') return r === 'settings';
+  if (tool === 'settings') return r === 'settings';
   if (tool === 'about') return ui.about || r === 'settings' || (r === 'install' && !!S.update);
   if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
   if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
@@ -2346,7 +2357,7 @@ function render() {
     // What was done on the portal's pages isn't said again once they've been left.
     if (ui.wasPortal && ui.portal === null) {
       const done = taskFor('portal');
-      if (done && !done.running) { S.task = null; act('dismiss'); }
+      if (done && !done.running) { S.task = null; act('dismiss', {what: 'task'}); }
     }
     const withinPortal = !!built && built.startsWith('settings/portal') && r.startsWith('settings/portal');
     built = r;
@@ -2370,7 +2381,7 @@ function render() {
   // share two of them).
   if (ui.wasPortal && ui.portal === null) delete ui.loaded['settings/portal'];
   if (entering) for (const k of ['tools/certs', 'tools/entitlements']) if (k !== r) delete ui.loaded[k];
-  if (entering || ui.reach !== S.device.reach) autoload(r);
+  if (entering || ui.reach !== S.device.reach || !ui.loaded[r]) autoload(r);
   if (ui.portal !== null) autoload('settings/portal');
   ui.wasPortal = ui.portal !== null;
   // A source that couldn't be fetched is fetched again as Sources opens.
@@ -2439,7 +2450,7 @@ function render() {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', 'side', () => brand('SideBySideLogo', 'Side by Side', null, 'Set up someone else’s iPhone'));
     fill('body', J([S.side, S.custom, S.customized, S.customizable, S.account.email, taskFor('side'), taskFor('install'), busy(), ui.upload,
-                    ui.side.picker, ui.side.net]), sideBody);
+                    ui.side.picker, ui.side.net, ui.keptOpen, S.downloads]), sideBody);
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
     fill('top', 'back', () => topBar('Sources', 'tools/sources'));
@@ -2451,7 +2462,8 @@ function render() {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
-                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search]),
+                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search,
+                    ...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])]),
          TOOL_BODIES[tool.id]);
   }
   // The note slot every page but My apps carries (see skeleton):
@@ -2475,7 +2487,10 @@ const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'j
  *  (SideInstaller's readsDeviceQuietly), else as soon as it is. */
 function autoload(r) {
   ui.reach = S.device.reach;
-  if (ui.loaded[r] || busy()) return;
+  // Behind an unread error popup nothing auto-reads (its sign-in
+  // question would top the popup); not marked loaded, so reading
+  // the popup lets the next drawing read it.
+  if (ui.loaded[r] || busy() || S.error_popup) return;
   const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
@@ -2835,7 +2850,7 @@ function progressCard(r) {
     h('ol', {class: 'steps'}, r.steps.flatMap((s, i) => [h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)),
       i === 1 && hotspotStep()])),
     r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
-    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error),
+    !r.running && r.error && !stopped && !ui.runPopup && h('p', {class: 'error'}, r.error),
     r.done && r.done.open && h('div', {class: 'btns'},
       secondary('Open ' + r.name, () => openLink(r.done.open), {icon: 'out'})));
 }
@@ -3223,13 +3238,19 @@ function toolGrid() {
 function taskBox(tool) {
   const t = taskFor(tool);
   if (!t || (!t.running && !t.error && !t.result)) return null;
-  // Reading the portal lists (or the certificates) is said in the page's
-  // refresh button, which every such page has; no box at the top for it.
-  if (portalReading(t) || (tool === 'certs' && t.running && t.title === 'Reading the certificates')) return null;
-  const dismiss = () => { S.task = null; render(); act('dismiss'); };
+  // Reading the portal (or the certificates) is said in the page's
+  // refresh button; a change is said in this box, stuck at the top
+  // so a long list keeps its stage and Cancel in reach. A portal
+  // error is a popup, not the red box.
+  if ((tool === 'portal' && portalBusy(t)) ||
+      (tool === 'certs' && t.running && t.title === 'Reading the certificates')) return null;
+  // A sign-in's error is a popup (drawOverlay) with its own slot,
+  // never this box; its progress is this box's status line (or the
+  // account card's button, for an account task, which has no box).
+  const dismiss = () => { S.task = null; render(); act('dismiss', {what: 'task'}); };
   if (t.running) {
-    const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'signing'].includes(tool);
-    return h('div', {class: tool === 'portal' ? 'task running centered' : 'task running', 'data-k': 'task'}, h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
+    const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'certs', 'entitlements', 'apps'].includes(tool);
+    return h('div', {class: 'task running stuck', 'data-k': 'task'}, h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
       h('div', {class: 'strong'}, t.title), t.status && h('div', {class: 'meta'}, t.status)),
       stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})),
       S.hotspot_step && h('ol', {class: 'steps'}, hotspotStep()),
@@ -3325,10 +3346,7 @@ function exportCert() {
     art: 'CertsLogo', title: 'Export certificate', ok: 'Export',
     message: 'Saves the certificate and its private key as a .p12 file.',
     input: {type: 'password', placeholder: 'Password (optional)', autocomplete: 'new-password'},
-    onok: async password => {
-      const j = await act('export_cert', {password});
-      if (j.ok && j.file) offerFile(j.file);
-    },
+    onok: password => { act('export_cert', {password}); },
   });
 }
 
@@ -4283,7 +4301,7 @@ function sideRun(r) {
     h('ol', {class: 'steps'}, r.steps.flatMap((s, i) => [h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)),
       i === 1 && hotspotStep()])),
     t.running && h('div', {class: 'status'}, meta(t.status || 'Working'), bar(t.progress)),
-    !t.running && error && !stopped && [h('p', {class: 'error'}, error), steps(r.advice)],
+    !t.running && error && !stopped && [!S.error_popup && h('p', {class: 'error'}, error), steps(r.advice)],
     !t.running && h('div', {class: 'btns'}, primary('Try again', startSide, {small: true, icon: 'refresh', disabled: busy()}),
       secondary('Change details', () => side('again'), {small: true})))];
 }
@@ -4412,8 +4430,8 @@ function settingsPage() {
   // though nothing in S changed (Ann: they stayed the other scheme's
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
-    S.settings, S.signing, ui.pair, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
-    taskFor('settings'), taskFor('signing'), taskFor('about'), S.version, busy(), ui.acctList,
+    S.settings, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
+    taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList,
     wg && wg.error]};
 }
 
@@ -4842,12 +4860,6 @@ function settingsBody() {
         d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal))) : [];
   return [
     accountCard(),
-    card(entryHead('phone', 'iPhone', reachText(d), ui.iphoneOpen,
-        () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
-      iphoneMore),
-    card(entryHead('seal', 'Developer portal', 'Team details', false,
-        () => openSettings('portal'))),
-    lookCard(),
     card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
         : S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
         () => { ui.aniOpen = !ui.aniOpen; render(); }),
@@ -4864,6 +4876,15 @@ function settingsBody() {
           secondary('Use', useAnisette)),
         h('div', {class: 'rows'}, pageRow('Client config', Object.keys(clientSaved()).length ? 'Custom' : 'Default',
           () => openSettings('anisette'), {note: 'What siboot V tells Apple it is'}))]),
+    card(entryHead('phone', 'iPhone', reachText(d), ui.iphoneOpen,
+        () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
+      iphoneMore,
+      // Folded shut, the developer-mode result stays in sight under
+      // the entry instead of hidden in the fold.
+      !ui.iphoneOpen && taskBox('settings')),
+    card(entryHead('seal', 'Developer portal', 'Team details', false,
+        () => openSettings('portal'))),
+    lookCard(),
     commandsCard(),
     downloadsCard(),
     card(h('div', {class: 'log-head', 'aria-expanded': ui.log != null ? 'true' : 'false'},
@@ -4902,13 +4923,23 @@ function settingsBody() {
 
 // Settings › Apple ID: the saved ones (apple/accounts.py), a tap on one making it the one in use, as in SideInstaller.
 function accountCard() {
-  const a = S.account;
+  const a = S.account, t = taskFor('account');
   const signs = x => !x.team ? 'Its team is asked for when it’s used.' :
     [(x.free == null ? '' : x.free ? 'Free' : 'Paid'), x.free == null ? null : raw(' · '), teamValue(x.team)];
+  // Ann: the stage in the button it was started from, dots after it,
+  // × at the right to cancel; a popup is for the error alone. First
+  // sign-in it takes the Sign in button's place (the line above says
+  // Signing in); adding another, the current account's rows stay and
+  // it takes the Sign out button's place, the card no taller.
+  const progress = t && t.running && h('div', {class: 'btns'},
+    h('div', {class: 'btn secondary signin-btn', role: 'status'},
+      h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
+      h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                   onclick: () => act('cancel_task')}, icon('close'))));
   if (!a.email) return card(sectionTitle('person', 'Apple ID'),
-    h('p', {class: 'meta centered'}, 'Not signed in'),
-    h('div', {class: 'btns'}, secondary('Sign in', () => act('account_add'), {disabled: busy()})));
-  if (ui.acctList) return card(h('div', {class: 'section-title'},
+    h('p', {class: 'meta centered'}, progress ? 'Signing in' : 'Not signed in'),
+    progress || h('div', {class: 'btns'}, secondary('Sign in', () => act('account_add'), {disabled: busy()})));
+  if (ui.acctList && !progress) return card(h('div', {class: 'section-title'},
       h('button', {class: 'back acct-back', type: 'button', 'aria-label': 'Back',
                    onclick: () => { ui.acctList = false; render(); }}, icon('back')),
       icon('person'), h('span', {class: 'grow ellipsis'}, 'Switch Apple ID')),
@@ -4930,7 +4961,7 @@ function accountCard() {
   return card(sectionTitle('person', 'Apple ID', swap),
     h('div', {class: 'rows'}, kv('Apple ID', emailValue(a.email)), kv('Team ID', teamValue(a.team)),
       kv('Account type', a.free == null ? '' : a.free ? 'Free' : 'Paid')),
-    h('div', {class: 'btns'},
+    progress || h('div', {class: 'btns'},
       a.team && S.portal && S.portal.teams > 1 &&
         secondary('Change team', () => act('change_team'), {disabled: busy()}),
       secondary('Sign out', () => localPopup({title: mix('Sign out of %@?', emailValue(a.email)), ok: 'Sign out', danger: true,
@@ -4958,7 +4989,6 @@ function signingCard() {
           c.here === false && h('div', {class: 'meta warning'}, 'This iPhone isn’t in its provisioning profile.')],
           secondary('Remove', ev => { ev.stopPropagation(); removeSigning(c); }, {small: true, danger: true, disabled: busy()}));
       })),
-    taskBox('signing'),
     h('div', {class: 'btns'},
       fileButton(needs === 'certificate' ? 'Pick the .p12' : needs === 'profile' ? 'Pick the .mobileprovision' : 'Import certificate',
                  importSigning, {multiple: true}),
@@ -5143,15 +5173,17 @@ const portalRefused = part => S.portal && S.portal.refused[part];
 const portalRefresh = part => {
   const t = taskFor('portal');
   return h('div', {class: 'portal-actions portal-foot'},
-    refreshButton(t, portalReading(t), () => act('portal', {part})));
+    refreshButton(t, portalBusy(t), () => act('portal', {part})));
 };
 /** Refresh, in the team card; Change team beside it only when the Apple ID
- *  has another team to change to (`portal.teams`, read as the lists load). */
+ *  has another team to change to (`portal.teams`, read as the lists load).
+ *  While a portal task runs the refresh button has the row to itself:
+ *  the stage it says can be a long line (signing in, say). */
 const portalActions = () => {
   const t = taskFor('portal');
   return h('div', {class: 'portal-actions'},
-    refreshButton(t, portalReading(t), () => act('portal')),
-    S.portal && S.portal.teams > 1 &&
+    refreshButton(t, portalBusy(t), () => act('portal')),
+    !portalBusy(t) && S.portal && S.portal.teams > 1 &&
       secondary('Change team', () => act('change_team', {portal: true}), {disabled: busy()}));
 };
 function portalBody() {
@@ -5182,7 +5214,8 @@ function portalBody() {
         left != null && h('div', {class: 'portal-quota'},
           h('span', {class: 'n'}, String(left)), h('span', {class: 'label'}, 'Quota left'))),
       a.email ? portalActions()
-        : h('div', {class: 'btns'}, primary('Sign in', () => act('portal'), {disabled: busy()}))),
+        : h('div', {class: 'btns'}, primary(portalBusy(t) ? (t.status || t.title) : 'Sign in',
+            () => act('portal'), {disabled: busy(), dots: portalBusy(t)}))),
     card(h('div', {class: 'rows'}, row('app_ids', 'App IDs', 'apps'), row('profiles', 'Provisioning profiles', 'file'),
       row('certs', 'Certificates', 'seal', () => go('tools/certs')), row('groups', 'App groups', 'shared'),
       row('devices', 'Devices', 'phone'))),
@@ -5211,11 +5244,11 @@ const PORTAL = {
       'profile at the next install or refresh.', onok: () => act('delete_profiles')}), {danger: true, disabled: busy()}),
     row: p => { const e = expiry(p.expires, true);
       const open = () => entryPopup('file', raw(p.name), [kv('App ID', p.identifier),
-        kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], [
-        p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share'}),
+        kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], () => [
+        p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share', disabled: busy()}),
         p.id && secondary('Delete', () => localPopup({title: 'Delete this profile?', ok: 'Delete', danger: true,
           message: '“' + p.name + '” goes from Apple’s portal. Installed apps keep opening until they expire.',
-          onok: () => act('delete_profile', {id: p.id})}), {danger: true})]);
+          onok: () => act('delete_profile', {id: p.id})}), {danger: true, disabled: busy()})]);
       return h('div', {class: 'row', 'data-k': p.id || p.uuid},
         h('button', {class: 'grow text', type: 'button', style: 'text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit',
                      onclick: open},
@@ -5230,12 +5263,12 @@ const PORTAL = {
       {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
       {placeholder: 'group.com.example.app', value: 'group.', enterkeyhint: 'go'}],
       send: (name, identifier) => act('add_group', {name, identifier})})],
-    row: g => pageRow(raw(g.name), null, () => entryPopup('shared', raw(g.name), [kv('Identifier', g.identifier), kv('ID', g.id)], [
-      secondary('Rename', () => renamePopup(g.name, name => act('rename_group', {id: g.id, name}))),
+    row: g => pageRow(raw(g.name), null, () => entryPopup('shared', raw(g.name), [kv('Identifier', g.identifier), kv('ID', g.id)], () => [
+      secondary('Rename', () => renamePopup(g.name, name => act('rename_group', {id: g.id, name})), {disabled: busy()}),
       secondary('Copy the identifier', () => copyText(g.identifier)),
       secondary('Delete', () => localPopup({title: 'Delete this app group?', ok: 'Delete', danger: true,
         message: 'Apps that share files through “' + g.identifier + '” can’t once they’re signed again.',
-        onok: () => act('delete_group', {id: g.id})}), {danger: true})]),
+        onok: () => act('delete_group', {id: g.id})}), {danger: true, disabled: busy()})]),
       {key: g.id, note: g.identifier, strong: true}),
   },
   devices: {
@@ -5251,12 +5284,12 @@ const PORTAL = {
     }],
     row: d => pageRow([raw(d.name) || 'Device', sameUdid(d.udid, S.device.udid) && h('span', {class: 'badge'}, 'This iPhone')],
       d.disabled ? h('span', {class: 'warning'}, 'Disabled') : null,
-      () => entryPopup('phone', raw(d.name) || 'Device', [kv('Kind', KINDS[d.kind] || d.kind), kv('UDID', d.udid), d.disabled && kv('Status', 'Disabled')], [
-        secondary('Rename', () => renamePopup(d.name, name => act('rename_device', {udid: d.udid, name}))),
+      () => entryPopup('phone', raw(d.name) || 'Device', [kv('Kind', KINDS[d.kind] || d.kind), kv('UDID', d.udid), d.disabled && kv('Status', 'Disabled')], () => [
+        secondary('Rename', () => renamePopup(d.name, name => act('rename_device', {udid: d.udid, name})), {disabled: busy()}),
         secondary('Copy the UDID', () => copyText(d.udid)),
         !d.disabled && secondary('Remove', () => localPopup({title: 'Remove this device?', ok: 'Remove', danger: true,
           message: 'Profiles made for “' + d.name + '” stop counting for it. Apple may keep it in the list as disabled, and on a ' +
-          'paid team it still takes its place this membership year.', onok: () => act('delete_device', {udid: d.udid})}), {danger: true})]),
+          'paid team it still takes its place this membership year.', onok: () => act('delete_device', {udid: d.udid})}), {danger: true, disabled: busy()})]),
       {key: d.udid, note: d.udid, strong: true}),
   },
 };
@@ -5283,7 +5316,8 @@ function portalList(part) {
  *  are only in its profile, so they're read there, on a tap, before others are set in their place. */
 function appIdBody(id) {
   const a = appId(id), groups = portalHas('groups'), idle = !busy();
-  if (!a) return [taskBox('portal'), card(meta(S.app_ids ? 'This App ID isn’t in the list any more.' : 'The App IDs aren’t loaded.')),
+  if (!a) return [taskBox('portal'),
+    card(meta(S.app_ids ? 'This App ID isn’t in the list any more.' : 'The App IDs aren’t loaded.')),
     portalRefresh('app_ids')];
   const now = a.grouped ? S.portal && S.portal.assigned[id] : [];
   const picked = new Set(ui.groups && ui.groups.id === id ? ui.groups.picked : now || []);
@@ -5325,7 +5359,10 @@ function appIdBody(id) {
 
 /** A popup on one entry of a list: what it is, and what can be done with it. */
 function entryPopup(ic, title, rows, actions) {
-  localPopup({build: () => popup({icon: ic, title, body: h('div', {class: 'rows'}, rows), actions: [actions, closing('Close', closeLocal)]})});
+  // Actions as a function are made again at every drawing, so a
+  // button's busy disabling follows the task, not the opening.
+  localPopup({build: () => popup({icon: ic, title, body: h('div', {class: 'rows'}, rows),
+    actions: [typeof actions === 'function' ? actions() : actions, closing('Close', closeLocal)]})});
 }
 function renamePopup(name, send) {
   localPopup({icon: 'sliders', title: 'Rename', ok: 'Rename', input: {type: 'text', value: name, placeholder: 'Name', enterkeyhint: 'go'},
@@ -5339,10 +5376,9 @@ function formPopup(key, {title, message, ok, fields, send}) {
 }
 /** A file siboot gets from Apple, then offered to be saved. */
 async function askFile(action, args) {
+  if (busy()) return;   // the task under way keeps its question; nothing is topped over it
   if (ui.local) closeLocal();
-  toast('Asking Apple for it…');
-  const j = await act(action, args);
-  if (j.ok && j.file) offerFile(j.file);
+  await act(action, args);   // a task: its stage in the refresh button, the file offered as it lands (track)
 }
 
 async function loadLog(refresh) {
@@ -5431,14 +5467,16 @@ function drawOverlay() {
     sig = JSON.stringify([S.question, ui.backupFor]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
-  } else if (S.signin_progress) {
-    // One popup for both anisette routes (Ann: no split styles): the
-    // server's attempts and the local stages alike, all centred.
-    shape = 'signin-progress'; sig = JSON.stringify(S.signin_progress);
-    build = () => popup({cls: 'centered signin-progress', title: S.signin_progress.title,
-      body: [h('div', {class: 'wait centered'}, spinner(), h('span', null, S.signin_progress.stage)),
-             S.signin_progress.note && h('p', {class: 'msg'}, S.signin_progress.note)],
-      actions: closing('Cancel', () => act(S.run.running ? 'cancel' : 'cancel_task'))});
+  } else if (S.error_popup) {
+    // A sign-in's error, and every account and portal error (Ann),
+    // certificates, entitlements and app refreshes likewise:
+    // progress is said in its button, so this popup is the error
+    // alone, one button. It has its own slot: a new task or leaving
+    // the page never overwrites it, and reading it clears nothing else.
+    shape = 'task-error'; sig = JSON.stringify([S.error_popup.title, S.error_popup.error]);
+    build = () => popup({icon: 'warn', tone: 'negative', title: S.error_popup.title || 'Sign-in failed',
+      body: h('p', {class: 'msg'}, S.error_popup.error),
+      actions: closing('I understand', () => { S.error_popup = null; render(); act('dismiss', {what: 'error'}); })});
   } else if (S.pairing) {
     sig = JSON.stringify([S.pairing, S.run.running, S.run.status, S.task && S.task.status]);
     shape = 'pairing';
@@ -5447,7 +5485,9 @@ function drawOverlay() {
     sig = shape = 'mobile-connecting';
     build = connectingPopup;
   } else if (ui.local) {
-    sig = shape = 'local' + ui.local.id;
+    // A built popup (an entry's) follows busy, so its buttons disable
+    // and enable with the task; a typed-in one never redraws.
+    sig = shape = 'local' + ui.local.id + (ui.local.build ? ':' + busy() : '');
     build = () => localBuild(ui.local);
   } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
     sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);

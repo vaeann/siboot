@@ -202,6 +202,16 @@ class Tables(unittest.TestCase):
                     else:
                         self.assertEqual([m for _, m in marks], [m for _, m in its], "another order needs numbers")
 
+    def test_no_python_format_marks(self):
+        # The page's marks are %@/%#; a %s key never matches what the
+        # page shows, so its text stays English in every language.
+        bad = re.compile(r"%(?:\d\$)?[sdfr]")
+        for code in OTHERS:
+            for key, to in table(code).items():
+                with self.subTest(code, key=key[:60]):
+                    self.assertIsNone(bad.search(key))
+                    self.assertIsNone(bad.search(to))
+
     def test_a_key_has_straight_apostrophes(self):
         self.assertEqual([k for k in KEYS if "’" in k], [])
 

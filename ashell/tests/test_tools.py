@@ -55,7 +55,12 @@ class Case(unittest.TestCase):
 
     def ended(self):
         self.until(lambda: not self.siboot.busy(), "the task's end")
-        return self.siboot.snapshot()["task"]
+        snap = self.siboot.snapshot()
+        if snap["task"] is None and snap["error_popup"]:
+            # The error popup's own slot, as the ended task's outcome.
+            return {"error": snap["error_popup"]["error"], "result": "", "tool": "",
+                    "error_popup": True, "error_title": snap["error_popup"]["title"]}
+        return snap["task"]
 
     def said(self, text):
         return any(text in line for line in self.lines)
@@ -270,7 +275,11 @@ class ChangeTeam(Apple):
     def test_apple_not_answering_keeps_the_team(self):
         self.teams = portal.Lost("connection reset")
         self.act("change_team")
-        self.assertIn("lost the connection to Apple", self.ended()["error"])
+        ended = self.ended()
+        self.assertIn("lost the connection to Apple", ended["error"])
+        # From Settings it's an account task: popped up, not in the
+        # iPhone card (Ann). From the portal it stays the portal's.
+        self.assertEqual(ended["tool"], "account")
         self.assertEqual(self.siboot.snapshot()["account"]["team"], "TEAM123456")
         self.assertEqual(app_mod.saved_team(), ("TEAM123456", "Test", True))
 

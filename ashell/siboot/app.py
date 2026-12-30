@@ -55,8 +55,8 @@ TOO_MANY_APPS = {"title": "Three sideloaded apps already", "action": ["Show side
     "iPhone Storage.",
     "Then tap Install again."]}
 # The imported certificate that installs sign with can't (owncert).
-SIGNING_GUIDE = {"title": "Your certificate can't sign this", "action": ["Open Settings › Signing", "#settings"], "steps": [
-    "In Settings, under Signing, import another certificate and profile, or pick your Apple ID.",
+SIGNING_GUIDE = {"title": "Your certificate can't sign this", "action": ["Open Tools › Certificates", "#tools/certs"], "steps": [
+    "In Tools › Certificates, import another certificate and profile, or pick your Apple ID.",
     "Then tap Install again."]}
 SIDESTORE_NEEDS_GROUP = ("SideStore can't be signed with your certificate: its profile has no SideStore app group, and "
                          "SideStore won't start without one.")
@@ -398,6 +398,8 @@ class App:
         self.listed = None          # `listing`'s last answer, and what it was made from
         self.crashes = []           # crash logs read from the iPhone (report.crash)
         self.mobile = mobiledata.Mode(self, Cancelled)
+        self.pending_notes = []     # notes waiting for the task slot (note)
+        self.pending_error_popups = []  # error popups waiting to be read
         self.hotspot_decline = threading.Event()   # the hotspot step's own Cancel (not the task's)
         self.developer = devportal.Developer(self)
         self.customizer = customize.Editor(self)
@@ -407,8 +409,8 @@ class App:
             "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
-            "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
-            "question": None, "hotspot_step": None, "signin_progress": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
+            "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None, "error_popup": None,
+            "question": None, "hotspot_step": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
@@ -486,8 +488,8 @@ class App:
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
-                "task": i["task"],
-                "question": i["question"], "hotspot_step": i["hotspot_step"], "signin_progress": i["signin_progress"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
+                "task": i["task"], "error_popup": i["error_popup"],
+                "question": i["question"], "hotspot_step": i["hotspot_step"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
@@ -627,13 +629,35 @@ class App:
 
     def note(self, tool, title, error="", result=""):
         """What a tool has to say with no task to show it in (SideStore's
-        answer while siboot was busy, a route's end): shown unless a task is
-        running."""
+        answer while siboot was busy, a route's end). Never over a
+        running task or an error popup nobody has acknowledged yet
+        (Ann: errors are popups, and a popup stays until it is read):
+        it waits its turn instead of being dropped."""
         log("%s: %s" % (tool, error or result))
+        said = {"tool": tool, "title": title, "status": "", "progress": None, "running": False,
+                "error": error, "result": result, "file": None,
+                "note": True}
         with self.lock:
-            if not (self.i["task"] and self.i["task"]["running"]):
-                self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": False,
-                                  "error": error, "result": result}
+            t = self.i["task"]
+            if (t and (t["running"] or t.get("note"))) or self.i["error_popup"]:
+                self.pending_notes.append(said)
+            else:
+                self.i["task"] = said
+
+    def _stash_note(self):
+        """An unread note back to the front of its queue, before a new
+        task or install takes the slot: it is said after, not dropped.
+        Caller holds the lock."""
+        t = self.i["task"]
+        if t and t.get("note"):
+            self.pending_notes.insert(0, t)
+            self.i["task"] = None
+
+    def _promote_note(self):
+        """The next waiting note into the task slot, once it's free.
+        Caller holds the lock."""
+        if self.i["task"] is None and not self.i["error_popup"] and self.pending_notes:
+            self.i["task"] = self.pending_notes.pop(0)
 
     def stopped(self):
         """Whether the install or task of this thread was cancelled."""
@@ -737,8 +761,9 @@ class App:
         if not quiet and tool != "certs":
             self._stay_awake()
         with self.lock:
+            self._stash_note()
             self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": True,
-                              "error": "", "result": ""}
+                              "error": "", "result": "", "file": None}
             self.i["hotspot_step"] = None
         self.hotspot_decline.clear()
 
@@ -746,10 +771,12 @@ class App:
             started = time.time()
             self.local.cancel, self.worker = cancel, threading.get_ident()
             self.local.quiet = quiet
+            self.local.tool, self.local.title = tool, title
+            self.local.signin_error = None
             mobile = self.mobile.begin(title, quiet, alone=alone)
             try:
                 log("task: %s" % title)
-                result, error = self._call(job)
+                result, error, error_title, silent = self._call(job)
                 self.mobile.finish(mobile)
                 hold = held.last()
                 if error and hold and hold.at > started:
@@ -758,18 +785,40 @@ class App:
                     if self.job != number or cancel.is_set():
                         log("task: ended after its cancel: %s" % title)
                         return
-                    if error and quiet:
+                    if error and (quiet or silent):
                         log("task: not run on mobile data: %s" % title if mobile.skipped else
-                            "task: failed, and nobody asked for it: %s" % error)
+                            "task: %s: %s" % ("cancelled" if silent else
+                                              "failed, and nobody asked for it", error))
                         self.i["task"] = None
+                        self._promote_note()
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
                     if error is None:
                         log("task: done: %s" % (result or ""))
+                        if isinstance(result, dict) and result.get("file"):
+                            t["file"] = result["file"]
+                            result = result.get("result") or ""
                         t["result"] = result or ""
                     else:
                         log("task: failed: %s" % error)
+                        if error_title:
+                            # A sign-in's error, and every account,
+                            # portal, certificate, entitlement and
+                            # app-refresh error, is a popup, not a box
+                            # in a card (Ann). It has its own slot,
+                            # queued behind one still unread: a new
+                            # task, a note or leaving the page never
+                            # overwrites it, and reading it clears
+                            # nothing else. Progress is said where it
+                            # was started, never a popup.
+                            popup = {"title": error_title, "error": error}
+                            if self.i["error_popup"]:
+                                self.pending_error_popups.append(popup)
+                            else:
+                                self.i["error_popup"] = popup
+                            self.i["task"] = None
+                            return
                         t["error"] = error
                     self.i["task"] = t
             finally:
@@ -780,11 +829,22 @@ class App:
         return True
 
     def _call(self, job):
-        """(result, None) or (None, error in words)."""
+        """(result, None, "", False), or (None, error in words, the error
+        popup's title or "", whether the end is silent). A sign-in's own
+        error and every account, portal, certificate, entitlement and
+        app-refresh error belong in a popup (Ann), under "Sign-in
+        failed" or the task's own title; cancelling one of those is
+        silent, no popup and no box left behind."""
         try:
-            return job(self), None
+            return job(self), None, "", False
+        except Cancelled as e:
+            return None, words(e), "", getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps")
         except Exception as e:
-            return None, words(e)
+            if getattr(self.local, "signin_error", None) is e:
+                return None, words(e), "Sign-in failed", False
+            if getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps"):
+                return None, words(e), getattr(self.local, "title", ""), False
+            return None, words(e), "", False
 
     def cancel_task(self):
         """Stops the tool task that runs (a pairing waiting for Settings, JIT
@@ -793,7 +853,11 @@ class App:
             t = self.i["task"]
             if t and t["running"]:
                 log("task: cancelled: %s" % t["title"])
-                t.update(running=False, progress=None, error="Cancelled.")
+                if t["tool"] in ("account", "portal", "certs", "entitlements", "apps"):
+                    self.i["task"] = None   # cancelling these is silent (Ann)
+                    self._promote_note()
+                else:
+                    t.update(running=False, progress=None, error="Cancelled.")
                 self._stop()
                 if t["tool"] == "side":
                     self.side.again()
@@ -802,13 +866,25 @@ class App:
         if not self.i["run"]["running"]:
             self._close_questions()
 
-    def dismiss(self):
+    def dismiss(self, what=None):
+        """`what`: "task" (a task box read; the default), "error" (an
+        error popup read) or "run" (the install's finished card).
+        Reading one never clears another unread."""
         with self.lock:
+            if what == "error":
+                self.i["error_popup"] = self.pending_error_popups.pop(0) if self.pending_error_popups else None
+                self._promote_note()
+                return
+            if what == "run":
+                if not self.i["run"]["running"]:
+                    self.i["run"]["done"] = self.i["run"]["error"] = None
+                    self.i["hotspot_step"] = None
+                return
             if self.i["task"] and not self.i["task"]["running"]:
                 self.i["task"] = None
-            if not self.i["run"]["running"]:
-                self.i["run"]["done"] = self.i["run"]["error"] = None
-                self.i["hotspot_step"] = None
+                if not self.i["run"]["running"]:
+                    self.i["hotspot_step"] = None
+                self._promote_note()
 
     # ------------------------------------------------------------ the device
 
@@ -1650,60 +1726,43 @@ class App:
                 if self.i["question"] and self.i["question"]["id"] == qid:
                     self.i["question"] = None
 
-    def signin_popup(self, title, stage, note=""):
-        """The one sign-in progress popup, server and local alike (Ann:
-        no split styles): centred title, spinner and stage, the note
-        under it, one Cancel -- the task's own, which the local VM
-        checks every few thousand instructions. An empty stage closes it."""
-        with self.lock:
-            self.i["signin_progress"] = (
-                {"title": title, "stage": stage, "note": note} if stage else None)
+    def local_progress(self, stage):
+        """Local anisette's stages, on the task's status line alone
+        (Ann: the stage is said in the button it was started from --
+        Settings' sign-in button, the portal's refresh button -- and
+        a popup is for errors and questions only). "" (generation
+        done) falls back to the plain signing-in stage while a
+        sign-in is still under way."""
         if stage:
             self.show(stage)
-
-    def local_progress(self, stage):
-        """Local anisette's stages in that same popup. The minute note
-        is only for a first provisioning (download or provision seen
-        this sign-in); a later sign-in that only generates shows no
-        note. "" (generation done) falls back to the plain signing-in
-        stage, so the popup doesn't vanish mid-sign-in."""
-        if not stage:
-            if getattr(self.local, "signing_in", False):
-                self.signin_popup("Signing in", "Signing in to Apple")
-            else:
-                self.signin_popup("", "")
-            return
-        if stage != "Generating sign-in data":
-            self.local.local_first = True
-        note = ("First time takes about a minute. Later sign-ins are faster."
-                if getattr(self.local, "local_first", False) else "")
-        self.signin_popup("Generating anisette on this iPhone", stage, note)
-
-    def signin_status(self, text):
-        """`status` while signing in: the task line, and the popup's
-        stage for the server route's attempts (the local route's
-        stages replace it as they come)."""
-        self.status(text)
-        if text.startswith("Signing in to Apple"):
-            self.signin_popup("Signing in", text)
+        elif getattr(self.local, "signing_in", False):
+            self.show("Signing in to Apple")
 
     def login(self, email, password, home):
         """(GrandSlam, Account): signs in with Apple, from the folder `home`,
         asking for a verification code when Apple does. Nothing of it is
-        saved here. The progress popup is up from the start, whichever
-        anisette route, and closes when the sign-in ends; a code
-        question covers it while it waits."""
-        self.local.signing_in, self.local.local_first = True, False
-        self.signin_popup("Signing in", "Signing in to Apple")
+        saved here. The stage is on the task's status line from the
+        start, whichever anisette route, said in the button it was
+        started from; a code question is a popup while it waits. A
+        failure (not the user's cancel) is remembered on this thread,
+        so the task it ends is shown as an error popup instead of its
+        task box (`_call`)."""
+        self.local.signing_in = True
+        self.local.signin_error = None
+        self.show("Signing in to Apple")
         try:
             return self._login(email, password, home)
+        except Cancelled:
+            raise
+        except Exception as e:
+            self.local.signin_error = e
+            raise
         finally:
             self.local.signing_in = False
-            self.signin_popup("", "")
 
     def _login(self, email, password, home):
         try:
-            return gsa.login(email, password, self.ask_code, self.signin_status,
+            return gsa.login(email, password, self.ask_code, self.status,
                              sources.client(), home,
                              progress=self.local_progress,
                              cancel=getattr(self.local, "cancel", None))
@@ -1720,9 +1779,8 @@ class App:
                                ["Retry with a server"])
             if pick != "Retry with a server":
                 raise Cancelled("Sign-in cancelled.") from e
-            self.local.local_first = False
-            self.signin_popup("Signing in", "Signing in to Apple")
-            return gsa.login(email, password, self.ask_code, self.signin_status,
+            self.show("Signing in to Apple")
+            return gsa.login(email, password, self.ask_code, self.status,
                              sources.client(), home, local=False)
         except gsa.Cancelled:
             raise Cancelled("Sign-in cancelled.")
@@ -1853,7 +1911,7 @@ class App:
     # ------------------------------------------------------------ Signing with a certificate of the user's own
 
     def own_certificate(self, build=None):
-        """The imported certificate installs sign with (Settings › Signing), or
+        """The imported certificate installs sign with (Tools › Certificates), or
         None for the Apple ID; Failure when it can't sign for this iPhone, or
         can't sign `build`."""
         try:
@@ -1863,11 +1921,11 @@ class App:
         if own is not None and build == catalog.SIDESTORE and not own.signs_sidestore():
             log("signing: the profile “%s” grants no app group SideStore accepts" % own.profile_name)
             raise Failure(SIDESTORE_NEEDS_GROUP, dict(SIGNING_GUIDE, steps=[
-                "In Settings, under Signing, pick your Apple ID.", "Then tap Install again."]))
+                "In Tools › Certificates, pick your Apple ID.", "Then tap Install again."]))
         return own
 
     def import_signing(self, files, password):
-        """Settings › Signing › Import certificate. `files`: [(name, bytes)],
+        """Tools › Certificates › Import certificate. `files`: [(name, bytes)],
         what's been picked so far. What's still to pick ({"needs": …}), that
         it takes a password ({"password": why}), or {} once it's imported."""
         try:
@@ -1881,20 +1939,6 @@ class App:
             log("signing: not imported: %s" % e)
             raise Failure(str(e))
         return self._sign_as(pair)
-
-    def order_certificate(self, link):
-        """Settings › Signing › From sideinstaller.net: the certificate of an
-        order there."""
-        self.mobile.require_internet("download")
-        log("signing: a certificate bought on sideinstaller.net: downloading it")
-        try:
-            archive, profile, passwords = owncert.from_order(link)
-            self.check_cancel()
-            pair = owncert.inspect(archive, passwords + [""], profile)
-        except owncert.CertificateError as e:
-            raise Failure(str(e))
-        self._sign_as(pair)
-        return "Installs sign with it now."
 
     def _sign_as(self, pair):
         owncert.keep(pair)
@@ -2125,6 +2169,7 @@ class App:
         name = custom["name"] if c["build"] == catalog.CUSTOM else catalog.SHORT[c["build"]]
         with self.lock:
             self.i["run"] = dict(self._run(c["build"]), build=c["build"], name=name, running=True)
+            self._stash_note()
             self.i["task"] = None
             self.i["hotspot_step"] = None
         self.hotspot_decline.clear()
@@ -2160,6 +2205,7 @@ class App:
                                 break
                         r["error"], r["guide"] = error, guide
                     self.i["question"], self.i["pairing"] = None, None
+                    self._promote_note()
             finally:
                 self._let_sleep()
                 self.busy_lock.release()
@@ -2176,6 +2222,7 @@ class App:
                         s["state"] = PENDING
                 self._stop()
             self.i["pairing"] = None
+            self._promote_note()
         self._close_questions()
         log("install: cancelled")
 
@@ -2706,7 +2753,7 @@ class App:
             other = owncert.chosen()
             if other in ("", entry.signed_by):
                 raise
-            log("refresh: %s: %s Signing it with the certificate chosen in Settings" % (entry.name, e))
+            log("refresh: %s: %s Signing it with the certificate chosen in Tools › Certificates" % (entry.name, e))
             return owncert.usable(other, udid)
 
     def delete_app(self, bundle_id):
@@ -3371,7 +3418,7 @@ class App:
                 raise Failure("iOS only allows this without a passcode (%s). Show it in Settings instead." % e)
             raise
         if turn_on:
-            return "The iPhone is restarting. Unlock it and tap Turn On."
+            return ""
         return "Developer Mode is now in Settings › Privacy & Security."
 
     def find_crashes(self):

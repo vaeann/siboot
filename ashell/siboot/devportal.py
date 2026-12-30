@@ -339,13 +339,21 @@ class Developer:
             if lost is not None:
                 raise lost              # no connection: the rest would say the same
         if len(refused) == len(PARTS):
-            raise refused[parts[0]]     # an expired session, say; what's shown stays
+            # An expired session, say: one popup, and each list with
+            # nothing shown said refused in its place behind it.
+            self._keep(refused={part: str(e) for part, e in refused.items() if not had[part]})
+            self._write_cache(account, team.id)
+            raise refused[parts[0]]
         if not team.free:
             try:
                 teams = len(p.teams())
             except (portal.Lost, portal.PortalError):
                 pass                    # the cached count stands
-        # A refused list that was already shown stays shown, not refused.
+        # A refused list is a list's state, not a task error: with
+        # nothing shown it is said refused in its place; an older copy
+        # stays shown and a whole load says nothing (a free team's
+        # profiles are refused every time). Only every list refused,
+        # no connection or a failed sign-in is the error popup.
         self._keep(refused={part: str(e) for part, e in refused.items() if not had[part]},
                    assigned={}, teams=teams)
         # Read whole: the next opening within FRESH_FOR shows this cache.
@@ -358,9 +366,11 @@ class Developer:
 
     def _load_one(self, part, p, team):
         """One list read again from its own page: shown and kept, the other
-        lists and the cache's copy of them untouched. One that can't be
-        read stays as shown and the error is said; a list never read yet
-        is said to be refused, as in a full load."""
+        lists and the cache's copy of them untouched. Refused with
+        nothing shown, it is said refused in its place and the task
+        succeeds, as in a full load; refused with an older copy shown,
+        the user tapped refresh on this very list, so the error popup
+        says it. No connection is the popup either way."""
         self.app.status("Reading the %s" % PARTS[part])
         with self.app.lock:
             shown = self.app.i["portal"] or {}
@@ -368,20 +378,25 @@ class Developer:
         try:
             self._show(part, self._fetch(part, p, team), p.account, team)
         except portal.PortalError as e:
-            if not had and not isinstance(e, portal.Lost):
-                log("portal: the %s: %s" % (PARTS[part], e))
-                with self.app.lock:
-                    refused = dict((self.app.i["portal"] or {}).get("refused") or {})
-                refused[part] = str(e)
-                self._keep(refused=refused)
-                self._write_cache(p.account, team.id)
-            raise
+            if isinstance(e, portal.Lost) or had:
+                raise
+            log("portal: the %s: %s" % (PARTS[part], e))
+            self._refused(part, e)
+            self._write_cache(p.account, team.id)
+            return ""
         return ""
+
+    def _refused(self, part, e):
+        with self.app.lock:
+            refused = dict((self.app.i["portal"] or {}).get("refused") or {})
+        refused[part] = str(e)
+        self._keep(refused=refused)
 
     def _again(self, part, p, team):
         """The list after a change. Apple has made it: one that can't be read
-        again doesn't undo it, it's only no longer known here. True when it
-        was read again."""
+        again doesn't undo it, it's only no longer known here, and said
+        refused in its place (no connection: the change's result says
+        so). True when it was read again, else what stopped it."""
         try:
             self.read(part, p, team)
             return True
@@ -391,20 +406,25 @@ class Developer:
                 self.app._keep(app_ids=None)
             else:
                 self._keep(**{part: None})
+            if not isinstance(e, portal.Lost):
+                self._refused(part, e)
             self._write_cache(p.account, team.id)
-            return False
+            return e
 
     def change(self, name, *args):
         """One of CHANGES; what it says when it's done."""
         p, team = self._signed_in()
         self.app.status("Asking Apple")
         part, said = getattr(self, name)(p, team, *args)
-        if part and self._again(part, p, team):
+        again = self._again(part, p, team) if part else True
+        if part and again is True:
             # The change and its list are current: an opening within
             # FRESH_FOR shows the cache, as after a whole read. One that
             # couldn't be read again isn't stamped: it has to be read.
             self.stale = False
             self._write_cache(p.account, team.id, read_at=time.time())
+        elif isinstance(again, portal.Lost):
+            said += " The list couldn't be read again: %s" % again
         return said
 
     # -------------------------------------------------------------- App IDs
