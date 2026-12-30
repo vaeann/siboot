@@ -950,7 +950,7 @@ class App:
 
     def check_connection(self):
         """设置页「检查设备连接」手动检查：免回环真连验本机（StartSession）、
-        回环开着时远程记录 pair-verify，两行状态更新后把结果给页面报一句。
+        回环开着时远程记录 pair-verify，状态更新后页面刷回对应行，不报一句。
         Ann: 显示开发者模式入口并进来——没确认已开启时，连接验通顺带查
         开发者模式，没开启就把入口显示出来；已开启记住，后面点不再查。"""
         record = flow.load_record()
@@ -973,21 +973,20 @@ class App:
         else:
             direct = "pending" if session_mod.direct_endpoints() else "network"
         self.note_reach(bool(on))
-        devmode_message = ""
         with self.lock:
             devmode = self.i["device"]["devmode"]
         # Only on a route just proved: no route, no hotspot/loopback popup
         # from a check. Already on is remembered and never rechecked here.
         if devmode is not True and record is not None and (direct == "ready" or loopback == "on"):
             try:
-                devmode_message = self.developer_mode(False)
+                self.developer_mode(False)
             except Exception as e:
                 log("检查设备连接：开发者模式没查成（%s）" % e)
             with self.lock:
                 devmode = self.i["device"]["devmode"]
         log("检查设备连接：免回环 %s，本机回环 %s，开发者模式 %s" % (direct, loopback, devmode))
         return {"direct": direct, "loopback": loopback, "via": via, "verification": verdicts,
-                "devmode": devmode, "devmode_message": devmode_message}
+                "devmode": devmode}
 
     def direct_ready(self):
         """Whether this iPhone is reached with no VPN as things are, kept for
@@ -1392,10 +1391,14 @@ class App:
         from, or None when its Cancel was tapped: the backup connection
         then, as if direct hadn't been tried. Cancelling the whole run
         still raises Cancelled."""
+        action = self.mobile.action()
+        if action is not None and action.hotspot_declined:
+            return None
         missing = False
         if state.settings()["auto_hotspot"]:
             ways, missing = self._auto_hotspot()
             if ways is None:
+                self.mobile.hotspot_declined()
                 return None
             if ways:
                 return ways
@@ -1424,6 +1427,7 @@ class App:
             if self.stopped():
                 raise
             log("device: the hotspot popup was cancelled; the backup connection instead")
+            self.mobile.hotspot_declined()
             self._hotspot_step(None)
             return None
         if found:
@@ -2173,11 +2177,14 @@ class App:
             self.i["task"] = None
             self.i["hotspot_step"] = None
         self.hotspot_decline.clear()
-        self._hotspot_ahead()
 
         def run():
             self.local.cancel, self.worker = cancel, threading.get_ident()
             mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
+            # After `begin`, so `can_ask` sees this install: called from
+            # `start_install`'s thread it never did, and the step (with
+            # its Cancel) never showed from the start.
+            self._hotspot_ahead()
             try:
                 try:
                     done, error, guide = self.install_run(c, custom), None, None
@@ -2290,10 +2297,26 @@ class App:
     def connection_first(self, record):
         """An install's first step with a pairing file that needs no VPN: Wi-Fi
         or Personal Hotspot on, or else the backup connection; its popup
-        waits for one of them. Whether it opens is step 3's (`_dial`)."""
+        waits for one of them. Whether it opens is step 3's (`_dial`).
+        On mobile data alone with automatic hotspot on, the hotspot is
+        turned on here, at once (Ann: tapping Install is when it's
+        needed): waiting for step 3 meant this step's Connect Wi-Fi
+        popup came first whenever the loopback was off, and the
+        shortcut never ran. Cancelling it leaves the backup to step 3
+        (or, with no backup, the Connect Wi-Fi wait below), and
+        `_wait_hotspot` remembers the refusal so step 3 doesn't ask
+        again."""
         if session_mod.override_endpoint() or self.direct_ready() or session_mod.direct_endpoints():
             return
-        if not (ways_of(record)["backup"] and self.backup_on(tries=2)):
+        backup = ways_of(record)["backup"]
+        if (state.settings()["auto_hotspot"] and netinfo.links().mobile_only
+                and self.mobile.can_ask()):
+            hot = self._wait_hotspot()
+            if not hot:
+                self.mobile.hotspot_declined()
+            if hot or backup:
+                return
+        if not (backup and self.backup_on(tries=2)):
             self.wait_for_way(record, [])
 
     def loopback_first(self, build, c):

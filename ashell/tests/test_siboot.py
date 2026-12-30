@@ -783,6 +783,20 @@ class Page(unittest.TestCase):
         self.assertIn("!S.error_popup && h('p', {class: 'error'}, error)", page)
         self.assertIn("!r.running && r.error && !stopped && !ui.runPopup", page)
 
+    def test_the_account_card_swaps_its_middle_whole(self):
+        """Ann: signed out, three features (personal signing, device
+        pairing, sideloading) in a card as tall as signed in; the
+        three rows arrive together once the team is read, never the
+        email first with the rest fading in under it."""
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        order = [page.index("feature('%s'" % kind) for kind in ("sign", "pair", "sideload")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn(".acct-body { position: relative; height: 146px; }", page)
+        self.assertIn("else if (progress) shown = ui.acctShown;", page)
+        self.assertIn("'data-k': 'acct-' + shown.email", page)
+        self.assertIn("n.classList.contains('acct-pane')", page)
+
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
@@ -829,22 +843,41 @@ class Page(unittest.TestCase):
         self.assertNotIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
                          '.card:has(> .log-head[aria-expanded="false"]) { padding: 8px 16px;', page)
 
-    def test_the_connection_state_has_a_help_mark(self):
-        # Ann: a ? after the short connection state opens what it means,
-        # one explanation per state, closed with Got it. The folded entry
-        # keeps just the short state.
+    def test_the_connection_state_row_opens_its_explanation(self):
+        # Ann: three of the four status rows are tappable whole, each
+        # with the same muted chevron -- Paired jumps to Tools ›
+        # Pairing, Connection opens what the state means (one
+        # explanation per state, closed with Got it; the ? is gone),
+        # Backup connection opens Loopback's steps and its button
+        # below is gone. Developer Mode isn't tappable but keeps the
+        # empty chevron column, so the values share one right edge.
+        # The folded entry keeps just the short state.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
+        self.assertIn("pairedRow(d),", page)
+        self.assertIn("onclick: () => go('tools/pairing')", page)
         self.assertIn("reachRow(d),", page)
         self.assertIn("entryHead('phone', 'iPhone', reachText(d)", page)
-        self.assertIn("class: 'reach-help'", page)
-        self.assertIn("icon('help')", page)
+        self.assertNotIn("reach-help", page)
+        self.assertIn("class: 'row reach-row status-check tappable'", page)
+        self.assertIn("disabled: ui.checking, 'data-k': 'Connection'", page)
+        self.assertIn("chevSlot(!ui.checking)", page)
+        self.assertIn("chevSlot(onclick && !ui.checking)", page)
+        self.assertIn("d.vpn == null ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal)", page)
+        self.assertNotIn("secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal)", page)
+        self.assertIn(".iphone-more .chev-slot { flex: none; width: 18px;", page)
+        self.assertIn("color: var(--muted); }", page)
         # SF questionmark.circle proportions, redrawn: round outline,
         # centred hook into a short stem, solid dot.
         self.assertIn("help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"
                       "M9.4 9.3a2.6 2.5 0 1 1 2.6 2.5v1.9M12 16.6v.01'", page)
         self.assertIn("primary('Got it', closeLocal)", page)
         self.assertEqual(page.count("seconds idle"), 1)
+        # Ann: the state looked small beside the other rows at 15px; it
+        # keeps their 17px, and only the longest state shrinks to fit.
+        self.assertNotIn(".iphone-more .row.reach-row .v { font-size: 15px; }", page)
+        self.assertIn(".iphone-more .row.reach-row .v.long { font-size: 15px; }", page)
+        self.assertIn("text === 'Pairing file is not for this iPhone' ? ' long'", page)
 
     def test_the_log_actions_are_icon_only(self):
         # Ann: refresh/copy/delete in the log head lose the button frame,

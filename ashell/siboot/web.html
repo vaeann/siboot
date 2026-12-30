@@ -233,14 +233,20 @@ a { color: var(--accent); text-decoration: none; }
 .iphone-more .meta { line-height: 1.45; padding: 0 2px; }
 .iphone-more .row .k { flex: none; }
 .iphone-more .row .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Ann: a ? after the connection state opens what that state means. The
-   44 tap area is pulled into the row's padding, and the state drops to
-   15px, so the longest state still fits whole on a 320-wide phone. */
-.iphone-more .row.reach-row .v { font-size: 15px; }
-.reach-help { flex: none; width: 44px; height: 44px; margin: -8px -14px -8px -8px; border: 0; padding: 0;
-              background: none; color: var(--accent); display: grid; place-items: center; }
-.reach-help .icon { width: 22px; height: 22px; }
-.reach-help:active { opacity: .6; }
+/* Ann: three of the four status rows are tappable whole -- Paired
+   jumps to Tools › Pairing, Connection opens what the state means,
+   Backup connection opens Loopback's steps (its button below is
+   gone) -- each with the same muted chevron; Developer Mode isn't
+   tappable but keeps the empty chevron column, so all four values
+   share one right edge. The state keeps the rows' 17px (Ann: Wi-Fi
+   direct looked small beside them); only the longest state drops to
+   15px, so it still fits whole on a 320-wide phone. */
+.iphone-more .row.reach-row .v.long { font-size: 15px; }
+.iphone-more .row.tappable:active:not(:disabled) { background: var(--control); }
+.iphone-more .row.tappable:disabled { color: inherit; opacity: 1; cursor: default; }
+.iphone-more .chev-slot { flex: none; width: 18px; margin-left: -4px; display: grid;
+                          place-items: center; color: var(--muted); }
+.iphone-more .chev-slot .icon { width: 18px; height: 18px; }
 .chev { transition: transform .35s var(--ease); }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
 
@@ -369,7 +375,16 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 /* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
 .row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
 .row.check-device:disabled { opacity: .45; }
+.row.check-device.checking, .row.check-device.done { opacity: 1; }
+.row.check-device.done { color: var(--positive); }
+.row.check-device .spinner { width: 16px; height: 16px; }
+.row.check-device .icon { width: 18px; height: 18px; }
 .row.check-device:active:not(:disabled) { opacity: .6; }
+/* Ann: a manual check spins in the rows it refreshes, then those rows
+   flash once with the new values; no toast sentence after it. */
+.row.status-check .v { display: inline-flex; align-items: center; gap: 6px; }
+.row.status-check .spinner { width: 15px; height: 15px; }
+.row.status-check.checked { background: rgb(var(--positive-rgb) / .08); }
 /* Settings › Apple ID: three rows as usual; the switch button by the title
    turns the card into the account list, the one in use tinted with a check
    disc (Ann's pick). Colors follow the theme through --tint/--accent. */
@@ -393,6 +408,30 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .acct-check .icon { width: 16px; height: 16px; stroke-width: 2.4; }
 .row.choice.account.add { padding: 10px 14px; background: none; border: 1px solid var(--hairline);
                           border-radius: var(--r-control); color: var(--accent); font-weight: 600; }
+/* Ann: signed out, the card is as tall as signed in -- three features
+   where the three rows will be, the Sign in button where Sign out
+   will be. The middle is one fixed-height stage and its panes cross
+   over each other (enter/leave), so signing in, adding another and
+   switching swap the whole block at once: the email never shows
+   before its team, and nothing below moves. */
+.acct-body { position: relative; height: 146px; }
+.acct-pane { position: absolute; inset: 0; }
+.acct-pane .rows { height: 100%; }
+.acct-pane .row { flex: 1; }
+.acct-features { display: flex; flex-direction: column; justify-content: space-between; padding: 5px 2px; }
+.acct-feature { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.acct-feature .icon { width: 32px; height: 32px; stroke-width: 1.7; }
+.acct-feature.sign { color: var(--positive); }
+.acct-feature.pair { color: var(--warning); }
+.acct-feature.sideload { color: #0a84ff; }
+html[data-scheme="dark"] .acct-feature.sideload { color: #409cff; }
+.acct-feature .badge { fill: currentColor; stroke: var(--card); stroke-width: 1.6; }
+.acct-feature.pair .badge { stroke-width: 3.8; }   /* drawn scaled down; same cut-out width */
+.acct-feature .badge-mark { fill: none; stroke: #fff; stroke-width: 2.1; }
+.acct-feature .strong { font-size: 16px; line-height: 1.25; color: var(--text);
+                        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct-feature .meta { margin-top: 1px; line-height: 1.3;
+                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Ann: built-in themes and the saved ones in one row that scrolls
    sideways -- more themes never make the card taller. Each item is a
    fixed width; a long name truncates. */
@@ -1232,6 +1271,13 @@ function enter(n) {
   if (n.nodeType === 1 && (n.classList.contains('update-card') ||
       n.classList.contains('note-card'))) { expandUpdate(n); return; }
   if (reduced || n.nodeType !== 1 || !n.parentElement) return;
+  // The Apple ID card's middle: the new pane settles in over the old
+  // one leaving under it, the stage the same height throughout.
+  if (n.classList.contains('acct-pane')) {
+    n.animate([{opacity: 0, transform: 'translateY(8px) scale(.99)'}, {opacity: 1, transform: 'none'}],
+              {duration: 340, easing: EASE});
+    return;
+  }
   const p = n.parentElement;
   let frames;
   if (n.classList.contains('menu')) frames = [{opacity: 0, transform: 'translateY(-8px) scale(.97)'}, {opacity: 1, transform: 'none'}];
@@ -1244,7 +1290,18 @@ function enter(n) {
 /** A gone element folds away in a column (its gap with it); elsewhere it just goes. */
 function leave(n) {
   const p = n.parentElement;
-  if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight || !columnar(p)) { n.remove(); return; }
+  if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight) { n.remove(); return; }
+  // The Apple ID card's old pane fades out where it stands (absolute,
+  // so no height to fold); the new one is already settling over it.
+  if (n.classList.contains('acct-pane')) {
+    n._leaving = true;
+    n.style.pointerEvents = 'none';
+    const a = n.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-6px)'}],
+                        {duration: 260, easing: 'ease-in', fill: 'forwards'});
+    a.onfinish = () => n.remove();
+    return;
+  }
+  if (!columnar(p)) { n.remove(); return; }
   n._leaving = true;
   const s = getComputedStyle(n);
   const gap = parseFloat(getComputedStyle(p).rowGap) || 0;
@@ -1680,7 +1737,7 @@ const ui = {
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
   search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
-  custom: null, open: {}, tweak: null, pair: null, checking: false, hotspotTurning: false, acctList: false, noteDismissed: null, expiryDismissed: 0,
+  custom: null, open: {}, tweak: null, pair: null, checking: false, checkDone: false, hotspotTurning: false, acctList: false, acctShown: null, noteDismissed: null, expiryDismissed: 0,
   // Tools › Location: what's typed in its search, what that found, and which way its map shows
   place: {text: '', asking: false, found: null, match: null, way: 0},
   // Tools › Side by Side: its app picker, the address typed, what it knows of the network
@@ -1721,15 +1778,51 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
     'The connection failed. The pairing file may be wrong; import it again or pair again.'];
 const verdictOf = (d, kind) => (d.verification || {})[kind];
 const reachText = d => reachStatus(d)[0];
-/** Settings › iPhone's connection row: the state, and a ? that says what it means. */
+const checkedValue = (v, tone) => ui.checking
+  ? [spinner(), h('span', null, 'Checking…')]
+  : h('span', {class: tone || ''}, v);
+/** The chevron column every status row keeps, tappable or not, so
+    their values share one right edge; empty while a check runs. */
+const chevSlot = show => h('span', {class: 'chev-slot', 'aria-hidden': 'true'},
+  show && icon('chevron'));
+/** A status row the manual check refreshes: spinner while it runs,
+    one flash with the new value when it lands. With an action the
+    whole row is the button, chevron and all, and it rests while the
+    check runs; without one it keeps the empty chevron column. */
+const statusKv = (k, v, tone, onclick) =>
+  h(onclick ? 'button' : 'div',
+    {class: 'row status-check' + (onclick ? ' tappable' : '') + (ui.checkDone ? ' checked' : ''),
+     type: onclick ? 'button' : null, disabled: !!onclick && ui.checking,
+     'data-k': k, onclick: onclick || null},
+    h('span', {class: tr(k).length < 15 ? 'k short' : 'k'}, k),
+    h('span', {class: 'v'}, checkedValue(v, tone)),
+    chevSlot(onclick && !ui.checking));
+/** A status row the check doesn't refresh, aligned with the rest. */
+const plainStatusKv = (k, v) => {
+  const row = kv(k, v);
+  if (row) row.append(chevSlot(false));
+  return row;
+};
+/** Settings › iPhone's pairing row: the file's name, whole row a
+    jump to Tools › Pairing, paired or not. */
+const pairedRow = d => h('button', {class: 'row tappable', type: 'button', 'data-k': 'Paired',
+                                    onclick: () => go('tools/pairing')},
+  h('span', {class: 'k short'}, 'Paired'),
+  h('span', {class: 'v'}, d.paired ? raw(d.name || d.imported) || 'Yes' : 'Not paired'),
+  chevSlot(true));
+/** Settings › iPhone's connection row: the state, whole row opening
+    what it means. */
 const reachRow = d => {
-  const [text, , help] = reachStatus(d);
-  return h('div', {class: 'row reach-row', 'data-k': 'Connection'},
-    h('span', {class: 'k short'}, 'Connection'), h('span', {class: 'v'}, text),
-    h('button', {class: 'reach-help', type: 'button', 'aria-label': text,
-                 onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
-                   body: h('p', {class: 'msg'}, help),
-                   actions: primary('Got it', closeLocal)})})}, icon('help')));
+  const [text, tone, help] = reachStatus(d);
+  return h('button', {class: 'row reach-row status-check tappable' + (ui.checkDone ? ' checked' : ''),
+                      type: 'button', disabled: ui.checking, 'data-k': 'Connection',
+                      onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
+                        body: h('p', {class: 'msg'}, help),
+                        actions: primary('Got it', closeLocal)})})},
+    h('span', {class: 'k short'}, 'Connection'),
+    h('span', {class: 'v' + (!ui.checking && text === 'Pairing file is not for this iPhone' ? ' long' : '')},
+      checkedValue(text, tone)),
+    chevSlot(!ui.checking));
 };
 
 const HOTSPOT_SHORTCUT = 'https://www.icloud.com/shortcuts/cac6c05dab5d404c9f403784f61b96bb';
@@ -1887,23 +1980,26 @@ function statusNote() {
 }
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
-/** 设置页「检查设备连接」：居中文字行转圈禁用，真查两条路并顺带查开发者模式，查完报一句。 */
+let checkDoneTimer = 0;
+/** 设置页「检查设备连接」：对应状态行转圈，查完状态刷回对应行并闪一下，
+    文字行绿勾「检查完成」停一下恢复；不弹提醒句。 */
 async function checkConnection() {
   if (ui.checking) return;
-  ui.checking = true; render();
+  clearTimeout(checkDoneTimer);
+  ui.checking = true; ui.checkDone = false; render();
   const j = await act('check', {manual: true});
   ui.checking = false;
   if (j && j.ok) {
-    const direct = {ready: 'Direct connection ready', network: 'Direct connection needs Wi-Fi or Personal Hotspot',
-                    failed: "Direct connection couldn't connect",
-                    unsupported: 'Direct connection needs a lockdown pairing file',
-                    pending: 'Direct connection is still to verify',
-                    refused: 'Pairing file is not for this iPhone'}[j.direct];
-    const loop = j.loopback === 'on' ? 'Backup connection on' : j.loopback === 'off' ? 'Backup connection is off' : null;
-    const said = [direct, loop].filter(Boolean).map(t => tr(t))
-      .join(LANG === 'zh-Hans' || LANG === 'ja' ? '，' : ', ') + (LANG === 'zh-Hans' || LANG === 'ja' ? '。' : '.');
-    toast(said + (j.devmode_message ? (LANG === 'zh-Hans' || LANG === 'ja' ? '' : ' ') + tr(j.devmode_message) : ''),
-          j.direct !== 'ready' && j.loopback !== 'on');
+    // The rows show the answer at once; the poll right after confirms it.
+    if (S && S.device) {
+      if (j.devmode !== undefined) S.device.devmode = j.devmode;
+      if (j.verification) S.device.verification = j.verification;
+      if (j.loopback === 'on' || j.loopback === 'off') {
+        S.device.vpn = j.loopback === 'on'; S.device.via = j.via || null;
+      }
+    }
+    ui.checkDone = true;
+    checkDoneTimer = setTimeout(() => { ui.checkDone = false; render(); }, 1400);
   }
   render(); pollSoon();
 }
@@ -2752,7 +2848,8 @@ function requirement() {
     if (ui.noteDismissed === 'Direct connection to verify') return null;
     return note('warn', 'warning', 'Direct connection to verify',
       'The pairing file has a Lockdown record, but it hasn’t been verified on this iPhone yet. Check the connection, or install and siboot V verifies it then.',
-      [primary('Check connection', checkConnection, {small: true, disabled: ui.checking}),
+      [primary(ui.checking ? 'Checking device connection' : 'Check connection', checkConnection,
+               {small: true, disabled: ui.checking}),
        secondary('I understand', () => { ui.noteDismissed = 'Direct connection to verify'; render(); }, {small: true})]);
   }
   if (d.reach === 'network') {
@@ -2848,7 +2945,7 @@ function progressCard(r) {
                         r.error ? 'Details' : 'Installation details'),
                     h('button', {class: 'x', type: 'button', 'aria-label': 'Close', onclick: dismissRun}, icon('close')))),
     h('ol', {class: 'steps'}, r.steps.flatMap((s, i) => [h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)),
-      i === 1 && hotspotStep()])),
+      i === 0 && hotspotStep()])),
     r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
     !r.running && r.error && !stopped && !ui.runPopup && h('p', {class: 'error'}, r.error),
     r.done && r.done.open && h('div', {class: 'btns'},
@@ -4431,7 +4528,7 @@ function settingsPage() {
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
     S.settings, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
-    taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList,
+    taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
     wg && wg.error]};
 }
 
@@ -4830,17 +4927,23 @@ function settingsBody() {
   const iphoneMore = ui.iphoneOpen ? h('div', {class: 'iphone-more'},
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Status'),
         h('div', {class: 'rows'},
-          kv('Paired', d.paired ? raw(d.name || d.imported) || 'Yes' : 'Not paired'),
+          pairedRow(d),
           reachRow(d),
-          d.backup && kv('Backup connection',
-                         d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off'),
-          S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
-          (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
-          kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off'),
-          h('button', {class: 'row check-device', type: 'button', disabled: busy() || ui.checking,
-                       'data-k': ui.checking ? 'Checking device connection' : 'Check device connection',
+          d.backup && statusKv('Backup connection',
+                         d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off',
+                         d.vpn == null ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal),
+          S.loopback.wireguard && S.loopback.wireguard.error && plainStatusKv('WireGuard', 'Another app answers it'),
+          (d.mobile || S.mobile.on) && plainStatusKv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
+          statusKv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off',
+                   d.devmode == null ? 'muted' : d.devmode ? 'positive' : 'negative'),
+          h('button', {class: 'row check-device' + (ui.checking ? ' checking' : ui.checkDone ? ' done' : ''),
+                       type: 'button', disabled: busy() || ui.checking || ui.checkDone,
+                       'data-k': ui.checking ? 'Checking device connection'
+                                 : ui.checkDone ? 'Check complete' : 'Check device connection',
                        onclick: checkConnection},
-            ui.checking && loadDots(), h('span', null, ui.checking ? 'Checking device connection' : 'Check device connection'))),
+            ui.checking ? [spinner(), h('span', null, 'Checking device connection')]
+              : ui.checkDone ? [icon('check'), h('span', null, 'Check complete')]
+              : h('span', null, 'Check device connection'))),
         (d.paired || S.self_pair) && meta(d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
           : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
           : d.direct
@@ -4854,10 +4957,11 @@ function settingsBody() {
       d.backup && h('div', {class: 'rows'},
         pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp)),
       taskBox('settings'),
-      h('div', {class: 'btns'},
-        d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
-          message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal))) : [];
+      // Loopback's steps open from its status row above; the only
+      // button left here is Developer Mode's, while it's off.
+      d.devmode === false && h('div', {class: 'btns'},
+        secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
+          message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}))) : [];
   return [
     accountCard(),
     card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
@@ -4922,23 +5026,70 @@ function settingsBody() {
 // the files picked so far, and which one is still needed.
 
 // Settings › Apple ID: the saved ones (apple/accounts.py), a tap on one making it the one in use, as in SideInstaller.
+
+/** The signed-out card's three features, in Ann's order, with the
+ *  symbols SideStore's welcome page uses for them: a person with a
+ *  check badge, a document with a gear badge, two circling arrows. */
+function featureIcon(kind) {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'icon');
+  s.setAttribute('aria-hidden', 'true');
+  const paths = {
+    sign: [['M14 10.7a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8zM7.7 20.3a6.6 6.6 0 0 1 12.6 0'],
+           ['M6.8 21.8a4.6 4.6 0 1 0 0-9.2 4.6 4.6 0 0 0 0 9.2z', 'badge'],
+           ['M4.9 17.3l1.3 1.3 2.5-2.7', 'badge-mark']],
+    pair: [['M8 3.5h6.5L19 8v12.5H8zM14.5 3.5V8H19'],
+           [ICONS.gear, 'badge', 'translate(1.96 11.96) scale(.42)']],
+    sideload: [['M20 12a8 8 0 0 0-13.9-5.3L4 9M4 4.5V9h4.5M4 12a8 8 0 0 0 13.9 5.3L20 15M20 19.5V15h-4.5']],
+  }[kind];
+  for (const [d, cls, transform] of paths) {
+    const p = document.createElementNS(SVG, 'path');
+    p.setAttribute('d', d);
+    if (cls) p.setAttribute('class', cls);
+    if (transform) p.setAttribute('transform', transform);
+    if (kind === 'pair' && cls === 'badge') p.setAttribute('fill-rule', 'evenodd');
+    s.append(p);
+  }
+  return s;
+}
+
 function accountCard() {
   const a = S.account, t = taskFor('account');
   const signs = x => !x.team ? 'Its team is asked for when it’s used.' :
     [(x.free == null ? '' : x.free ? 'Free' : 'Paid'), x.free == null ? null : raw(' · '), teamValue(x.team)];
   // Ann: the stage in the button it was started from, dots after it,
   // × at the right to cancel; a popup is for the error alone. First
-  // sign-in it takes the Sign in button's place (the line above says
-  // Signing in); adding another, the current account's rows stay and
-  // it takes the Sign out button's place, the card no taller.
+  // sign-in it takes the Sign in button's place; adding another, the
+  // current account's rows stay and it takes the Sign out button's
+  // place, the card no taller.
   const progress = t && t.running && h('div', {class: 'btns'},
     h('div', {class: 'btn secondary signin-btn', role: 'status'},
       h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
       h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
                    onclick: () => act('cancel_task')}, icon('close'))));
-  if (!a.email) return card(sectionTitle('person', 'Apple ID'),
-    h('p', {class: 'meta centered'}, progress ? 'Signing in' : 'Not signed in'),
-    progress || h('div', {class: 'btns'}, secondary('Sign in', () => act('account_add'), {disabled: busy()})));
+  // Ann: the three rows arrive together or not at all. A sign-in
+  // lands the email first and reads the team after, so while an
+  // account task runs the card keeps showing what it showed -- the
+  // features, or the account in use -- and swaps the whole middle
+  // once the new account's rows are all there. A task that ends
+  // without them (the team couldn't be read) shows what there is.
+  const whole = x => !!(x && x.email && x.team && x.free != null);
+  let shown;
+  if (whole(a)) { shown = a; ui.acctShown = {email: a.email, team: a.team, free: a.free}; }
+  else if (progress) shown = ui.acctShown;
+  else { shown = a.email ? a : null; ui.acctShown = shown && {email: a.email, team: a.team, free: a.free}; }
+  const feature = (kind, title, said) => h('div', {class: 'acct-feature ' + kind},
+    featureIcon(kind),
+    h('div', {class: 'grow'}, h('div', {class: 'strong'}, title), h('div', {class: 'meta'}, said)));
+  const middle = h('div', {class: 'acct-body'}, shown
+    ? h('div', {class: 'acct-pane', 'data-k': 'acct-' + shown.email},
+        h('div', {class: 'rows'}, kv('Apple ID', emailValue(shown.email)), kv('Team ID', teamValue(shown.team)),
+          kv('Account type', shown.free == null ? '' : shown.free ? 'Free' : 'Paid')))
+    : h('div', {class: 'acct-pane acct-features', 'data-k': 'acct-features'},
+        feature('sign', 'Personal signing', 'Sign apps with your Apple ID'),
+        feature('pair', 'Device pairing', 'Make one pairing file to connect'),
+        feature('sideload', 'Sideload on this device', 'Install and refresh apps directly')));
   if (ui.acctList && !progress) return card(h('div', {class: 'section-title'},
       h('button', {class: 'back acct-back', type: 'button', 'aria-label': 'Back',
                    onclick: () => { ui.acctList = false; render(); }}, icon('back')),
@@ -4956,17 +5107,20 @@ function accountCard() {
     h('button', {class: 'row choice account add', type: 'button', 'data-k': 'add', disabled: busy(),
                  onclick: () => { ui.acctList = false; act('account_add'); }},
       icon('plus'), h('span', {class: 'grow'}, 'Add an Apple ID'))));
-  const swap = h('button', {class: 'acct-switch', type: 'button', 'aria-label': 'Switch Apple ID',
-                            disabled: busy(), onclick: () => { ui.acctList = true; render(); }}, icon('swap'));
-  return card(sectionTitle('person', 'Apple ID', swap),
-    h('div', {class: 'rows'}, kv('Apple ID', emailValue(a.email)), kv('Team ID', teamValue(a.team)),
-      kv('Account type', a.free == null ? '' : a.free ? 'Free' : 'Paid')),
-    progress || h('div', {class: 'btns'},
+  // Signed out, the switch button's place is held empty, so the title
+  // row -- and the whole card -- is the same height either way.
+  const swap = shown ? h('button', {class: 'acct-switch', type: 'button', 'aria-label': 'Switch Apple ID',
+                            disabled: busy(), onclick: () => { ui.acctList = true; render(); }}, icon('swap'))
+                     : h('span', {class: 'acct-switch', 'aria-hidden': 'true'});
+  return card(sectionTitle('person', 'Apple ID', swap), middle,
+    progress || (shown ? h('div', {class: 'btns'},
       a.team && S.portal && S.portal.teams > 1 &&
         secondary('Change team', () => act('change_team'), {disabled: busy()}),
-      secondary('Sign out', () => localPopup({title: mix('Sign out of %@?', emailValue(a.email)), ok: 'Sign out', danger: true,
+      secondary('Sign out', () => localPopup({title: mix('Sign out of %@?', emailValue(shown.email)), ok: 'Sign out', danger: true,
         message: 'Installed apps keep working until they expire. Refreshing the ones it signed needs it again.',
-        onok: () => act('sign_out', {email: a.email})}), {danger: true, disabled: busy()})));
+        onok: () => act('sign_out', {email: shown.email})}), {danger: true, disabled: busy()}))
+      : h('div', {class: 'btns'},
+          secondary('Sign in', () => act('account_add'), {disabled: busy()}))));
 }
 
 function signingCard() {

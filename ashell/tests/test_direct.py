@@ -638,7 +638,8 @@ class Way(unittest.TestCase):
         got = self.app.check_connection()
         self.assertEqual(devmode_calls, [False])  # Ann: merged into the check
         self.assertEqual((got["direct"], got["loopback"], got["via"]), ("ready", "off", None))
-        self.assertEqual((got["devmode"], got["devmode_message"]), (True, "Developer Mode is already on."))
+        self.assertEqual(got["devmode"], True)
+        self.assertNotIn("devmode_message", got)  # Ann: no toast sentence after the check
         self.app.check_connection()
         self.assertEqual(devmode_calls, [False])  # already on: remembered, not rechecked
         self.assertEqual(got["verification"][verify.LOCKDOWN], verify.VERIFIED)
@@ -707,6 +708,53 @@ class Way(unittest.TestCase):
                          "nothing downloaded early: no VPN to switch")
         self.net = MOBILE_HOTSPOT
         self.assertEqual(self.finished()["error"], "")
+
+    def test_an_install_turns_the_hotspot_on_itself_first(self):
+        # Ann's case: mobile data alone, loopback off, automatic hotspot
+        # on. Step 1 used to pop Connect Wi-Fi and wait, so the shortcut
+        # in step 3 never ran and the hotspot step never showed. Now
+        # tapping Install runs the shortcut at once and dials direct.
+        self.net, self.up = MOBILE, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        opened = []
+
+        def shortcut(app, url):
+            opened.append((url, app.snapshot()["hotspot_step"]))
+            self.net = MOBILE_HOTSPOT
+            return True
+
+        self.patch(app_mod.App, "open_app", shortcut)
+        self.install()
+        run = self.finished()
+        self.assertEqual((run["error"], self.dials, self.on), ("", [AT_HOTSPOT], [AT_HOTSPOT]))
+        self.assertEqual(len(opened), 1)
+        self.assertIn("shortcuts://run-shortcut", opened[0][0])
+        self.assertEqual(opened[0][1], "active")
+        self.assertEqual(self.app.snapshot()["hotspot_step"], "done")
+        self.assertIsNone(self.app.snapshot()["question"])
+
+    def test_cancelling_an_installs_hotspot_step_asks_once(self):
+        # The step's own Cancel during an install: the shortcut runs
+        # once, then the backup route takes over (here: Turn on
+        # Loopback, since it's off) -- step 3 doesn't run the shortcut
+        # or pop the hotspot popup again.
+        self.net, self.up = MOBILE, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        opened = []
+        self.patch(app_mod.App, "open_app", lambda app, url: opened.append(url) or True)
+        self.install()
+        self.until(lambda s: s["hotspot_step"] == "active", "the hotspot step")
+        self.app.decline_hotspot()
+        self.question(kind="loopback")
+        self.assertEqual(len(opened), 1)
+        self.assertIsNone(self.app.snapshot()["hotspot_step"])
+        self.app.cancel_install()
+        self.assertEqual(self.finished()["error"], "Install cancelled.")
+        self.assertEqual(len(opened), 1)
 
     def test_an_installs_link_waits_too(self):
         self.fails = {AT_WIFI: session.OpenError("hung up")}
