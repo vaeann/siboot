@@ -790,7 +790,7 @@ class Page(unittest.TestCase):
         email first with the rest fading in under it."""
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        order = [page.index("feature('%s'" % kind) for kind in ("sign", "pair", "sideload")]
+        order = [page.index("feature('%s'" % kind) for kind in ("signing", "pair", "sideload")]
         self.assertEqual(order, sorted(order))
         self.assertIn(".acct-body { height: 146px; }", page)
         self.assertIn("else if (progress) shown = ui.acctShown;", page)
@@ -800,6 +800,13 @@ class Page(unittest.TestCase):
         # animation was cancelled and it was never removed (Ann).
         self.assertIn(".acct-pane { height: 100%; }", page)
         self.assertNotIn("classList.contains('acct-pane')", page)
+        # The first feature's class must not be 'sign': the road page's
+        # limit-sign circle (.sign) squeezed that row into a 44px
+        # red-ringed disc and centred its text over the next row --
+        # the overlap in Ann's screenshots, not the pane swap.
+        self.assertIn(".acct-feature.signing {", page)
+        self.assertNotIn("feature('sign',", page)
+        self.assertNotIn(".acct-feature.sign {", page)
 
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
