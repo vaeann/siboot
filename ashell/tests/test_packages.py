@@ -157,6 +157,58 @@ class Packages(unittest.TestCase):
         with a:
             self.assertEqual([v.version for v in catalog.versions(key, catalog.STABLE, "27.0")], ["3", "2"])
 
+    def test_edit_own_package(self):
+        a, b = self.repo([release("v1", ["Foo.ipa"])])
+        with a, b:
+            entry = catalog.add_package("Foo", "repo", "someone/Foo")
+            key, place = entry["key"], self.keys().index(entry["key"])
+            # Renaming in place: same key, same place, its own name and
+            # repository are not duplicates of itself.
+            renamed = catalog.edit_package(key, "Foo 2", "repo", "someone/Foo")
+            self.assertEqual((renamed["key"], renamed["name"]), (key, "Foo 2"))
+            self.assertEqual(self.keys().index(key), place)
+            with self.assertRaises(catalog.CatalogError):
+                catalog.edit_package(key, "SideStore", "repo", "someone/Foo")
+            # Pointing it at another repository re-checks and re-finds
+            # the channels there.
+            a2, b2 = self.repo([release("nightly", ["Bar.ipa"], prerelease=True),
+                                release("v2", ["Bar.ipa"])])
+            with a2, b2:
+                moved = catalog.edit_package(key, "Bar", "repo", "else/Bar")
+            self.assertEqual((moved["repo"], moved["channels"]),
+                             ("else/Bar", [catalog.STABLE, catalog.NIGHTLY]))
+            # And to a link, and back: kind follows the form.
+            with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+                linked = catalog.edit_package(key, "Bar", "link", "https://example.test/Bar.ipa")
+            self.assertEqual((linked["kind"], linked["channels"]), ("link", [catalog.STABLE]))
+        with self.assertRaises(catalog.CatalogError):
+            catalog.edit_package(catalog.SIDESTORE, "Nope", "repo", "someone/Foo")
+        with self.assertRaises(catalog.CatalogError):
+            catalog.edit_package("user-000000000000", "Nope", "repo", "someone/Foo")
+
+    def test_edit_carries_or_drops_kept_downloads(self):
+        a, b = self.repo([release("v1", ["Foo.ipa"])])
+        with a, b:
+            entry = catalog.add_package("Foo", "repo", "someone/Foo")
+        key = entry["key"]
+        os.makedirs(catalog.downloads_dir(), exist_ok=True)
+        kept = catalog.kept_path(key, catalog.STABLE)
+        with open(kept, "wb") as f:
+            f.write(b"ipa!")
+        with open(catalog._info_path(kept), "w") as f:
+            json.dump({"build": key, "name": "Foo", "channel": "stable",
+                       "version": "1", "key": "v1", "size": 4}, f)
+        a, b = self.repo([release("v1", ["Foo.ipa"])])
+        with a, b:
+            catalog.edit_package(key, "Foo 2", "repo", "someone/Foo")
+        moved = catalog.kept_path(key, catalog.STABLE)
+        self.assertTrue(os.path.exists(moved), "a rename carries the kept package")
+        self.assertEqual(catalog.kept(moved)["name"], "Foo 2")
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            catalog.edit_package(key, "Foo 2", "link", "https://example.test/Other.ipa")
+        self.assertFalse(os.path.exists(moved), "a new source drops the old package")
+        self.assertEqual(catalog._kept_of(key), [])
+
     def test_registry_file_shape(self):
         catalog.remove_package(catalog.ALTSTORE)
         saved = json.load(open(self.path, encoding="utf-8"))

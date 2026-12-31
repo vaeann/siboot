@@ -1700,9 +1700,11 @@
   "Sideload on this device": "在设备上侧载",
   "Install and refresh apps directly": "直接安装和刷新应用",
   "Edit install packages": "编辑安装包",
+  "Edit": "编辑",
+  "Edit install package": "编辑安装包",
   "Install packages": "安装包",
   "Add install package": "添加安装包",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "内置安装包可以隐藏，之后还能恢复。自己添加的安装包可以删除。",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "内置安装包可以隐藏，之后还能恢复。自己添加的安装包可以编辑或删除。",
   "It leaves the install list. Its downloaded package stays in Downloads.": "它会从安装列表里去掉，已下载的包还留在已下载里。",
   "Drag to reorder": "拖动排序",
   "GitHub repository": "GitHub 仓库",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "这个已经添加过了，名字是 %@。",
   "That list isn't the install packages any more.": "这个列表已经不是现在的安装包列表了。",
   "%@ has no %@ release with an IPA in it any more.": "%@ 已经没有带 IPA 的 %@ 发布版了。",
-  "stable": "正式版"
+  "stable": "正式版",
+  "Unavailable": "不可用",
+  "%@ of %@ available": "%@/%@ 台可用",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "可用只代表服务器能连上。Apple 仍可能拒绝它开的身份。"
 }

@@ -1700,9 +1700,11 @@
   "Sideload on this device": "이 기기에서 사이드로드",
   "Install and refresh apps directly": "앱을 직접 설치하고 갱신",
   "Edit install packages": "설치 패키지 편집",
+  "Edit": "편집",
+  "Edit install package": "설치 패키지 편집",
   "Install packages": "설치 패키지",
   "Add install package": "설치 패키지 추가",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "기본 패키지는 숨겼다가 나중에 복원할 수 있습니다. 직접 추가한 패키지는 삭제할 수 있습니다.",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "기본 패키지는 숨겼다가 나중에 복원할 수 있습니다. 직접 추가한 패키지는 편집하거나 삭제할 수 있습니다.",
   "It leaves the install list. Its downloaded package stays in Downloads.": "설치 목록에서 사라집니다. 다운로드한 패키지는 다운로드에 남아 있습니다.",
   "Drag to reorder": "드래그하여 순서 변경",
   "GitHub repository": "GitHub 저장소",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "이미 %@로 추가되어 있습니다.",
   "That list isn't the install packages any more.": "해당 목록은 더 이상 현재 설치 패키지가 아닙니다.",
   "%@ has no %@ release with an IPA in it any more.": "%@에는 IPA가 있는 %@ 릴리스가 더 이상 없습니다.",
-  "stable": "안정 버전"
+  "stable": "안정 버전",
+  "Unavailable": "사용 불가",
+  "%@ of %@ available": "%2$@대 중 %1$@대 사용 가능",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "사용 가능은 서버가 응답한다는 뜻입니다. Apple이 만든 신원을 거부할 수도 있습니다."
 }

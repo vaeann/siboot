@@ -1700,9 +1700,11 @@
   "Sideload on this device": "Sideload neste dispositivo",
   "Install and refresh apps directly": "Instale e renove apps diretamente",
   "Edit install packages": "Editar pacotes de instalação",
+  "Edit": "Editar",
+  "Edit install package": "Editar pacote de instalação",
   "Install packages": "Pacotes de instalação",
   "Add install package": "Adicionar pacote de instalação",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "Pacotes integrados podem ser ocultados e restaurados depois. Os que você adicionar podem ser excluídos.",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "Pacotes integrados podem ser ocultados e restaurados depois. Os que você adicionar podem ser editados ou excluídos.",
   "It leaves the install list. Its downloaded package stays in Downloads.": "Ele sairá da lista de instalação. O pacote baixado continua em Downloads.",
   "Drag to reorder": "Arraste para reordenar",
   "GitHub repository": "Repositório do GitHub",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "Você já adicionou esse como %@.",
   "That list isn't the install packages any more.": "Essa lista não é mais a de pacotes de instalação.",
   "%@ has no %@ release with an IPA in it any more.": "%@ não tem mais lançamento %@ com IPA.",
-  "stable": "estável"
+  "stable": "estável",
+  "Unavailable": "Indisponível",
+  "%@ of %@ available": "%@ de %@ disponíveis",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Disponível significa que o servidor responde. A Apple ainda pode recusar a identidade que ele cria."
 }

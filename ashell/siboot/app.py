@@ -423,7 +423,8 @@ class App:
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None, "error_popup": None,
-            "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
+            "anisette_probe": None,
+            "question": None, "next_id": 0, "pairing": None, "versions": None, "latest": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
@@ -484,6 +485,10 @@ class App:
                 key, listed = i["versions"]
                 versions = {"key": key, "list": [r.json() for r in listed]} if isinstance(listed, list) else \
                     {"key": key, "error": listed}
+            # The current channel's newest version, for the Version choice
+            # card's right side while it's folded (Ann, option C): read on
+            # its own, so folding doesn't wait on the whole version list.
+            latest = {"key": i["latest"][0], "version": i["latest"][1]} if i["latest"] is not None else None
             apps, apps_at = self.listing()
             have = on_iphone(apps, entries, i["apps"])
             # The customize button shows only while the very package the
@@ -508,7 +513,7 @@ class App:
                 "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"], "error_popup": i["error_popup"],
-                "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
+                "question": i["question"], "pairing": i["pairing"], "versions": versions, "latest": latest, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
@@ -520,6 +525,9 @@ class App:
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "signing": owncert.listed(i["device"]["udid"]),
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
+                "anisette_probe": ({"checking": i["anisette_probe"]["checking"],
+                                    "results": dict(i["anisette_probe"]["results"])}
+                                   if i["anisette_probe"] else None),
                 "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
@@ -1929,6 +1937,7 @@ class App:
             channel = channel if channel in offered else offered[0]
             self.i["choice"] = {"build": build, "channel": channel, "version": None}
             self.i["versions"] = None
+            self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(build)
         if build == catalog.MADEIRA:
@@ -1948,6 +1957,7 @@ class App:
                 first = shown[0]
                 self.i["choice"] = {"build": first["key"], "channel": first["channels"][0], "version": None}
             self.i["versions"] = None
+            self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(self.i["choice"]["build"])
 
@@ -1961,9 +1971,26 @@ class App:
         with self.lock:
             self.i["choice"] = {"build": entry["key"], "channel": entry["channels"][0], "version": None}
             self.i["versions"] = None
+            self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(entry["key"])
         return "Added %s." % entry["name"]
+
+    def edit_package(self, key, name, kind, address):
+        """Install › Edit install packages › a package of the user's,
+        edited: checked again, and a pick of it whose channel is gone
+        falls back to the first one it still has."""
+        try:
+            entry = catalog.edit_package(key, name, kind, address)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        with self.lock:
+            choice = self.i["choice"]
+            if choice and choice["build"] == key and choice["channel"] not in entry["channels"]:
+                choice["channel"] = entry["channels"][0]
+                choice["version"] = None
+        self._packages_changed()
+        return "Saved %s." % entry["name"]
 
     def remove_package(self, key):
         catalog.remove_package(key)
@@ -2012,6 +2039,29 @@ class App:
                 self.i["versions"] = (key, listed)
 
         threading.Thread(target=load, daemon=True, name="versions").start()
+
+    def load_latest(self):
+        """The newest version on the picked channel, for the folded
+        Version choice card. A version picked by hand needs no reading,
+        and one that can't be read is simply not shown."""
+        c = self._choice()
+        if c["build"] == catalog.CUSTOM or c["version"] is not None:
+            return
+        key = "%s|%s" % (c["build"], c["channel"])
+        with self.lock:
+            if self.i["latest"] is not None and self.i["latest"][0] == key:
+                return
+            ios = self.i["device"]["ios"] or "27.0"
+
+        def load():
+            try:
+                version = catalog.latest(c["build"], c["channel"], ios).version
+            except catalog.CatalogError:
+                version = None
+            with self.lock:
+                self.i["latest"] = (key, version)
+
+        threading.Thread(target=load, daemon=True, name="latest").start()
 
     def set_custom(self, path, origin=None):
         """Keeps an IPA as Custom. One that just came in (downloads/Custom.part)
@@ -3461,6 +3511,48 @@ class App:
             for a in accounts.saved() if another else ():
                 gsa.forget_session(a.home)
         return "Saved. siboot V signs in again with it, so it asks for your password next time." if again else "Saved."
+
+    # Unfolding Settings › Anisette server asks each server whether it
+    # answers (anisette.probe), all at once; unfolding again within five
+    # minutes shows that answer instead of asking again (Ann). "Check
+    # again" asks at once. While anisette is generated on this iPhone
+    # nothing is asked and no state is shown.
+    ANI_PROBE_EVERY = 300
+
+    def probe_anisette(self, force=False):
+        if anisette.local_enabled():
+            return
+        picked = anisette.chosen()
+        servers = list(anisette.SERVERS) + ([picked] if picked and picked not in anisette.SERVERS else [])
+        with self.lock:
+            cur = self.i["anisette_probe"]
+            if cur and cur["checking"]:
+                return
+            if (cur and not force and cur["servers"] == servers
+                    and time.monotonic() - cur["at"] < self.ANI_PROBE_EVERY):
+                return
+            run = {"checking": True, "results": {}, "servers": servers, "at": 0}
+            self.i["anisette_probe"] = run
+
+        def ask(server):
+            ms = anisette.probe(server)
+            with self.lock:
+                if self.i["anisette_probe"] is run:
+                    run["results"][server] = ms
+
+        def all_asked():
+            threads = [threading.Thread(target=ask, args=(s,), daemon=True, name="ani-probe")
+                       for s in servers]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            with self.lock:
+                if self.i["anisette_probe"] is run:
+                    run["checking"] = False
+                    run["at"] = time.monotonic()
+
+        threading.Thread(target=all_asked, daemon=True, name="ani-probes").start()
 
     def anisette_server_info(self):
         """What the anisette server says it is, for the client config: the one

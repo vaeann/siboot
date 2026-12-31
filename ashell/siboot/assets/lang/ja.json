@@ -1700,9 +1700,11 @@
   "Sideload on this device": "このデバイスでサイドロード",
   "Install and refresh apps directly": "アプリを直接インストールして更新",
   "Edit install packages": "インストールパッケージを編集",
+  "Edit": "編集",
+  "Edit install package": "インストールパッケージを編集",
   "Install packages": "インストールパッケージ",
   "Add install package": "インストールパッケージを追加",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "内蔵パッケージは非表示にして後で戻せます。追加したパッケージは削除できます。",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "内蔵パッケージは非表示にして後で戻せます。追加したパッケージは編集・削除できます。",
   "It leaves the install list. Its downloaded package stays in Downloads.": "インストールリストから消えます。ダウンロード済みパッケージはダウンロードに残ります。",
   "Drag to reorder": "ドラッグして並べ替え",
   "GitHub repository": "GitHub リポジトリ",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "それは既に %@ として追加されています。",
   "That list isn't the install packages any more.": "そのリストはもう現在のインストールパッケージではありません。",
   "%@ has no %@ release with an IPA in it any more.": "%@ には IPA を含む %@ リリースがもうありません。",
-  "stable": "安定版"
+  "stable": "安定版",
+  "Unavailable": "利用不可",
+  "%@ of %@ available": "%2$@ 台中 %1$@ 台が利用可能",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "利用可能とはサーバーが応答することです。Apple がその身元を拒否する場合もあります。"
 }

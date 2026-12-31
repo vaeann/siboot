@@ -659,6 +659,10 @@ def action(app, r, web):
         if a == "package_add":
             return {"ok": True, "message": app.add_package(
                 _s(r, "name"), "link" if _s(r, "kind") == "link" else "repo", _s(r, "address"))}
+        if a == "package_edit":
+            return {"ok": True, "message": app.edit_package(
+                _s(r, "build"), _s(r, "name"),
+                "link" if _s(r, "kind") == "link" else "repo", _s(r, "address"))}
         if a == "package_remove":
             app.remove_package(_s(r, "build"))
             return ok
@@ -674,6 +678,9 @@ def action(app, r, web):
             return ok
         if a == "load_versions":
             app.load_versions()
+            return ok
+        if a == "load_latest":
+            app.load_latest()
             return ok
         if a == "install":
             app.start_install()
@@ -884,6 +891,9 @@ def action(app, r, web):
             return ok
         if a == "anisette_client":
             return {"ok": True, "message": app.set_anisette_client(_dict(r, "fields"))}
+        if a == "anisette_probe":
+            app.probe_anisette(r.get("force") is True)
+            return ok
         if a == "anisette_server_info":
             return dict(app.anisette_server_info(), ok=True)
         if a == "anisette_import":

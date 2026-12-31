@@ -450,6 +450,67 @@ def add_package(name, kind, address):
     return package(entry["key"])
 
 
+def _stem_of(name, key):
+    return "%s-%s" % (re.sub(r"[^\w+.-]+", "-", name).strip("-") or "Package", key[-6:])
+
+
+def _kept_of(key):
+    return [(p, k) for p, k in all_kept() if k.get("build") == key]
+
+
+def edit_package(key, name, kind, address):
+    """A package of the user's, edited in place: same key and place in
+    the list, checked again where it now comes from. Renaming carries
+    its kept downloads along; pointing it somewhere else drops them
+    and its icon, so the old package is never installed in its place."""
+    saved = _saved_packages()
+    old = next((e for e in saved["custom"] if e["key"] == key), None)
+    if old is None:
+        raise CatalogError("That package isn't one you added.")
+    entry = dict(check_package(name, kind, address), key=key)
+    taken = {p["name"].lower() for p in packages() if p["key"] != key}
+    if entry["name"].lower() in taken:
+        raise CatalogError("There's already a package called %s." % entry["name"])
+    for e in saved["custom"]:
+        if e["key"] == key:
+            continue
+        if (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or \
+                (entry["kind"] == "link" and e["url"] == entry["url"]):
+            raise CatalogError("You've already added that one as %s." % e["name"])
+    source_changed = (old["kind"], old["repo"], old["url"]) != (entry["kind"], entry["repo"], entry["url"])
+    kept = _kept_of(key)
+    saved["custom"] = [entry if e["key"] == key else e for e in saved["custom"]]
+    _write_packages(saved)
+    if source_changed:
+        for path, _ in kept:
+            for p in (path, _info_path(path)):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        try:
+            os.remove(package_icon_path(key))
+        except OSError:
+            pass
+    elif entry["name"] != old["name"]:
+        old_stem, new_stem = _stem_of(old["name"], key), _stem_of(entry["name"], key)
+        for path, info in kept:
+            base = os.path.basename(path)
+            if not base.startswith(old_stem):
+                continue
+            moved = os.path.join(downloads_dir(), new_stem + base[len(old_stem):])
+            if os.path.exists(moved):
+                continue
+            try:
+                os.rename(path, moved)
+                os.rename(_info_path(path), _info_path(moved))
+                info = dict(info, name=entry["name"])
+                state.write_private(_info_path(moved), json.dumps(info))
+            except OSError:
+                pass
+    return package(key)
+
+
 def minimum_ios(build):
     """The oldest iOS it runs on, when newer than siboot needs: Madeira's JIT
     helper needs iOS 26."""
@@ -510,7 +571,7 @@ def kept_path(build, channel, picked=None):
     if stem is None:
         # A package of the user's: its name and the end of its key, so
         # two packages never keep over each other's file.
-        stem = "%s-%s" % (re.sub(r"[^\w+.-]+", "-", name_of(build)).strip("-") or "Package", build[-6:])
+        stem = _stem_of(name_of(build), build)
     if picked:
         name = "%s%s (%s).ipa" % (stem, suffix, picked.replace("/", "-").replace(" ", "-"))
     else:

@@ -206,6 +206,10 @@ a { color: var(--accent); text-decoration: none; }
 .section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
                   padding: 0; width: 100%; text-align: left; }
 .section-toggle .said { margin: 0 8px; flex: none; }
+/* Version choice, folded: the current channel and its version on the
+   right (Ann, option C); a long one gives way before the title does. */
+.section-toggle .said.version { flex: 0 1 auto; min-width: 0; max-width: 45%;
+                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Settings' entries (Ann's grouped layout): the section title as it was,
    icon and name, with what's current and the chevron at the end. */
 .entry-head { gap: 8px; min-height: 44px; }
@@ -308,6 +312,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -10px -8px 0; border: 0; background: none;
             color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab; }
 .pkg-drag .icon { width: 22px; height: 22px; }
+.pkg-edit { flex: none; width: 44px; height: 44px; margin: -8px 0; border: 0; background: none;
+            color: var(--accent); display: grid; place-items: center; padding: 0; }
+.pkg-edit .icon { width: 20px; height: 20px; }
+.pkg-edit:active { opacity: .55; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2; }
 .row.pkg.locked { color: var(--secondary); }
 .pkg-form { display: flex; flex-direction: column; gap: 10px; }
@@ -389,6 +397,13 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
 .row.choice.on { background: rgb(var(--tint) / .09); }
+/* Settings › Anisette server unfolded: whether each server answers, on its
+   own row (Ann) -- a dot and how long it took, red when it didn't. */
+.ani-status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+              color: var(--secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ani-status.ok { color: var(--positive); } .ani-status.slow { color: var(--warning); }
+.ani-status.bad { color: var(--negative); }
+.ani-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
 .row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
 .row.check-device:disabled { opacity: .45; }
@@ -1758,7 +1773,7 @@ let quit = false;      // quit from this page
 const ui = {
   route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, homeHelp: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
-  caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
+  caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
   search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
   custom: null, open: {}, tweak: null, pair: null, checking: false, checkDone: false, hotspotTurning: false, acctList: false, acctShown: null, noteDismissed: null, expiryDismissed: 0,
@@ -1767,7 +1782,7 @@ const ui = {
   // Tools › Side by Side: its app picker, the address typed, what it knows of the network
   side: {picker: false, ip: null, net: {}},
   // Install › Edit install packages: the add form as typed
-  pkg: {open: false, kind: 'repo', name: '', address: '', saving: false},
+  pkg: {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false},
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
@@ -2123,6 +2138,7 @@ function choose(build, channel) {
   S.choice = {build, channel, version: null};
   ui.picker = false;
   ui.versionsAsked = null;
+  ui.latestAsked = null;
   render();
   act('choose', {build, channel});
 }
@@ -2343,7 +2359,7 @@ const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSi
 /** What changed since the last poll that the page reacts to on its own. */
 function track(old, next) {
   if (!old) return;
-  if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
+  if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = ui.latestAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
@@ -2528,7 +2544,7 @@ function render() {
     fill('app', J([S.choice, S.builds, S.custom, S.customized, S.customizable, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), ui.keptOpen, S.downloads]), appCard);
     fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing, ui.noteDismissed, (S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup, signedWith()]), surface);
-    fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.builds, S.run.running]), advanced);
+    fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.latest, ui.latestAsked, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'By FrizzleM · siboot V maintained by vaeann'));
   } else if (r === 'install/customize') {
     loadCustom();
@@ -2723,7 +2739,8 @@ function appPicker(builds, now, at, open, pick, off, edit) {
 
 /** Install › Edit install packages: hide or delete with the minus,
  *  drag by the handle to reorder, restore what's hidden, add one's own
- *  from a GitHub repository or an IPA link. */
+ *  from a GitHub repository or an IPA link, and edit one's own with
+ *  the pencil (same form, checked again on save). */
 function packagesBody() {
   const off = busy();
   const source = b => b.builtin ? '' : b.kind === 'repo' ? b.repo : b.url;
@@ -2770,28 +2787,38 @@ function packagesBody() {
           h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
             !b.builtin && h('span', {class: 'badge'}, 'Custom')),
           source(b) && h('div', {class: 'meta ellipsis'}, raw(source(b)))),
+        !b.builtin && h('button', {class: 'pkg-edit', type: 'button', disabled: off,
+            'aria-label': tr('Edit') + ' ' + b.name,
+            onclick: () => { ui.pkg = {open: true, editing: b.key, kind: b.kind, name: b.name,
+                                       address: source(b), saving: false}; render(); }},
+          icon('pencil')),
         drag(b));
   const add = ui.pkg;
   const save = async () => {
     if (add.saving) return;
     if (!add.address.trim()) return toast('Type an address first.', true);
     add.saving = true; render();
-    const j = await act('package_add', {name: add.name, kind: add.kind, address: add.address});
+    const editing = add.editing;
+    const j = await act(editing ? 'package_edit' : 'package_add',
+                        {build: editing, name: add.name, kind: add.kind, address: add.address});
     add.saving = false;
     if (j && j.ok) {
-      ui.pkg = {open: false, kind: 'repo', name: '', address: '', saving: false};
+      ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
       toast(j.message);
-      go('install');
+      if (!editing) go('install');
     }
     render();
   };
   return [
     card(sectionTitle('install', 'Install packages'),
-      meta('Built-in packages can be hidden and restored later. Packages you add can be deleted.'),
+      meta('Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.'),
       h('div', {class: 'rows'}, S.builds.map(row)),
-      !add.open && secondary('Add install package', () => { add.open = true; render(); },
+      !add.open && secondary('Add install package', () => {
+                               ui.pkg = {open: true, editing: null, kind: 'repo', name: '',
+                                         address: '', saving: false}; render(); },
                              {icon: 'plus', disabled: off})),
-    add.open && card(sectionTitle('plus', 'Add install package'),
+    add.open && card(sectionTitle(add.editing ? 'pencil' : 'plus',
+                                  add.editing ? 'Edit install package' : 'Add install package'),
       h('div', {class: 'pkg-form'},
         segment('Source', [['repo', 'GitHub repository'], ['link', 'IPA link']], add.kind,
                 kind => { add.kind = kind; render(); }, off || add.saving),
@@ -2806,8 +2833,11 @@ function packagesBody() {
           ? 'The latest stable release is used, and the nightly too when the repository has one.'
           : 'That one package, as it is. It does not update by itself.'),
         h('div', {class: 'btns halves'},
-          secondary('Cancel', () => { add.open = false; render(); }, {disabled: add.saving}),
-          primary(add.saving ? 'Checking…' : 'Add', save, {disabled: off || add.saving})))),
+          secondary('Cancel', () => { ui.pkg = {open: false, editing: null, kind: 'repo',
+                                                name: '', address: '', saving: false}; render(); },
+                    {disabled: add.saving}),
+          primary(add.saving ? 'Checking…' : add.editing ? 'Save' : 'Add', save,
+                  {disabled: off || add.saving})))),
     (S.hidden_builds || []).length > 0 && card(sectionTitle('eye', 'Hidden'),
       h('div', {class: 'rows'}, S.hidden_builds.map(b =>
         h('div', {class: 'row pkg', 'data-k': b.key},
@@ -3108,14 +3138,25 @@ function advanced() {
   const b = buildOf(S.choice.build);
   if (b.key === 'custom') return null;
   const open = ui.advanced;
+  const key = b.key + '|' + S.choice.channel;
+  // Ann, option C: only the current channel on the right -- a version
+  // picked by hand as it is, else the newest on that channel, read
+  // while folded; reading shows as loading, unreadable shows nothing.
+  const pickedVersion = S.choice.version;
+  const latest = S.latest && S.latest.key === key ? S.latest.version : undefined;
+  if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
+  const shown = pickedVersion ? pickedVersion.version : latest;
+  const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';
+  const said = shown ? (shown === 'nightly' ? label : raw(tr(label) + ' ' + shown))
+    : !pickedVersion && latest === undefined ? 'Loading versions' : '';
   const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
     ui.advanced = !open;
     if (ui.advanced) loadVersions();
     render();
   }}, sectionTitle('sliders', 'Version choice'),
+      said && h('span', {class: 'meta said version'}, said),
       icon('chevron', 'chev muted' + (open ? ' open' : '')));
   if (!open) return card(head);
-  const key = b.key + '|' + S.choice.channel;
   const v = S.versions && S.versions.key === key ? S.versions : null;
   if (!v) setTimeout(loadVersions);
   const picked = S.choice.version;
@@ -3135,6 +3176,15 @@ function advanced() {
     v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
     v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
   return card(head, channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running), body);
+}
+
+/** Asks for the newest version on the picked channel, once each time the pick changes. */
+function loadLatest() {
+  if (!S) return;
+  const key = S.choice.build + '|' + S.choice.channel;
+  if ((S.latest && S.latest.key === key) || ui.latestAsked === key) return;
+  ui.latestAsked = key;
+  act('load_latest', null, true);
 }
 
 /** Asks for the releases of what's picked, once each time the pick changes. */
@@ -4659,7 +4709,7 @@ function settingsPage() {
   // though nothing in S changed (Ann: they stayed the other scheme's
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
-    S.settings, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
+    S.settings, S.anisette_probe, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
     taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
     wg && wg.error]};
 }
@@ -5048,8 +5098,34 @@ function homeHelp() {
 
 function settingsBody() {
   const a = S.account, d = S.device;
-  const radio = (label, on, pick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
-    h('span', {class: 'grow'}, label), on && icon('check', 'accent'));
+  const radio = (label, on, pick, status) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
+    h('span', {class: 'grow' + (status ? ' ani-name' : '')}, label), status, on && icon('check', 'accent'));
+  // Unfolded, each anisette server says whether it answers (Ann): asked
+  // once on unfolding, and not again for five minutes -- siboot keeps
+  // that answer, this only keeps the page from asking on every redraw.
+  // Generated on this iPhone: nothing is asked and nothing is shown.
+  const aniLocal = !!S.settings.anisette_local, aniProbe = S.anisette_probe;
+  const aniServers = S.anisette_servers.concat(
+    S.anisette && !S.anisette_servers.includes(S.anisette) ? [S.anisette] : []);
+  const aniKey = aniServers.join(' ');
+  const askAni = () => { ui.aniProbeAsked = {key: aniKey, at: Date.now()}; act('anisette_probe', null, true); };
+  // First unfolding, a custom server just added, or local generation
+  // just turned off: ask. Sitting unfolded doesn't ask again -- the
+  // five minutes run from one unfolding to the next (the toggle below).
+  if (ui.aniOpen && !aniLocal && (!ui.aniProbeAsked || ui.aniProbeAsked.key !== aniKey)) askAni();
+  const aniStatus = url => {
+    if (aniLocal) return null;
+    const ms = aniProbe && url in aniProbe.results ? aniProbe.results[url] : undefined;
+    if (ms === undefined) return h('span', {class: 'ani-status'}, 'Checking…');
+    if (ms === null) return h('span', {class: 'ani-status bad'}, 'Unavailable');
+    return h('span', {class: 'ani-status ' + (ms >= 1000 ? 'slow' : 'ok')},
+      h('span', {class: 'dot'}), raw(ms + ' ms'));
+  };
+  const aniDone = aniProbe && aniServers.every(u => u in aniProbe.results);
+  const aniSummary = !aniLocal && aniDone
+    ? h('span', {class: 'ani-status'},
+        aniServers.filter(u => aniProbe.results[u] !== null).length + ' of ' + aniServers.length + ' available')
+    : null;
   const custom = S.anisette && !S.anisette_servers.includes(S.anisette);
   const useAnisette = () => {
     const url = ui.anisetteUrl.trim();
@@ -5099,15 +5175,24 @@ function settingsBody() {
     accountCard(),
     card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
         : S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
-        () => { ui.aniOpen = !ui.aniOpen; render(); }),
+        () => { ui.aniOpen = !ui.aniOpen;
+          if (ui.aniOpen && !aniLocal && (!ui.aniProbeAsked || ui.aniProbeAsked.key !== aniKey
+              || Date.now() - ui.aniProbeAsked.at >= 300000)) askAni();
+          render(); }),
       ui.aniOpen && [switchNoteRow('Generate anisette on this iPhone',
           'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.', 'anisette_local'),
         meta(S.settings.anisette_local ? 'Auto rotate is off while this is on.'
           : 'Auto rotate tries each server in turn.'),
-        h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }),
+        h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }, aniSummary),
           S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u,
-            () => { ui.aniOpen = false; act('anisette', {url: u}); })),
-          custom && radio(hostOf(S.anisette), true, () => { ui.aniOpen = false; render(); })),
+            () => { ui.aniOpen = false; act('anisette', {url: u}); }, aniStatus(u))),
+          custom && radio(hostOf(S.anisette), true, () => { ui.aniOpen = false; render(); }, aniStatus(S.anisette))),
+        !aniLocal && meta('Available means the server answers. Apple may still refuse the identity it makes.'),
+        !aniLocal && h('div', {class: 'btns'},
+          secondary('Check again', () => {
+            ui.aniProbeAsked = {key: aniKey, at: Date.now()};
+            act('anisette_probe', {force: true}, true);
+          }, {small: true, disabled: !!(aniProbe && aniProbe.checking)})),
         h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: 'Custom server URL', value: ui.anisetteUrl,
           inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
           secondary('Use', useAnisette)),

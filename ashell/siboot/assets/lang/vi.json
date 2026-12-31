@@ -1700,9 +1700,11 @@
   "Sideload on this device": "Sideload trên thiết bị này",
   "Install and refresh apps directly": "Cài đặt và gia hạn ứng dụng trực tiếp",
   "Edit install packages": "Chỉnh sửa gói cài đặt",
+  "Edit": "Sửa",
+  "Edit install package": "Sửa gói cài đặt",
   "Install packages": "Gói cài đặt",
   "Add install package": "Thêm gói cài đặt",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "Gói tích hợp có thể ẩn và khôi phục sau. Gói bạn thêm có thể xóa.",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "Gói tích hợp có thể ẩn và khôi phục sau. Gói bạn thêm có thể sửa hoặc xóa.",
   "It leaves the install list. Its downloaded package stays in Downloads.": "Nó sẽ rời khỏi danh sách cài đặt. Gói đã tải vẫn ở mục Đã tải xuống.",
   "Drag to reorder": "Kéo để sắp xếp lại",
   "GitHub repository": "Kho GitHub",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "Bạn đã thêm nó với tên %@.",
   "That list isn't the install packages any more.": "Danh sách đó không còn là danh sách gói cài đặt nữa.",
   "%@ has no %@ release with an IPA in it any more.": "%@ không còn bản phát hành %@ chứa IPA nữa.",
-  "stable": "ổn định"
+  "stable": "ổn định",
+  "Unavailable": "Không khả dụng",
+  "%@ of %@ available": "%@/%@ khả dụng",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Khả dụng nghĩa là máy chủ có phản hồi. Apple vẫn có thể từ chối danh tính nó tạo."
 }

@@ -1700,9 +1700,11 @@
   "Sideload on this device": "Bu aygıtta yan yükleme",
   "Install and refresh apps directly": "Uygulamaları doğrudan yükleyip yenileyin",
   "Edit install packages": "Kurulum paketlerini düzenle",
+  "Edit": "Düzenle",
+  "Edit install package": "Kurulum paketini düzenle",
   "Install packages": "Kurulum paketleri",
   "Add install package": "Kurulum paketi ekle",
-  "Built-in packages can be hidden and restored later. Packages you add can be deleted.": "Yerleşik paketler gizlenip sonra geri getirilebilir. Eklediğiniz paketler silinebilir.",
+  "Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.": "Yerleşik paketler gizlenip sonra geri getirilebilir. Eklediğiniz paketler düzenlenebilir veya silinebilir.",
   "It leaves the install list. Its downloaded package stays in Downloads.": "Kurulum listesinden çıkar. İndirilen paketi İndirilenler’de kalır.",
   "Drag to reorder": "Sıralamak için sürükle",
   "GitHub repository": "GitHub deposu",
@@ -1726,5 +1728,8 @@
   "You've already added that one as %@.": "Bunu zaten %@ olarak eklediniz.",
   "That list isn't the install packages any more.": "Bu liste artık kurulum paketleri listesi değil.",
   "%@ has no %@ release with an IPA in it any more.": "%@ artık IPA içeren %@ sürümüne sahip değil.",
-  "stable": "kararlı"
+  "stable": "kararlı",
+  "Unavailable": "Kullanılamıyor",
+  "%@ of %@ available": "%2$@ sunucudan %1$@ tanesi kullanılabilir",
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Kullanılabilir, sunucunun yanıt verdiği anlamına gelir. Apple, oluşturduğu kimliği yine de reddedebilir."
 }

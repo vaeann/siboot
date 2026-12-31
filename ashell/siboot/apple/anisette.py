@@ -240,12 +240,12 @@ def claim_info(claim, advertised):
     return info
 
 
-def advertised(client, server):
+def advertised(client, server, timeout=30):
     """What `server` advertises (/v3/client_info). Servers on Apple's Android
     library are refused: Apple turns down their token (-80046)."""
     reached = False
     try:
-        r = client.get(server + "/v3/client_info", timeout=30)
+        r = client.get(server + "/v3/client_info", timeout=timeout)
         reached = True
         if not r.ok:
             raise http.HttpError("HTTP %d" % r.status)
@@ -258,6 +258,23 @@ def advertised(client, server):
     if android_adi(info) or not info["client_info"].strip():
         raise AnisetteError("%s runs Apple's Android ADI library, which Apple refuses (-80046)" % server)
     return info
+
+
+# Settings › Anisette server, unfolded (Ann): each server is asked what it
+# advertises, in parallel, and the row shows how long it took -- or that it
+# didn't answer. Nothing is provisioned and Apple isn't asked, so "answers"
+# is all it says: Apple may still refuse the identity it would make.
+PROBE_TIMEOUT = 5
+
+
+def probe(server):
+    """Milliseconds `server` took to answer /v3/client_info, or None."""
+    started = time.monotonic()
+    try:
+        advertised(http.Client(timeout=PROBE_TIMEOUT, fresh=True), server, timeout=PROBE_TIMEOUT)
+    except AnisetteError:
+        return None
+    return max(1, round((time.monotonic() - started) * 1000))
 
 
 def extra_headers(config):

@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import helpers  # noqa: E402
 from helpers import identity, macho, make_ipa, scratch  # noqa: E402
 from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, mobiledata, sources, state, web  # noqa: E402
-from siboot.apple import gsa, portal  # noqa: E402
+from siboot.apple import anisette, gsa, portal  # noqa: E402
 from siboot.device import jit, services  # noqa: E402
 from siboot.pairing import identity as pairing_identity, netinfo  # noqa: E402
 from siboot.sign import bundle, p12  # noqa: E402
@@ -912,6 +912,94 @@ class Page(unittest.TestCase):
         self.assertIn("secondary('Check for updates', () => act('update'), {disabled: busy()}),\n"
                       "        secondary('Add to Home Screen'", page)
         self.assertIn("secondary('Quit siboot V', quitPopup", page)
+
+    def test_version_choice_shows_the_current_channel_version(self):
+        # Ann, option C: folded, Version choice says only the current
+        # channel and its version on the right -- the newest by default,
+        # read while folded; unreadable shows nothing, and a version
+        # picked by hand is shown as it is without reading.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';", page)
+        self.assertIn("said && h('span', {class: 'meta said version'}, said)", page)
+        self.assertIn("act('load_latest', null, true)", page)
+        app = self.app
+        try:
+            app.choose_build(catalog.SIDESTORE, catalog.STABLE)
+            with unittest.mock.patch.object(
+                    catalog, "latest",
+                    return_value=catalog.Release("3.8.16", "https://example.test/x.ipa", "v3.8.16")) as latest:
+                app.load_latest()
+                for _ in range(100):
+                    if app.snapshot()["latest"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(app.snapshot()["latest"],
+                                 {"key": "sidestore|stable", "version": "3.8.16"})
+                app.load_latest()       # already read: not asked again
+                self.assertEqual(latest.call_count, 1)
+            app.choose_build(catalog.SIDESTORE, catalog.NIGHTLY)
+            self.assertIsNone(app.snapshot()["latest"])
+            with unittest.mock.patch.object(catalog, "latest",
+                                            side_effect=catalog.CatalogError("no")):
+                app.load_latest()
+                for _ in range(100):
+                    if app.snapshot()["latest"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(app.snapshot()["latest"],
+                                 {"key": "sidestore|nightly", "version": None})
+            with app.lock:
+                app.i["choice"]["version"] = catalog.Release("3.8.15", "https://example.test/y.ipa", "v3.8.15")
+                app.i["latest"] = None
+            with unittest.mock.patch.object(catalog, "latest") as latest:
+                app.load_latest()
+                latest.assert_not_called()
+        finally:
+            app.choose_build(catalog.SIDEINSTALLER, catalog.STABLE)
+
+    def test_anisette_servers_are_probed_on_unfolding(self):
+        # Ann: unfolding Settings › Anisette server asks each server
+        # whether it answers, in parallel, on its own row; unfolding
+        # again within five minutes doesn't ask again, "Check again"
+        # does, and generated-on-this-iPhone asks nothing.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("act('anisette_probe', null, true)", page)
+        self.assertIn("Date.now() - ui.aniProbeAsked.at >= 300000", page)
+        self.assertIn("act('anisette_probe', {force: true}, true)", page)
+        self.assertIn("ms >= 1000 ? 'slow' : 'ok'", page)
+        app = self.app
+        answers = {anisette.SERVERS[0]: 320, anisette.SERVERS[1]: None}
+        try:
+            with unittest.mock.patch.object(anisette, "local_enabled", return_value=False), \
+                    unittest.mock.patch.object(anisette, "chosen", return_value=None), \
+                    unittest.mock.patch.object(anisette, "probe",
+                                               side_effect=lambda u: answers.get(u, 900)) as probe:
+                app.probe_anisette()
+                for _ in range(200):
+                    shown = app.snapshot()["anisette_probe"]
+                    if shown and not shown["checking"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(len(shown["results"]), len(anisette.SERVERS))
+                self.assertEqual(shown["results"][anisette.SERVERS[0]], 320)
+                self.assertIsNone(shown["results"][anisette.SERVERS[1]])
+                app.probe_anisette()    # unfolded again: five minutes not up
+                self.assertEqual(probe.call_count, len(anisette.SERVERS))
+                app.probe_anisette(force=True)
+                for _ in range(200):
+                    if not app.snapshot()["anisette_probe"]["checking"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(probe.call_count, 2 * len(anisette.SERVERS))
+            with unittest.mock.patch.object(anisette, "local_enabled", return_value=True), \
+                    unittest.mock.patch.object(anisette, "probe") as probe:
+                app.probe_anisette(force=True)
+                probe.assert_not_called()
+        finally:
+            with app.lock:
+                app.i["anisette_probe"] = None
 
     def test_requirement_card_buttons_are_centred(self):
         # Ann: the requirement cards centre their buttons across the
