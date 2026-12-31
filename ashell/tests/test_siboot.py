@@ -2281,6 +2281,38 @@ class Page(unittest.TestCase):
         self.assertTrue(link.startswith("sidestore://certificate?callback_template=http%3A%2F%2F127.0.0.1%3A"))
         self.assertIn("%24%28BASE64_CERT%29", link)
 
+    def test_dragging_a_package_row_follows_the_finger(self):
+        # Ann: a long press on the edit-packages list only highlighted
+        # the text and the row wouldn't move. The row now follows the
+        # finger (translateY), selection and the callout are refused,
+        # the listeners sit on the window so moving the row in the DOM
+        # can't drop the drag, holding the row lifts it too, and the
+        # list isn't redrawn under the finger.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn(".row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }", page)
+        self.assertIn("row.style.transform = `translateY(${dy}px)`;", page)
+        self.assertIn("window.addEventListener('pointermove', move);", page)
+        self.assertNotIn("setPointerCapture(e.pointerId);\n        row.classList.add('dragging');", page)
+        self.assertIn("onpointerdown: hold, oncontextmenu: e => e.preventDefault()", page)
+        self.assertIn("if (!ui.pkgDragging) fill('body'", page)
+        self.assertIn("if (after.join() !== before.join()) act('package_order', {builds: after});", page)
+
+    def test_edit_packages_is_the_native_navigation_layout(self):
+        # Ann, option A: Edit/Done top right as in iOS's own lists; at
+        # rest no minus, drag handle, pencil or address subtitle crowds
+        # the name, and one's own row opens its form whole-row.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("ui.pkgEditing ? 'Done' : 'Edit'", page)
+        self.assertIn("class: 'page-title pkg-title'}, 'Install packages'", page)
+        self.assertIn("if (ui.pkgEditing)", page)
+        self.assertIn("onclick: () => openForm(b)", page)
+        self.assertIn("secondary('Add',", page)
+        self.assertNotIn("pkg-edit", page)
+        self.assertNotIn("Built-in packages can be hidden and restored later.", page)
+        self.assertNotIn("source(b) && h('div', {class: 'meta ellipsis'}", page)
+
 
 # ---------------------------------------------------------------- the install run
 

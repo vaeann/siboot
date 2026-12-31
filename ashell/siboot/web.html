@@ -302,7 +302,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu button.edit-row { color: var(--accent); font-weight: 600; }
 .menu button .badge { margin-left: 0; }
 /* Install › Edit install packages (Ann): a red minus disc, the package,
-   and a drag handle, as iOS lists edit; Custom .ipa stays locked last. */
+   and a drag handle, as iOS lists edit; Custom .ipa stays locked last.
+   A row being held or dragged must not turn into selected text or a
+   callout -- that was the long press that highlighted and wouldn't move. */
+.row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px 0 -8px -10px; border: 0; background: none;
              display: grid; place-items: center; padding: 0; }
 .pkg-minus .disc { width: 24px; height: 24px; border-radius: 50%; background: var(--negative); color: #fff;
@@ -310,13 +313,25 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pkg-minus .icon { width: 16px; height: 16px; stroke-width: 2.4; }
 .pkg-minus:active .disc { transform: scale(.92); }
 .pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -10px -8px 0; border: 0; background: none;
-            color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab; }
+            color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab;
+            -webkit-touch-callout: none; }
 .pkg-drag .icon { width: 22px; height: 22px; }
-.pkg-edit { flex: none; width: 44px; height: 44px; margin: -8px 0; border: 0; background: none;
-            color: var(--accent); display: grid; place-items: center; padding: 0; }
-.pkg-edit .icon { width: 20px; height: 20px; }
-.pkg-edit:active { opacity: .55; }
-.row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2; }
+/* Ann, option A (native navigation): Edit/Done sits top right as in
+   iOS's own lists; at rest a row is just its icon and name, one's own
+   carrying a chevron and opening its form whole-row. */
+.pkg-mode { background: none; border: 0; color: var(--accent); font-size: 17px;
+            padding: 6px 0 6px 8px; min-height: 40px; }
+.pkg-mode:active { opacity: .55; }
+.pkg-mode:disabled { opacity: .4; }
+.page-title.pkg-title { text-align: left; }
+button.row.pkg { cursor: pointer; }
+button.row.pkg:active:not(:disabled) { background: var(--control); }
+.row.pkg .chev { flex: none; color: var(--muted); }
+.pkg-add { justify-content: flex-start; color: var(--accent); font-weight: 500; }
+.pkg-hidden-label { color: var(--secondary); font-size: 13px; font-weight: 600;
+                    padding: 0 4px; }
+.row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
+                    will-change: transform; cursor: grabbing; }
 .row.pkg.locked { color: var(--secondary); }
 .pkg-form { display: flex; flex-direction: column; gap: 10px; }
 
@@ -1783,6 +1798,8 @@ const ui = {
   side: {picker: false, ip: null, net: {}},
   // Install › Edit install packages: the add form as typed
   pkg: {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false},
+  pkgDragging: false,   // a package row is under the finger: render() leaves the list alone
+  pkgEditing: false,    // the list is in its Edit state: minus and drag handle show
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
@@ -2554,9 +2571,17 @@ function render() {
     fill('body', J([c.of, c.n, ui.open, ui.tweak, ui.importing, S.run.running, taskFor('customize'), S.account.team, signedWith(),
                     busy()]), customizeBody);
   } else if (r === 'install/packages') {
-    fill('top', 'back', () => topBar('Install', 'install'));
-    fill('header', 'header', () => h('h1', {class: 'page-title'}, 'Edit install packages'));
-    fill('body', J([S.builds, S.hidden_builds, ui.pkg, busy()]), packagesBody);
+    fill('top', 'back' + ui.pkgEditing + busy(), () => h('div', {class: 'topbar'},
+      h('button', {class: 'back', type: 'button',
+                   onclick: () => { ui.pkgEditing = false; go('install'); }},
+        icon('back'), 'Install'),
+      h('button', {class: 'pkg-mode', type: 'button', disabled: busy(),
+                   onclick: () => { ui.pkgEditing = !ui.pkgEditing; render(); }},
+        ui.pkgEditing ? 'Done' : 'Edit')));
+    fill('header', 'header', () => h('h1', {class: 'page-title pkg-title'}, 'Install packages'));
+    // While a row is being dragged the list stays as the finger has it:
+    // a patch would put the rows back and strip the lift mid-drag.
+    if (!ui.pkgDragging) fill('body', J([S.builds, S.hidden_builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -2733,14 +2758,15 @@ function appPicker(builds, now, at, open, pick, off, edit) {
       h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', null, buildName(x)),
       !x.builtin && h('span', {class: 'badge'}, 'Custom'), x.key === now.key && icon('check', 'tick'))),
       edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
-        onclick: () => { at[open] = false; go('install/packages'); }},
+        onclick: () => { at[open] = false; ui.pkgEditing = false; go('install/packages'); }},
         icon('sliders', 'accent'), h('span', null, 'Edit install packages')))];
 }
 
-/** Install › Edit install packages: hide or delete with the minus,
- *  drag by the handle to reorder, restore what's hidden, add one's own
- *  from a GitHub repository or an IPA link, and edit one's own with
- *  the pencil (same form, checked again on save). */
+/** Install › Edit install packages, as iOS lists do it (Ann, option
+ *  A): at rest just icon and name -- one's own opens its form when the
+ *  whole row is tapped -- and Edit (top right) brings out the minus
+ *  (hide a built-in, delete one's own) and the drag handle. Add one's
+ *  own from a GitHub repository or an IPA link; restore what's hidden. */
 function packagesBody() {
   const off = busy();
   const source = b => b.builtin ? '' : b.kind === 'repo' ? b.repo : b.url;
@@ -2751,48 +2777,121 @@ function packagesBody() {
             message: 'It leaves the install list. Its downloaded package stays in Downloads.',
             onok: () => act('package_remove', {build: b.key})})},
     h('span', {class: 'disc'}, icon('minus')));
+  /* Dragging a row to reorder (Ann: a long press only highlighted the
+   * text and the row wouldn't move). The row follows the finger, so it
+   * moves at once instead of sitting still until the finger crosses the
+   * next row; the other rows swap past it as its leading edge passes
+   * their centres (its centre alone could never pass a shorter row's
+   * centre at the top of the list, so a tall row could not go first).
+   * The move/up listeners sit on the window, not the handle: moving the
+   * row in the DOM can drop pointer capture in WebKit, which ended the
+   * old drag. The handle drags at once, as iOS lists edit; holding the
+   * row itself lifts it too. Letting go saves only a changed order; the
+   * system taking the gesture (pointercancel) puts the rows back. */
+  const startDrag = (row, pointerId, startY) => {
+    const box = row.parentElement;
+    const rows = () => [...box.querySelectorAll('[data-pkg]')];
+    const keys = () => rows().map(x => x.dataset.pkg).filter(k => k !== 'custom');
+    const before = keys();
+    const locked = rows().find(x => x.dataset.pkg === 'custom') || null;
+    const height = row.getBoundingClientRect().height;
+    const origin = row.getBoundingClientRect().top;
+    let dy = 0;
+    const sel = getSelection();
+    if (sel) sel.removeAllRanges();
+    ui.pkgDragging = true;
+    row.classList.add('dragging');
+    const noScroll = ev => ev.preventDefault();
+    document.addEventListener('touchmove', noScroll, {passive: false});
+    const move = ev => {
+      if (ev.pointerId !== pointerId) return;
+      ev.preventDefault();
+      const all = rows().filter(x => x.dataset.pkg !== 'custom');
+      const layout = x => { const r = x.getBoundingClientRect();
+                            return x === row ? [r.top - dy, r.bottom - dy] : [r.top, r.bottom]; };
+      const top = Math.min(...all.map(x => layout(x)[0]));
+      const bottom = Math.max(...all.map(x => layout(x)[1]));
+      const want = Math.max(top, Math.min(bottom - height, origin + ev.clientY - startY));
+      const edge = want >= layout(row)[0] ? want + height : want;
+      const next = all.find(x => x !== row && edge < (layout(x)[0] + layout(x)[1]) / 2) || locked;
+      if (next !== row.nextSibling) box.insertBefore(row, next);
+      dy = want - layout(row)[0];
+      row.style.transform = `translateY(${dy}px)`;
+    };
+    const finish = save => ev => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      document.removeEventListener('touchmove', noScroll);
+      row.classList.remove('dragging');
+      row.style.transform = '';
+      ui.pkgDragging = false;
+      if (!save) {
+        const byKey = new Map(rows().map(x => [x.dataset.pkg, x]));
+        for (const k of before) box.insertBefore(byKey.get(k), locked);
+        return;
+      }
+      const after = keys();
+      if (after.join() !== before.join()) act('package_order', {builds: after});
+    };
+    const up = finish(true), cancel = finish(false);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+  };
   const drag = b => h('button', {class: 'pkg-drag', type: 'button', disabled: off,
       'aria-label': 'Drag to reorder',
+      oncontextmenu: e => e.preventDefault(),
       onpointerdown: e => {
-        const row = e.currentTarget.closest('[data-pkg]'), box = row.parentElement;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        row.classList.add('dragging');
-        const move = ev => {
-          const over = document.elementFromPoint(ev.clientX, ev.clientY);
-          const target = over && over.closest && over.closest('[data-pkg]');
-          if (!target || target === row || target.parentElement !== box || target.dataset.pkg === 'custom') return;
-          const r = target.getBoundingClientRect();
-          box.insertBefore(row, ev.clientY < r.top + r.height / 2 ? target : target.nextSibling);
-        };
-        const up = () => {
-          e.currentTarget.removeEventListener('pointermove', move);
-          e.currentTarget.removeEventListener('pointerup', up);
-          e.currentTarget.removeEventListener('pointercancel', up);
-          row.classList.remove('dragging');
-          const keys = [...box.querySelectorAll('[data-pkg]')].map(x => x.dataset.pkg)
-            .filter(k => k !== 'custom');
-          act('package_order', {builds: keys});
-        };
-        e.currentTarget.addEventListener('pointermove', move);
-        e.currentTarget.addEventListener('pointerup', up);
-        e.currentTarget.addEventListener('pointercancel', up);
+        if (e.button) return;
+        e.preventDefault();
+        const row = e.currentTarget.closest('[data-pkg]');
+        if (row) startDrag(row, e.pointerId, e.clientY);
       }}, icon('list'));
-  const row = b => b.key === 'custom'
-    ? h('div', {class: 'row pkg locked', 'data-k': b.key, 'data-pkg': b.key},
+  /* Holding the row itself (not its buttons) lifts it after a beat;
+   * moving first is a scroll, and the hold is given up. */
+  const hold = e => {
+    if (off || !ui.pkgEditing || e.button || e.target.closest('button')) return;
+    const row = e.currentTarget, pointerId = e.pointerId, x = e.clientX, y = e.clientY;
+    const timer = setTimeout(() => { done(); startDrag(row, pointerId, y); }, 300);
+    const move = ev => {
+      if (ev.pointerId === pointerId && Math.hypot(ev.clientX - x, ev.clientY - y) > 10) done();
+    };
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+  };
+  const openForm = b => { ui.pkg = {open: true, editing: b.key, kind: b.kind, name: b.name,
+                                     address: source(b), saving: false}; render(); };
+  const row = b => {
+    if (b.key === 'custom')
+      return h('div', {class: 'row pkg locked', 'data-k': b.key, 'data-pkg': b.key},
         h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-        h('div', {class: 'grow text'}, h('div', null, buildName(b))), icon('lock', 'muted'))
-    : h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, minus(b),
-        h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-        h('div', {class: 'grow text'},
-          h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
-            !b.builtin && h('span', {class: 'badge'}, 'Custom')),
-          source(b) && h('div', {class: 'meta ellipsis'}, raw(source(b)))),
-        !b.builtin && h('button', {class: 'pkg-edit', type: 'button', disabled: off,
-            'aria-label': tr('Edit') + ' ' + b.name,
-            onclick: () => { ui.pkg = {open: true, editing: b.key, kind: b.kind, name: b.name,
-                                       address: source(b), saving: false}; render(); }},
-          icon('pencil')),
-        drag(b));
+        h('div', {class: 'grow text'}, h('div', {class: 'ellipsis'}, buildName(b))),
+        icon('lock', 'muted'));
+    const kids = [h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+      h('div', {class: 'grow text'},
+        h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
+          !b.builtin && h('span', {class: 'badge'}, 'Custom')))];
+    if (ui.pkgEditing)
+      return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
+                       onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
+        minus(b), kids, drag(b));
+    if (!b.builtin)
+      return h('button', {class: 'row pkg', type: 'button', disabled: off,
+                          'data-k': b.key, 'data-pkg': b.key,
+                          'aria-label': tr('Edit') + ' ' + b.name,
+                          onclick: () => openForm(b)},
+        kids, icon('chevron', 'chev'));
+    return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, kids);
+  };
   const add = ui.pkg;
   const save = async () => {
     if (add.saving) return;
@@ -2810,13 +2909,12 @@ function packagesBody() {
     render();
   };
   return [
-    card(sectionTitle('install', 'Install packages'),
-      meta('Built-in packages can be hidden and restored later. Packages you add can be edited or deleted.'),
-      h('div', {class: 'rows'}, S.builds.map(row)),
-      !add.open && secondary('Add install package', () => {
+    card(h('div', {class: 'rows'}, S.builds.map(row)),
+      !add.open && secondary('Add', () => {
+                               ui.pkgEditing = false;
                                ui.pkg = {open: true, editing: null, kind: 'repo', name: '',
                                          address: '', saving: false}; render(); },
-                             {icon: 'plus', disabled: off})),
+                             {icon: 'plus', disabled: off, cls: 'pkg-add'})),
     add.open && card(sectionTitle(add.editing ? 'pencil' : 'plus',
                                   add.editing ? 'Edit install package' : 'Add install package'),
       h('div', {class: 'pkg-form'},
@@ -2838,13 +2936,14 @@ function packagesBody() {
                     {disabled: add.saving}),
           primary(add.saving ? 'Checking…' : add.editing ? 'Save' : 'Add', save,
                   {disabled: off || add.saving})))),
-    (S.hidden_builds || []).length > 0 && card(sectionTitle('eye', 'Hidden'),
+    (S.hidden_builds || []).length > 0 && card(
+      h('div', {class: 'pkg-hidden-label'}, 'Hidden'),
       h('div', {class: 'rows'}, S.hidden_builds.map(b =>
         h('div', {class: 'row pkg', 'data-k': b.key},
           h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-          h('div', {class: 'grow text'}, h('div', null, buildName(b))),
+          h('div', {class: 'grow text'}, h('div', {class: 'ellipsis'}, buildName(b))),
           secondary('Restore', () => act('package_restore', {build: b.key}),
-                    {small: true, disabled: off}))))),
+                    {small: true, disabled: off, cls: 'text'}))))),
   ];
 }
 /** One of a few, side by side: `options` are [value, label]. */
