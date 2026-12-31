@@ -299,7 +299,7 @@ def profile_facts(p):
 
 
 def steps_for(build):
-    name = catalog.SHORT[build]
+    name = catalog.short_of(build)
     titles = {"network": "Check the connection", "pair": "Get pairing file", "connect": "Open the device link",
               "signin": "Use your certificate" if owncert.chosen() else "Sign in to Apple ID",
               "download": "Use your imported IPA" if build == catalog.CUSTOM
@@ -464,16 +464,21 @@ class App:
 
     def snapshot(self):
         entries = install.installed()
-        downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.NAMES[k["build"]],
+        downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.name_of(k["build"]),
                       "build": k.get("build"), "channel": k.get("channel"), "origin": k.get("origin") or "",
                       "version": k.get("version"), "size": k.get("size")} for p, k in catalog.all_kept()]
         if self.awake is not None and not state.settings()["keepalive"]:
             self._let_sleep()           # the Background keep-alive switch going off stops a hold at once
         with self.lock:
             i = self.i
-            choice = i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE, "version": None}
-            builds = [{"key": b, "name": catalog.NAMES[b], "short": catalog.SHORT[b],
-                       "channels": catalog.channels(b, i["madeira_stable"] is True)} for b in catalog.ALL]
+            shown = catalog.visible_packages(i["madeira_stable"] is True)
+            choice = i["choice"]
+            if choice is None or choice["build"] not in [b["key"] for b in shown]:
+                first = shown[0]
+                choice = {"build": first["key"], "channel": first["channels"][0], "version": None}
+            builds = [dict(b, icon=catalog.package_icon(b["key"])) for b in shown]
+            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]))
+                             for b in catalog.hidden_packages(i["madeira_stable"] is True)]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
@@ -499,7 +504,8 @@ class App:
                 "version": VERSION, "channel": BRANCH, "beta_push": BETA_PUSH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
-                "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
+                "builds": builds, "hidden_builds": hidden_builds,
+                "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"], "error_popup": i["error_popup"],
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
@@ -1916,6 +1922,8 @@ class App:
     # ------------------------------------------------------------ Install
 
     def choose_build(self, build, channel):
+        if build not in [b["key"] for b in catalog.visible_packages()]:
+            build = catalog.visible_packages()[0]["key"]
         with self.lock:
             offered = catalog.channels(build, self.i["madeira_stable"] is True)
             channel = channel if channel in offered else offered[0]
@@ -1930,6 +1938,48 @@ class App:
                     self.i["madeira_stable"] = released
             threading.Thread(target=ask_github, daemon=True).start()
 
+    def _packages_changed(self):
+        """After the install list changed: a choice that's gone or hidden
+        falls back to the first one shown, and the steps say its name."""
+        shown = catalog.visible_packages()
+        with self.lock:
+            choice = self.i["choice"]
+            if choice is None or choice["build"] not in [b["key"] for b in shown]:
+                first = shown[0]
+                self.i["choice"] = {"build": first["key"], "channel": first["channels"][0], "version": None}
+            self.i["versions"] = None
+            if not self.i["run"]["running"]:
+                self.i["run"] = self._run(self.i["choice"]["build"])
+
+    def add_package(self, name, kind, address):
+        """Install › Edit install packages › Add: checked where it comes
+        from, added, and picked."""
+        try:
+            entry = catalog.add_package(name, kind, address)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        with self.lock:
+            self.i["choice"] = {"build": entry["key"], "channel": entry["channels"][0], "version": None}
+            self.i["versions"] = None
+            if not self.i["run"]["running"]:
+                self.i["run"] = self._run(entry["key"])
+        return "Added %s." % entry["name"]
+
+    def remove_package(self, key):
+        catalog.remove_package(key)
+        self._packages_changed()
+
+    def restore_package(self, key):
+        catalog.restore_package(key)
+        self._packages_changed()
+
+    def reorder_packages(self, keys):
+        try:
+            catalog.reorder_packages(keys)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        self._packages_changed()
+
     def choose_version(self, index):
         with self.lock:
             picked = None
@@ -1941,8 +1991,10 @@ class App:
 
     def _choice(self):
         with self.lock:
-            return dict(self.i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE,
-                                             "version": None})
+            if self.i["choice"] is not None:
+                return dict(self.i["choice"])
+            first = catalog.visible_packages()[0]
+            return {"build": first["key"], "channel": first["channels"][0], "version": None}
 
     def load_versions(self):
         c = self._choice()
@@ -2138,7 +2190,7 @@ class App:
             raise Failure(BUSY)
         number, cancel = started_job
         self._stay_awake()
-        name = custom["name"] if c["build"] == catalog.CUSTOM else catalog.SHORT[c["build"]]
+        name = custom["name"] if c["build"] == catalog.CUSTOM else catalog.short_of(c["build"])
         with self.lock:
             self.i["run"] = dict(self._run(c["build"]), build=c["build"], name=name, running=True)
             self._stash_note()
@@ -2204,7 +2256,7 @@ class App:
         None)"""
         self.mobile.require_internet("download")
         ios = ios or "27.0"
-        self.status("Finding the newest %s" % catalog.NAMES[build])
+        self.status("Finding the newest %s" % catalog.name_of(build))
         release = c["version"]
         if release is None:
             try:
@@ -2213,20 +2265,35 @@ class App:
                 kept = catalog.kept_path(build, c["channel"])
                 k = catalog.kept(kept)
                 if k:
-                    log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
+                    log("install: %s; installing the kept %s %s" % (e, catalog.name_of(build), k.get("version")))
                     return kept, None
                 if catalog.BETA and build == catalog.SIDEINSTALLER:
+                    raise Failure(str(e))
+                entry = catalog.package(build)
+                if entry is not None and entry["kind"] == "link":
                     raise Failure(str(e))
                 raise Failure("%s Where GitHub is blocked: %s" % (e, blocked or (
                     # Its own connection takes no VPN, or the install waits for the user's: that one stays on.
                     "connect the VPN that reaches GitHub, and tap Install again."
                     if self.snapshot_device()["direct"] or self.pauses_for_vpn()
                     else "turn Loopback off, connect the VPN that reaches GitHub, and tap Install. siboot V gets %s "
-                         "first, then asks for Loopback." % catalog.SHORT[build])))
+                         "first, then asks for Loopback." % catalog.short_of(build))))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
-        name = catalog.SHORT[build]
+        name = catalog.short_of(build)
         path = catalog.download(build, c["channel"], release, dest, self.downloading("%s · " % name))
+        if catalog.is_user(build):
+            self._package_icon(build, path)
         return path, release
+
+    def _package_icon(self, build, ipa):
+        """A user package's icon, from its IPA once downloaded, kept for
+        the picker; none when the IPA holds no loose PNG icon."""
+        try:
+            data = customize.ipa_icon(ipa)
+            if data:
+                state.write_private(catalog.package_icon_path(build), data)
+        except Exception as e:
+            log("install: no icon for %s (%s)" % (catalog.name_of(build), e))
 
     def pauses_for_vpn(self):
         """Whether an install over Loopback waits for the user to switch VPNs
@@ -2334,13 +2401,19 @@ class App:
         if build == catalog.CUSTOM:
             made_for = custom["name"] or "The app", choices["minimum_os"] or custom.get("minimum_os") or ""
         else:
-            made_for = catalog.NAMES[build], str(catalog.minimum_ios(build) or "")
+            made_for = catalog.name_of(build), str(catalog.minimum_ios(build) or "")
         # Until it's connected only the kernel tells this iPhone's iOS, sure in its first number alone.
         why = catalog.ios_problem(made_for[0], ashell.ios_text(), made_for[1], major=True)
         if why:
             raise Failure(why)
-        own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else build)
-        known = custom["recognized"] if build == catalog.CUSTOM else build
+        # A package of the user's is known by what its IPA turns out to
+        # be (read after the download, below), not by its list entry:
+        # one that is SideStore gets SideStore's setup, any other is
+        # signed as an imported IPA is.
+        own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else
+                                   None if catalog.is_user(build) else build)
+        known = custom["recognized"] if build == catalog.CUSTOM else \
+            None if catalog.is_user(build) else build
         if own is None and anisette.local_enabled() and known in (
                 catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
             # A locally minted identity cannot travel (sign_in_handoff):
@@ -2464,6 +2537,26 @@ class App:
         else:
             ipa, release = self.get_build(build, c, ios)
         self.set_step("download", DONE)
+        if catalog.is_user(build):
+            peek = bundle.peek(ipa)
+            names = bundle.names(ipa)
+            known = catalog.recognize(peek.id, any(
+                "/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
+                for n in names))
+            why = catalog.ios_problem(peek.name, ios, choices["minimum_os"] or peek.minimum_os or "")
+            if why:
+                raise Failure(why)
+            if own is not None and known == catalog.SIDESTORE and not own.signs_sidestore():
+                raise Failure(SIDESTORE_NEEDS_GROUP, dict(SIGNING_GUIDE, steps=[
+                    "In Tools › Certificates, pick your Apple ID.", "Then tap Install again."]))
+            if own is None and anisette.local_enabled() and known in (
+                    catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
+                if not self.confirm(
+                        "Sign-in won't carry over",
+                        "%s will ask you to sign in itself: anisette generated "
+                        "on this iPhone can't be handed to it."
+                        % catalog.NAMES[known], "Install"):
+                    raise Cancelled("Install cancelled.")
 
         # 6 · Sign the app.
         self.set_step("sign", ACTIVE)
@@ -2473,15 +2566,17 @@ class App:
             sh = install.shared(ctx) if own is None else None
         except (install.InstallError, portal_mod.PortalError) as e:
             raise sign_failure(e)
-        known = (custom or {}).get("recognized") if build == catalog.CUSTOM else build
-        if build == catalog.CUSTOM and own is None:
-            cost = install.app_id_cost(sh, choices["bundle_id"] or custom["bundle_id"], team)
+        if build == catalog.CUSTOM:
+            known = (custom or {}).get("recognized")
+        if known is None and own is None:
+            peek = bundle.peek(ipa)
+            cost = install.app_id_cost(sh, choices["bundle_id"] or peek.id, team)
             if cost:
                 new, left, nxt = cost
                 self.set_step("sign", WAITING)
                 when = " Another frees up on %s." % day(nxt) if nxt else ""
                 if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (
-                        custom["name"], new, left, when), "Install"):
+                        peek.name, new, left, when), "Install"):
                     raise Cancelled("Install cancelled.")
                 self.set_step("sign", ACTIVE)
         try:
@@ -2566,7 +2661,7 @@ class App:
             self._apple_changed()
         self.set_step("finish", DONE)
         if release is not None:
-            log("install: %s %s installed as %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
+            log("install: %s %s installed as %s" % (catalog.name_of(build), release.version, prepared.bundle_id))
         lc_certificate = None
         if prepared.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) or prepared.original_id == "com.kdt.livecontainer":
             try:

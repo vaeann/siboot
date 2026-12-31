@@ -937,7 +937,9 @@ class Page(unittest.TestCase):
         self.assertNotIn("icon: 'hotspot'", page)
         self.assertIn("note('link', 'warning', 'Direct needs hotspot'", page)
         self.assertIn("'Direct needs hotspot': ['link', 'warning']", page)
-        self.assertIn("popup({icon: 'link', tone: 'warning', title: 'Never show again'", page)
+        self.assertIn("popup({icon: 'link', tone: 'warning', title: 'Turn off this reminder'", page)
+        self.assertIn("Turn this off and the tip will no longer show. To bring it back, turn on", page)
+        self.assertNotIn("Close this and the tip will never show again", page)
         self.assertIn("popup({icon: 'link', tone: 'warning', title: HOTSPOT_MISSING[0]", page)
         self.assertIn("q.stage === 'hotspot' ? 'link'", page)
         self.assertIn("primary('Turn on Personal Hotspot', turnOnHotspot, {small: true, icon: 'wifi', disabled: ui.hotspotTurning})", page)
@@ -964,6 +966,13 @@ class Page(unittest.TestCase):
         self.assertIn("primary('Add shortcut', () => openLink(HOTSPOT_SHORTCUT))", page)
         self.assertNotIn("Get the Control Hotspot shortcut", page)
         self.assertIn("knobSwitch('Turn Personal Hotspot on automatically', !!(S.settings || {}).auto_hotspot,", page)
+        # Ann (A): the hotspot card's buttons share the row evenly at
+        # 44 tall, a hairline above the automatic switch row; other
+        # note cards keep their centred buttons.
+        self.assertIn("'req note' + (extra ? ' hotspot-note' : '')", page)
+        self.assertIn(".req.note.hotspot-note .btns { flex-wrap: nowrap; }", page)
+        self.assertIn(".req.note.hotspot-note .btns .btn { flex: 1 1 0; min-width: 0; min-height: 44px;", page)
+        self.assertIn("border-top: 1px solid var(--hairline); padding-top: 12px; }", page)
         # Ann: the old flow restored -- no countdown wait or its
         # setting, and no hotspot step in the install steps either;
         # the shortcut runs at once at Open the device link, or the
@@ -999,6 +1008,10 @@ class Page(unittest.TestCase):
         self.assertIn("if (hotspotTipOff() || ui.noteDismissed === 'Direct needs hotspot') return null;", page)
         self.assertIn("title === 'Direct needs hotspot' && hotspotTipOff() ? null : NOTE_LOOK[title]", page)
         self.assertIn("switchNoteRow('Turn on hotspot tip', null, 'hotspot_tip')", page)
+        # Ann: Device IP is the switches box's last row, not a box of
+        # its own below it.
+        self.assertIn("d.backup && pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp))),", page)
+        self.assertNotIn("d.backup && h('div', {class: 'rows'},\n        pageRow('Device IP'", page)
         self.assertIn("(S.settings || {}).hotspot_tip]), statusNote)", page)
         self.assertIn("(S.settings || {}).hotspot_tip]), requirement)", page)
         with open(os.path.join(helpers.ROOT, "siboot", "state.py"), encoding="utf-8") as f:

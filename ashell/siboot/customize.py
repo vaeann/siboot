@@ -279,6 +279,11 @@ def _icon_names(info):
     return own, listed
 
 
+def ipa_icon(path):
+    """The app's own icon PNG from the IPA at `path`, or None."""
+    return _ipa_icon(path)
+
+
 def _ipa_icon(path):
     """The app's own icon PNG from the IPA at `path`, the smallest one at
     least 120px wide (My apps shows it at 28pt), else the biggest there is;
@@ -618,7 +623,7 @@ class Editor:
     def changed(self):
         """{key: what its choices change, in words}, for the page's state."""
         out = {}
-        for key in catalog.ALL:
+        for key in catalog.all_keys():
             custom = self.app.i["custom"] if key == catalog.CUSTOM else None
             if key == catalog.CUSTOM and custom is None:
                 continue

@@ -226,8 +226,9 @@ a { color: var(--accent); text-decoration: none; }
 .card:has(> .entry-head[aria-expanded="false"]),
 .card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }
 .card:has(> .entry-head[aria-expanded="false"]):has(> .task) { padding-bottom: 20px; }
-/* Settings › iPhone, unfolded: status, switches, device IP and buttons,
-   each its own group with the same spacing between them. */
+/* Settings › iPhone, unfolded: status, switches (Device IP is their
+   last row) and buttons, each its own group with the same spacing
+   between them. */
 .iphone-more { display: flex; flex-direction: column; gap: 16px; }
 .iphone-more .group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .iphone-more .meta { line-height: 1.45; padding: 0 2px; }
@@ -294,6 +295,22 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu button:active { background: var(--control); }
 .menu button:last-child { border-bottom: 0; }
 .menu .tick { margin-left: auto; color: var(--accent); }
+.menu button.edit-row { color: var(--accent); font-weight: 600; }
+.menu button .badge { margin-left: 0; }
+/* Install › Edit install packages (Ann): a red minus disc, the package,
+   and a drag handle, as iOS lists edit; Custom .ipa stays locked last. */
+.pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px 0 -8px -10px; border: 0; background: none;
+             display: grid; place-items: center; padding: 0; }
+.pkg-minus .disc { width: 24px; height: 24px; border-radius: 50%; background: var(--negative); color: #fff;
+                   display: grid; place-items: center; }
+.pkg-minus .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+.pkg-minus:active .disc { transform: scale(.92); }
+.pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -10px -8px 0; border: 0; background: none;
+            color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab; }
+.pkg-drag .icon { width: 22px; height: 22px; }
+.row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2; }
+.row.pkg.locked { color: var(--secondary); }
+.pkg-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* The selection slides between the segments. */
 .seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: var(--seg); }
@@ -508,8 +525,16 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .req.note .text { flex: 1; min-width: 0; }
 .req.note .btns { align-self: stretch; justify-content: center; }
 .req.note .btns .btn { max-width: 100%; }
+/* Ann (A): the hotspot card's two buttons share the row evenly at
+   44 tall, edges flush with the card; a hairline separates them
+   from the automatic switch row below. */
+.req.note.hotspot-note .btns { flex-wrap: nowrap; }
+.req.note.hotspot-note .btns .btn { flex: 1 1 0; min-width: 0; min-height: 44px;
+                                     padding: 6px 12px; border-radius: var(--r-control);
+                                     font-size: 15px; overflow-wrap: anywhere; }
 .hotspot-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-                  align-self: stretch; min-width: 0; }
+                  align-self: stretch; min-width: 0;
+                  border-top: 1px solid var(--hairline); padding-top: 12px; }
 .hotspot-switch > span { min-width: 0; overflow-wrap: anywhere; }
 /* Ann: the hotspot card's never-show ×, top right, only while the
    automatic switch is on; 44 tap area pulled into the card's padding
@@ -1070,6 +1095,7 @@ const ICONS = {
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
   terminal: 'M4 5.5h16v13H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4.5',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 };
 
 /** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
@@ -1740,6 +1766,8 @@ const ui = {
   place: {text: '', asking: false, found: null, match: null, way: 0},
   // Tools › Side by Side: its app picker, the address typed, what it knows of the network
   side: {picker: false, ip: null, net: {}},
+  // Install › Edit install packages: the add form as typed
+  pkg: {open: false, kind: 'repo', name: '', address: '', saving: false},
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
@@ -1828,9 +1856,9 @@ const reachRow = d => {
 const HOTSPOT_SHORTCUT = 'https://www.icloud.com/shortcuts/cac6c05dab5d404c9f403784f61b96bb';
 /** Ann's requirement/reminder card: icon and words, then its buttons
  *  centred across the whole card, then anything extra (the hotspot
- *  switch) full width below them. */
+ *  switch, under a hairline, its buttons sharing the row evenly). */
 const noteCard = (ic, tone, title, text, buttons, extra, close) => {
-  const el = card(h('div', {class: 'req note'},
+  const el = card(h('div', {class: 'req note' + (extra ? ' hotspot-note' : '')},
     h('div', {class: 'req-head'}, icon(ic, tone), h('div', {class: 'text'},
       h('div', {class: 'strong'}, title), meta(text)),
       close && h('button', {class: 'x req-close', type: 'button', 'aria-label': 'Never show again',
@@ -1846,10 +1874,10 @@ const noteCard = (ic, tone, title, text, buttons, extra, close) => {
  *  hotspot switch brings it back. */
 const hotspotTipOff = () => (S.settings || {}).hotspot_tip === false;
 function neverHotspotTip() {
-  localPopup({build: () => popup({icon: 'link', tone: 'warning', title: 'Never show again',
-    body: h('p', {class: 'msg'}, 'Turn Personal Hotspot on automatically is on. ' +
-      'Close this and the tip will never show again. To bring it back, use the Turn on hotspot tip switch ' +
-      'in Settings › iPhone, below Turn Personal Hotspot on automatically.'),
+  localPopup({build: () => popup({icon: 'link', tone: 'warning', title: 'Turn off this reminder',
+    body: h('p', {class: 'msg'}, '“Turn Personal Hotspot on automatically” is on. ' +
+      'Turn this off and the tip will no longer show. To bring it back, turn on “Turn on hotspot tip” ' +
+      'in Settings › iPhone.'),
     actions: [primary('Never show again', () => { closeLocal(); saveSetting({hotspot_tip: false}); }),
               closing('Cancel', closeLocal)]})});
 }
@@ -2389,7 +2417,7 @@ function readHash() {
   // other pages: #settings/portal and its lists under the Settings tab.
   ui.portal = SETTINGS_PAGE.test(r) && r.startsWith('settings/portal')
     ? r.slice('settings/portal'.length).replace(/^\//, '') : null;
-  const ok = ['install', 'install/customize', 'myapps', 'tools', 'settings'].includes(r) || SETTINGS_PAGE.test(r)
+  const ok = ['install', 'install/customize', 'install/packages', 'myapps', 'tools', 'settings'].includes(r) || SETTINGS_PAGE.test(r)
              || TOOLS.some(t => r === 'tools/' + t.id) || r.startsWith('tools/sources/');
   ui.route = ok ? r : 'install';
   ui.picker = false;
@@ -2509,6 +2537,10 @@ function render() {
     fill('header', J([c.of, c.n]), customizeHeader);
     fill('body', J([c.of, c.n, ui.open, ui.tweak, ui.importing, S.run.running, taskFor('customize'), S.account.team, signedWith(),
                     busy()]), customizeBody);
+  } else if (r === 'install/packages') {
+    fill('top', 'back', () => topBar('Install', 'install'));
+    fill('header', 'header', () => h('h1', {class: 'page-title'}, 'Edit install packages'));
+    fill('body', J([S.builds, S.hidden_builds, ui.pkg, busy()]), packagesBody);
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -2669,14 +2701,121 @@ function updateBanner() {
   return el;
 }
 
-/** The app picked, which opens the others there are; `open` in `at` says whether they show. */
-function appPicker(builds, now, at, open, pick, off) {
+/** The app picked, which opens the others there are; `open` in `at` says whether they show.
+ *  On the Install tab (`edit`) the list ends with Edit install packages (Ann). */
+const buildIcon = b => b.icon || appArt(b.key);
+const buildName = b => b.builtin
+  ? b.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(b.key) ? '(v)' : '')
+  : raw(b.name);
+function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
-      h('img', {class: 'appicon', src: appArt(now.key), alt: ''}), h('span', {class: 'grow ellipsis'}, now.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(now.key) ? '(v)' : '')), icon('updown', 'muted')),
+      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(now)),
+      !now.builtin && h('span', {class: 'badge'}, 'Custom'), icon('updown', 'muted')),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
-      h('img', {class: 'appicon', src: appArt(x.key), alt: ''}), h('span', null, x.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(x.key) ? '(v)' : '')), x.key === now.key && icon('check', 'tick'))))];
+      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', null, buildName(x)),
+      !x.builtin && h('span', {class: 'badge'}, 'Custom'), x.key === now.key && icon('check', 'tick'))),
+      edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
+        onclick: () => { at[open] = false; go('install/packages'); }},
+        icon('sliders', 'accent'), h('span', null, 'Edit install packages')))];
+}
+
+/** Install › Edit install packages: hide or delete with the minus,
+ *  drag by the handle to reorder, restore what's hidden, add one's own
+ *  from a GitHub repository or an IPA link. */
+function packagesBody() {
+  const off = busy();
+  const source = b => b.builtin ? '' : b.kind === 'repo' ? b.repo : b.url;
+  const minus = b => h('button', {class: 'pkg-minus', type: 'button', disabled: off,
+      'aria-label': tr(b.builtin ? 'Hide' : 'Delete') + ' ' + b.name,
+      onclick: () => b.builtin ? act('package_remove', {build: b.key})
+        : localPopup({title: mix('Delete %@?', raw(b.name)), ok: 'Delete', danger: true,
+            message: 'It leaves the install list. Its downloaded package stays in Downloads.',
+            onok: () => act('package_remove', {build: b.key})})},
+    h('span', {class: 'disc'}, icon('minus')));
+  const drag = b => h('button', {class: 'pkg-drag', type: 'button', disabled: off,
+      'aria-label': 'Drag to reorder',
+      onpointerdown: e => {
+        const row = e.currentTarget.closest('[data-pkg]'), box = row.parentElement;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        row.classList.add('dragging');
+        const move = ev => {
+          const over = document.elementFromPoint(ev.clientX, ev.clientY);
+          const target = over && over.closest && over.closest('[data-pkg]');
+          if (!target || target === row || target.parentElement !== box || target.dataset.pkg === 'custom') return;
+          const r = target.getBoundingClientRect();
+          box.insertBefore(row, ev.clientY < r.top + r.height / 2 ? target : target.nextSibling);
+        };
+        const up = () => {
+          e.currentTarget.removeEventListener('pointermove', move);
+          e.currentTarget.removeEventListener('pointerup', up);
+          e.currentTarget.removeEventListener('pointercancel', up);
+          row.classList.remove('dragging');
+          const keys = [...box.querySelectorAll('[data-pkg]')].map(x => x.dataset.pkg)
+            .filter(k => k !== 'custom');
+          act('package_order', {builds: keys});
+        };
+        e.currentTarget.addEventListener('pointermove', move);
+        e.currentTarget.addEventListener('pointerup', up);
+        e.currentTarget.addEventListener('pointercancel', up);
+      }}, icon('list'));
+  const row = b => b.key === 'custom'
+    ? h('div', {class: 'row pkg locked', 'data-k': b.key, 'data-pkg': b.key},
+        h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+        h('div', {class: 'grow text'}, h('div', null, buildName(b))), icon('lock', 'muted'))
+    : h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, minus(b),
+        h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+        h('div', {class: 'grow text'},
+          h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
+            !b.builtin && h('span', {class: 'badge'}, 'Custom')),
+          source(b) && h('div', {class: 'meta ellipsis'}, raw(source(b)))),
+        drag(b));
+  const add = ui.pkg;
+  const save = async () => {
+    if (add.saving) return;
+    if (!add.address.trim()) return toast('Type an address first.', true);
+    add.saving = true; render();
+    const j = await act('package_add', {name: add.name, kind: add.kind, address: add.address});
+    add.saving = false;
+    if (j && j.ok) {
+      ui.pkg = {open: false, kind: 'repo', name: '', address: '', saving: false};
+      toast(j.message);
+      go('install');
+    }
+    render();
+  };
+  return [
+    card(sectionTitle('install', 'Install packages'),
+      meta('Built-in packages can be hidden and restored later. Packages you add can be deleted.'),
+      h('div', {class: 'rows'}, S.builds.map(row)),
+      !add.open && secondary('Add install package', () => { add.open = true; render(); },
+                             {icon: 'plus', disabled: off})),
+    add.open && card(sectionTitle('plus', 'Add install package'),
+      h('div', {class: 'pkg-form'},
+        segment('Source', [['repo', 'GitHub repository'], ['link', 'IPA link']], add.kind,
+                kind => { add.kind = kind; render(); }, off || add.saving),
+        textInput('pkg-name', {type: 'text', placeholder: 'Name', value: add.name,
+          autocapitalize: 'words', enterkeyhint: 'next',
+          oninput: e => { add.name = e.target.value; }}),
+        textInput('pkg-address', {type: 'url', value: add.address, inputmode: 'url', enterkeyhint: 'go',
+          placeholder: add.kind === 'repo' ? 'owner/repository' : 'https://…/app.ipa',
+          oninput: e => { add.address = e.target.value; },
+          onkeydown: e => { if (e.key === 'Enter') save(); }}),
+        meta(add.kind === 'repo'
+          ? 'The latest stable release is used, and the nightly too when the repository has one.'
+          : 'That one package, as it is. It does not update by itself.'),
+        h('div', {class: 'btns halves'},
+          secondary('Cancel', () => { add.open = false; render(); }, {disabled: add.saving}),
+          primary(add.saving ? 'Checking…' : 'Add', save, {disabled: off || add.saving})))),
+    (S.hidden_builds || []).length > 0 && card(sectionTitle('eye', 'Hidden'),
+      h('div', {class: 'rows'}, S.hidden_builds.map(b =>
+        h('div', {class: 'row pkg', 'data-k': b.key},
+          h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+          h('div', {class: 'grow text'}, h('div', null, buildName(b))),
+          secondary('Restore', () => act('package_restore', {build: b.key}),
+                    {small: true, disabled: off}))))),
+  ];
 }
 /** One of a few, side by side: `options` are [value, label]. */
 function segment(label, options, now, pick, off) {
@@ -2692,7 +2831,7 @@ function appCard() {
   const running = S.run.running;
   const b = buildOf(S.choice.build);
   const kids = [sectionTitle('install', 'Install'),
-                appPicker(S.builds, b, ui, 'picker', key => choose(key, S.choice.channel), running)];
+                appPicker(S.builds, b, ui, 'picker', key => choose(key, S.choice.channel), running, true)];
   if (b.key === 'custom') kids.push(importControl());
   else if (!busy() && (S.customizable || []).includes(b.key)) kids.push(packageRow(b), cancelSelection());
   if (taskFor('install')) kids.push(taskBox('install'));
@@ -2707,8 +2846,8 @@ function packageRow(b) {
   const f = (S.downloads || []).find(x => x.build === b.key && x.channel === S.choice.channel &&
                                          (!picked || x.version === picked.version));
   return h('div', {class: 'field packcard', 'data-k': 'package'},
-    h('img', {class: 'appicon pack', src: appArt(b.key), alt: ''}),
-    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.short),
+    h('img', {class: 'appicon pack', src: buildIcon(b), alt: ''}),
+    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.builtin ? b.short : raw(b.short)),
         h('span', {class: 'badge'}, 'Package')),
       h('div', {class: 'meta ellipsis'}, [f && f.version, f && fmtSize(f.size)].filter(Boolean).join(' · '))),
     customizeBtn(b.key, b.short));
@@ -2952,6 +3091,7 @@ function installButton() {
   // Ann: the combined build's button says LC+SS二合一, not SS + LiveContainer.
   const label = again ? 'Reinstall'
     : b.key === 'livecontainer' ? 'Install LC+SS combined' + (c.version ? ' ' + c.version.version : '')
+    : !b.builtin || custom ? raw(tr('Install') + ' ' + name + (c.version ? ' ' + c.version.version : ''))
     : 'Install ' + name + (c.version ? ' ' + c.version.version : '');
   const other = b.key === 'livecontainer' ? 'livecontainer-only' : b.key === 'livecontainer-only' ? 'livecontainer' : null;
   const covering = other && (S.installed || []).some(e => e.build === other);
@@ -3047,7 +3187,8 @@ function customSet(patch) {
 /** The app as it'll be. */
 function customizeHeader() {
   const d = ui.custom.data;
-  if (!d || d.missing) return brand(ART[S.choice.build], 'Customize', null, buildOf(S.choice.build).name);
+  if (!d || d.missing) { const b = buildOf(S.choice.build);
+    return brand(b.icon || ART[b.key] || 'DownloadsLogo', 'Customize', null, b.builtin ? b.name : raw(b.name)); }
   const own = d.contents, now = d.choices;
   return brand(d.icon || own.icon || 'DownloadsLogo', 'Customize', null, raw((now.name || own.name) + ' ' + (now.version || own.version)));
 }
@@ -4944,9 +5085,10 @@ function settingsBody() {
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Switches'),
         h('div', {class: 'rows'}, keepaliveRow(), hotspotRows(),
           d.backup && switchNoteRow('Pause to switch VPNs',
-            'For Apple sign-in through another VPN; switch back to install.', 'pause_for_vpn'))),
-      d.backup && h('div', {class: 'rows'},
-        pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp)),
+            'For Apple sign-in through another VPN; switch back to install.', 'pause_for_vpn'),
+          // Ann: Device IP is the switches box's last row, not a box
+          // of its own below it.
+          d.backup && pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp))),
       taskBox('settings'),
       // Loopback's steps open from its status row above; the only
       // button left here is Developer Mode's, while it's off.

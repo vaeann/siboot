@@ -1,0 +1,168 @@
+"""The install list the user edits: hide, restore, reorder, and packages
+of their own from a GitHub repository or an IPA link."""
+
+import json
+import os
+import unittest
+from unittest import mock
+
+import helpers  # noqa: F401  (scratch home first)
+from siboot import catalog, state
+
+
+class FakeResponse:
+    def __init__(self, status):
+        self.status = status
+        self.ok = 200 <= status < 300
+        self.headers = {"Content-Type": "application/octet-stream"}
+
+    def read(self):
+        return b""
+
+    def close(self):
+        pass
+
+
+class FakeClient:
+    def __init__(self, status):
+        self.status = status
+
+    def head(self, url):
+        return FakeResponse(self.status)
+
+    def get(self, url):
+        return FakeResponse(self.status)
+
+
+def release(tag, names, prerelease=False, draft=False):
+    return {"tag_name": tag, "name": tag, "prerelease": prerelease, "draft": draft,
+            "published_at": "2026-12-01T00:00:00Z",
+            "assets": [{"name": n, "browser_download_url": "https://example.test/" + n,
+                        "size": 10, "digest": "sha256:" + "ab" * 32} for n in names]}
+
+
+class Packages(unittest.TestCase):
+    def setUp(self):
+        self.path = state.path("install-packages.json")
+        if os.path.exists(self.path):
+            os.remove(self.path)
+        catalog._registry_cache = None
+
+    def tearDown(self):
+        self.setUp()
+
+    def keys(self):
+        return [b["key"] for b in catalog.visible_packages()]
+
+    def test_builtin_list_unchanged_by_default(self):
+        self.assertEqual(self.keys(), list(catalog.ALL))
+        self.assertEqual(catalog.hidden_packages(), [])
+        self.assertEqual(catalog.channels(catalog.SIDESTORE), [catalog.STABLE, catalog.NIGHTLY])
+
+    def test_hide_restore_and_reorder(self):
+        catalog.remove_package(catalog.MADEIRA)
+        self.assertNotIn(catalog.MADEIRA, self.keys())
+        self.assertEqual([b["key"] for b in catalog.hidden_packages()], [catalog.MADEIRA])
+        catalog.restore_package(catalog.MADEIRA)
+        self.assertIn(catalog.MADEIRA, self.keys())
+        order = [k for k in self.keys() if k != catalog.CUSTOM][::-1]
+        catalog.reorder_packages(order)
+        self.assertEqual(self.keys(), order + [catalog.CUSTOM])
+        with self.assertRaises(catalog.CatalogError):
+            catalog.reorder_packages(order[:-1])
+
+    def test_custom_cannot_hide_and_broken_file_falls_back(self):
+        catalog.remove_package(catalog.CUSTOM)
+        self.assertIn(catalog.CUSTOM, self.keys())
+        with open(self.path, "w") as f:
+            f.write("{broken")
+        catalog._registry_cache = None
+        self.assertEqual(self.keys(), list(catalog.ALL))
+
+    def repo(self, releases, redirect=None):
+        def api(path):
+            return releases
+        def gone(url):
+            raise catalog.CatalogError("HTTP 404")
+        return mock.patch.object(catalog, "api", api), \
+            mock.patch.object(catalog, "redirect_of", redirect or gone)
+
+    def test_add_repository_with_nightly(self):
+        rels = [release("nightly", ["Foo.ipa"], prerelease=True),
+                release("v1.2", ["Foo.ipa", "notes.txt"])]
+        a, b = self.repo(rels)
+        with a, b:
+            entry = catalog.add_package("", "repo", "https://github.com/someone/Foo")
+        self.assertEqual(entry["name"], "Foo")
+        self.assertEqual(entry["channels"], [catalog.STABLE, catalog.NIGHTLY])
+        self.assertIn(entry["key"], self.keys())
+        self.assertEqual(self.keys()[-1], catalog.CUSTOM)
+        self.assertTrue(catalog.is_user(entry["key"]))
+        self.assertEqual(catalog.from_key(entry["key"]), entry["key"])
+        catalog.remove_package(entry["key"])
+        self.assertNotIn(entry["key"], self.keys())
+        self.assertEqual(catalog.hidden_packages(), [], "a deleted package is not hidden")
+
+    def test_add_repository_stable_only_and_duplicates(self):
+        a, b = self.repo([release("v1", ["Bar.ipa"])])
+        with a, b:
+            entry = catalog.add_package("Bar", "repo", "someone/Bar")
+            self.assertEqual(entry["channels"], [catalog.STABLE])
+            with self.assertRaises(catalog.CatalogError):
+                catalog.add_package("Other", "repo", "someone/Bar")
+            with self.assertRaises(catalog.CatalogError):
+                catalog.add_package("Bar", "repo", "else/Thing")
+            with self.assertRaises(catalog.CatalogError):
+                catalog.add_package("SideStore", "repo", "else/Thing")
+
+    def test_add_repository_no_ipa_and_many_ipas(self):
+        a, b = self.repo([release("v1", ["notes.txt"])])
+        with a, b, self.assertRaises(catalog.CatalogError):
+            catalog.add_package("Nope", "repo", "someone/Nope")
+        a, b = self.repo([release("v1", ["One.ipa", "Two.ipa"])])
+        with a, b:
+            with self.assertRaises(catalog.CatalogError):
+                catalog.add_package("Nope", "repo", "someone/Nope")
+            entry = catalog.add_package("Two", "repo", "someone/Nope")
+            self.assertEqual(entry["asset"], "Two.ipa")
+
+    def test_add_link(self):
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            entry = catalog.add_package("", "link", "https://example.test/apps/Baz.ipa?x=1")
+        self.assertEqual((entry["name"], entry["channels"]), ("Baz", [catalog.STABLE]))
+        self.assertIn("Baz-", os.path.basename(catalog.kept_path(entry["key"], catalog.STABLE)))
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(404)):
+            with self.assertRaises(catalog.CatalogError):
+                catalog.add_package("Gone", "link", "https://example.test/Gone.ipa")
+        with self.assertRaises(catalog.CatalogError):
+            catalog.add_package("Nope", "link", "not a link")
+
+    def test_user_latest_from_redirect_and_api(self):
+        a, b = self.repo([release("v2", ["Foo-2.ipa"])])
+        with a, b:
+            entry = catalog.add_package("Foo", "repo", "someone/Foo")
+        key = entry["key"]
+        moved = lambda url: "https://github.com/someone/Foo/releases/download/v2/Foo-2.ipa"
+        with mock.patch.object(catalog, "redirect_of", moved):
+            got = catalog.latest(key, catalog.STABLE, "27.0")
+        self.assertEqual((got.version, got.url),
+                         ("2", "https://github.com/someone/Foo/releases/download/v2/Foo-2.ipa"))
+        def gone(url):
+            raise catalog.CatalogError("HTTP 404")
+        a, _ = self.repo([release("v3", ["Foo-3.ipa"])])
+        with mock.patch.object(catalog, "redirect_of", gone), a:
+            got = catalog.latest(key, catalog.STABLE, "27.0")
+        self.assertEqual((got.version, got.url), ("3", "https://example.test/Foo-3.ipa"))
+        a, _ = self.repo([release("v3", ["Foo-3.ipa"]), release("v2", ["Foo-2.ipa"])])
+        with a:
+            self.assertEqual([v.version for v in catalog.versions(key, catalog.STABLE, "27.0")], ["3", "2"])
+
+    def test_registry_file_shape(self):
+        catalog.remove_package(catalog.ALTSTORE)
+        saved = json.load(open(self.path, encoding="utf-8"))
+        self.assertEqual(saved["hidden"], [catalog.ALTSTORE])
+        self.assertEqual(saved["custom"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

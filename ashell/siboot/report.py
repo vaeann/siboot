@@ -47,7 +47,7 @@ def details(app):
         ("Runs in", "%s, Python %s" % (ashell.app_name(), platform.python_version())),
         ("iOS", d.get("ios") or ashell.ios_text() or "unknown"),
         ("Device", model or d.get("model") or "unknown"),
-        ("App", "imported IPA" if build == catalog.CUSTOM else catalog.NAMES.get(build, build)),
+        ("App", "imported IPA" if build == catalog.CUSTOM else catalog.name_of(build) if build else build),
         ("Stopped at", failed),
         ("Connection", reach.get(d.get("reach"), "not checked")),
         ("Loopback", "not checked" if d.get("vpn") is None else on(d["vpn"]) + (", " + d["via"] if d.get("via") else "")),
