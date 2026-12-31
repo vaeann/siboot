@@ -207,8 +207,10 @@ a { color: var(--accent); text-decoration: none; }
                   padding: 0; width: 100%; text-align: left; }
 .section-toggle .said { margin: 0 8px; flex: none; }
 /* Version choice, folded: the current channel and its version on the
-   right (Ann, option C); a long one gives way before the title does. */
-.section-toggle .said.version { flex: 0 1 auto; min-width: 0; max-width: 45%;
+   right (Ann, option C), against the chevron -- the auto margin takes
+   the free space, so space-between does not centre it between the
+   title and the chevron; a long one gives way before the title does. */
+.section-toggle .said.version { margin-left: auto; padding-left: 8px; flex: 0 1 auto; min-width: 0; max-width: 45%;
                                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Settings' entries (Ann's grouped layout): the section title as it was,
    icon and name, with what's current and the chevron at the end. */
@@ -302,17 +304,22 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu button.edit-row { color: var(--accent); font-weight: 600; }
 .menu button .badge { margin-left: 0; }
 /* Install › Edit install packages (Ann): a red minus disc, the package,
-   and a drag handle, as iOS lists edit; Custom .ipa stays locked last.
+   and a drag handle, as iOS lists edit. Custom .ipa is not listed here;
+   it stays in the install picker.
    A row being held or dragged must not turn into selected text or a
    callout -- that was the long press that highlighted and wouldn't move. */
 .row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px 0 -8px -10px; border: 0; background: none;
+/* The 44px tap areas keep their size; negative margins eat the row's
+   padding and gap around them, so the disc and handle sit close to
+   the package instead of floating in empty space and squeezing its
+   name (Ann). */
+.pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px -12px; border: 0; background: none;
              display: grid; place-items: center; padding: 0; }
 .pkg-minus .disc { width: 24px; height: 24px; border-radius: 50%; background: var(--negative); color: #fff;
                    display: grid; place-items: center; }
 .pkg-minus .icon { width: 16px; height: 16px; stroke-width: 2.4; }
 .pkg-minus:active .disc { transform: scale(.92); }
-.pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -10px -8px 0; border: 0; background: none;
+.pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -12px; border: 0; background: none;
             color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab;
             -webkit-touch-callout: none; }
 .pkg-drag .icon { width: 22px; height: 22px; }
@@ -324,15 +331,15 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pkg-mode:active { opacity: .55; }
 .pkg-mode:disabled { opacity: .4; }
 .page-title.pkg-title { text-align: left; }
-button.row.pkg { cursor: pointer; }
-button.row.pkg:active:not(:disabled) { background: var(--control); }
+.row.pkg.tappable { cursor: pointer; }
+.row.pkg.tappable:active { background: var(--control); }
+.row.pkg.tappable:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
 .row.pkg .chev { flex: none; color: var(--muted); }
 .pkg-add { justify-content: flex-start; color: var(--accent); font-weight: 500; }
 .pkg-hidden-label { color: var(--secondary); font-size: 13px; font-weight: 600;
                     padding: 0 4px; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
                     will-change: transform; cursor: grabbing; }
-.row.pkg.locked { color: var(--secondary); }
 .pkg-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* The selection slides between the segments. */
@@ -2791,9 +2798,8 @@ function packagesBody() {
   const startDrag = (row, pointerId, startY) => {
     const box = row.parentElement;
     const rows = () => [...box.querySelectorAll('[data-pkg]')];
-    const keys = () => rows().map(x => x.dataset.pkg).filter(k => k !== 'custom');
+    const keys = () => rows().map(x => x.dataset.pkg);
     const before = keys();
-    const locked = rows().find(x => x.dataset.pkg === 'custom') || null;
     const height = row.getBoundingClientRect().height;
     const origin = row.getBoundingClientRect().top;
     let dy = 0;
@@ -2806,14 +2812,14 @@ function packagesBody() {
     const move = ev => {
       if (ev.pointerId !== pointerId) return;
       ev.preventDefault();
-      const all = rows().filter(x => x.dataset.pkg !== 'custom');
+      const all = rows();
       const layout = x => { const r = x.getBoundingClientRect();
                             return x === row ? [r.top - dy, r.bottom - dy] : [r.top, r.bottom]; };
       const top = Math.min(...all.map(x => layout(x)[0]));
       const bottom = Math.max(...all.map(x => layout(x)[1]));
       const want = Math.max(top, Math.min(bottom - height, origin + ev.clientY - startY));
       const edge = want >= layout(row)[0] ? want + height : want;
-      const next = all.find(x => x !== row && edge < (layout(x)[0] + layout(x)[1]) / 2) || locked;
+      const next = all.find(x => x !== row && edge < (layout(x)[0] + layout(x)[1]) / 2) || null;
       if (next !== row.nextSibling) box.insertBefore(row, next);
       dy = want - layout(row)[0];
       row.style.transform = `translateY(${dy}px)`;
@@ -2829,7 +2835,7 @@ function packagesBody() {
       ui.pkgDragging = false;
       if (!save) {
         const byKey = new Map(rows().map(x => [x.dataset.pkg, x]));
-        for (const k of before) box.insertBefore(byKey.get(k), locked);
+        for (const k of before) box.appendChild(byKey.get(k));
         return;
       }
       const after = keys();
@@ -2871,24 +2877,29 @@ function packagesBody() {
   const openForm = b => { ui.pkg = {open: true, editing: b.key, kind: b.kind, name: b.name,
                                      address: source(b), saving: false}; render(); };
   const row = b => {
-    if (b.key === 'custom')
-      return h('div', {class: 'row pkg locked', 'data-k': b.key, 'data-pkg': b.key},
-        h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-        h('div', {class: 'grow text'}, h('div', {class: 'ellipsis'}, buildName(b))),
-        icon('lock', 'muted'));
     const kids = [h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
       h('div', {class: 'grow text'},
         h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
-          !b.builtin && h('span', {class: 'badge'}, 'Custom')))];
+          /* Editing brings out the minus and handle; the Custom badge
+             goes away then, or it squeezes the name (Ann). */
+          !b.builtin && !ui.pkgEditing && h('span', {class: 'badge'}, 'Custom')))];
     if (ui.pkgEditing)
       return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
                        onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
         minus(b), kids, drag(b));
     if (!b.builtin)
-      return h('button', {class: 'row pkg', type: 'button', disabled: off,
-                          'data-k': b.key, 'data-pkg': b.key,
-                          'aria-label': tr('Edit') + ' ' + b.name,
-                          onclick: () => openForm(b)},
+      /* A div in both states, never a button at rest: the patcher
+         matches rows by tag, so button-to-div read as one row leaving
+         and another arriving -- the two overlapped and pushed the rows
+         below down and back on every Edit/Done (Ann's video). */
+      return h('div', {class: 'row pkg tappable', role: 'button',
+                       tabindex: off ? '-1' : '0',
+                       'aria-disabled': off ? 'true' : null,
+                       'data-k': b.key, 'data-pkg': b.key,
+                       'aria-label': tr('Edit') + ' ' + b.name,
+                       onclick: () => { if (!off) openForm(b); },
+                       onkeydown: e => { if (!off && (e.key === 'Enter' || e.key === ' ')) {
+                                           e.preventDefault(); openForm(b); } }},
         kids, icon('chevron', 'chev'));
     return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, kids);
   };
@@ -2909,7 +2920,7 @@ function packagesBody() {
     render();
   };
   return [
-    card(h('div', {class: 'rows'}, S.builds.map(row)),
+    card(h('div', {class: 'rows'}, S.builds.filter(b => b.key !== 'custom').map(row)),
       !add.open && secondary('Add', () => {
                                ui.pkgEditing = false;
                                ui.pkg = {open: true, editing: null, kind: 'repo', name: '',

@@ -922,6 +922,8 @@ class Page(unittest.TestCase):
             page = f.read()
         self.assertIn("const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';", page)
         self.assertIn("said && h('span', {class: 'meta said version'}, said)", page)
+        # Against the chevron, not centred by space-between (Ann's shot).
+        self.assertIn(".section-toggle .said.version { margin-left: auto;", page)
         self.assertIn("act('load_latest', null, true)", page)
         app = self.app
         try:
@@ -2307,11 +2309,24 @@ class Page(unittest.TestCase):
         self.assertIn("ui.pkgEditing ? 'Done' : 'Edit'", page)
         self.assertIn("class: 'page-title pkg-title'}, 'Install packages'", page)
         self.assertIn("if (ui.pkgEditing)", page)
-        self.assertIn("onclick: () => openForm(b)", page)
+        self.assertIn("onclick: () => { if (!off) openForm(b); }", page)
+        # One's own row is a div at rest and in Edit alike: as a button
+        # at rest the patcher saw it leave and a new row arrive, and
+        # the two overlapped on every Edit/Done (Ann's video).
+        self.assertIn("class: 'row pkg tappable', role: 'button'", page)
+        self.assertNotIn("h('button', {class: 'row pkg'", page)
         self.assertIn("secondary('Add',", page)
         self.assertNotIn("pkg-edit", page)
+        # Editing hides the Custom badge and the minus/handle tap
+        # areas eat the row's padding and gap, so names keep room.
+        self.assertIn("!b.builtin && !ui.pkgEditing && h('span', {class: 'badge'}, 'Custom')", page)
+        self.assertIn(".pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px -12px;", page)
+        self.assertIn(".pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -12px;", page)
         self.assertNotIn("Built-in packages can be hidden and restored later.", page)
         self.assertNotIn("source(b) && h('div', {class: 'meta ellipsis'}", page)
+        # Custom .ipa has no locked row here (Ann); it stays in the picker.
+        self.assertIn("S.builds.filter(b => b.key !== 'custom').map(row)", page)
+        self.assertNotIn("row pkg locked", page)
 
 
 # ---------------------------------------------------------------- the install run
