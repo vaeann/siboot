@@ -215,12 +215,25 @@ def direct_endpoints():
 
 
 _failed_from = []       # the endpoints no tunnel opened from the last time
+_opened_from = None     # the endpoint a tunnel with no VPN last opened from
 
 
 def direct_ended(opened, tried=()):
-    """Keeps whether a tunnel with no VPN opened from `tried`."""
-    global _failed_from
+    """Keeps whether a tunnel with no VPN opened, and from where: `tried`
+    is the one that opened, or every one that didn't. Opening without
+    naming one (a new pairing file) forgets the failures and keeps the
+    last opening, which the page only trusts while it's still there."""
+    global _failed_from, _opened_from
     _failed_from = [] if opened else list(tried)
+    if opened and tried:
+        _opened_from = tried[0]
+    elif not opened:
+        _opened_from = None
+
+
+def direct_opened():
+    """The endpoint a tunnel with no VPN last opened from, or None."""
+    return _opened_from
 
 
 def direct_probe(timeout=3):
@@ -240,7 +253,7 @@ def direct_probe(timeout=3):
             log("免回环检查：%s 直连拨不通（%s）" % (at.host, e))
             continue
         sock.close()
-        direct_ended(True)
+        direct_ended(True, [at])
         log("免回环检查：直连就绪（%s）" % at.host)
         return True
     direct_ended(False, ways)
@@ -279,6 +292,7 @@ def verify_lockdown(record, ways=None):
             udid = ""
         finally:
             client.conn.close()
+        direct_ended(True, [at])
         log("配对验证：lockdown 记录已验证本机")
         return verify.VERIFIED, udid if isinstance(udid, str) else ""
     return verify.PENDING, ""

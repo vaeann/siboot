@@ -964,34 +964,22 @@ class Page(unittest.TestCase):
         self.assertIn("primary('Add shortcut', () => openLink(HOTSPOT_SHORTCUT))", page)
         self.assertNotIn("Get the Control Hotspot shortcut", page)
         self.assertIn("knobSwitch('Turn Personal Hotspot on automatically', !!(S.settings || {}).auto_hotspot,", page)
-        # Ann: no countdown wait or its setting; the hotspot step in
-        # the install steps is the notice, with no ? and no Cancel of
-        # its own (it opens too fast to tap one).
+        # Ann: the old flow restored -- no countdown wait or its
+        # setting, and no hotspot step in the install steps either;
+        # the shortcut runs at once at Open the device link, or the
+        # manual popup asks. No ? and no Cancel of its own anywhere.
         self.assertNotIn("hotspot_delay", page)
         self.assertNotIn("Wait before turning it on", page)
-        self.assertIn("function hotspotStep(state, running = true)", page)
-        self.assertIn("'Turning on Personal Hotspot'", page)
+        self.assertNotIn("hotspotStep", page)
+        self.assertNotIn("'Turning on Personal Hotspot'", page)
+        self.assertNotIn("hotspot_steps", page)
         self.assertNotIn("step-help", page)
         self.assertNotIn("'Needed with no VPN'", page)
         self.assertNotIn("act('hotspot_cancel')", page)
         self.assertNotIn("step-cancel", page)
-        # Ann: only one step spins -- while the hotspot step spins,
-        # the install step it belongs to waits instead of spinning too.
-        self.assertIn("hot === 'active' && s.state === 'active' ? 'waiting' : s.state", page)
-        # Ann: the hotspot opens at Open the device link, not the
-        # moment Install is tapped, so its step sits after Get
-        # pairing file, just before that step; one shared step list
-        # draws it for this iPhone and theirs, in its owner's card
-        # only, and every slot that draws it redraws when it changes
-        # (its transitions used to leave the page stale).
-        self.assertIn("s.key === 'pair' && hot && hotspotStep(hot, running)", page)
-        self.assertIn("installSteps(r.steps, r.running, 'run')", page)
-        self.assertIn("installSteps(r.steps, t.running, 'side')", page)
-        self.assertIn("const hot = S.hotspot_steps[owner];", page)
-        self.assertIn("fill('surface', J([S.run, S.hotspot_steps,", page)
-        # A task box spins once too: its own spinner fades out while
-        # the hotspot step spins.
-        self.assertIn("spinner(hot === 'active')", page)
+        # One shared step list draws this iPhone's install and theirs.
+        self.assertIn("function installSteps(steps) {", page)
+        self.assertEqual(page.count("installSteps(r.steps)"), 2)
         self.assertIn("(S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement)", page)
         # “I understand” on the hotspot card writes the same dismissal
         # the reminder card uses, the card stays away while it holds,
@@ -1478,6 +1466,12 @@ class Page(unittest.TestCase):
         card = requirement();
         assert.strictEqual(card.title, 'Pairing file is not for this iPhone');
         assert.deepStrictEqual(labels(card), ['Import this iPhone’s pairing file', 'I understand']);
+        // Ann: cellular with the hotspot on said "Wi-Fi direct".
+        setup({paired: true, reach: 'direct', direct: true, direct_via: 'hotspot'});
+        assert.strictEqual(reachStatus(S.device)[0], 'Hotspot direct');
+        assert.ok(reachStatus(S.device)[2].startsWith('Personal Hotspot is on'));
+        setup({paired: true, reach: 'direct', direct: true, direct_via: 'wifi'});
+        assert.strictEqual(reachStatus(S.device)[0], 'Wi-Fi direct');
         console.log('cellular cards ok');
         """
         done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)

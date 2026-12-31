@@ -1265,11 +1265,7 @@ function expandUpdate(n) {
 /** A new element fades in: rising in a column, popping in a step's mark. */
 function enter(n) {
   if (n.nodeType === 1 && (n.classList.contains('update-card') ||
-      n.classList.contains('note-card') ||
-      // The hotspot step, found needed mid-run: it unfolds where it
-      // stands, so the steps below slide down with its height
-      // instead of jumping (leaving already folds, in `leave`).
-      (n.classList.contains('step') && n.getAttribute('data-k') === 'hotspot'))) {
+      n.classList.contains('note-card'))) {
     expandUpdate(n); return;
   }
   if (reduced || n.nodeType !== 1 || !n.parentElement) return;
@@ -1762,6 +1758,8 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
     'This pairing file was made for another iPhone, or this one was erased or its computers’ trust reset since. Import a pairing file made for this iPhone.']
   : d.reach === 'verify' ? ['Direct connection to verify', 'warning',
     'The pairing file has a Lockdown record, but it hasn’t been verified on this iPhone yet. Check the connection, or install and siboot V verifies it then.']
+  : d.reach === 'direct' && d.direct_via === 'hotspot' ? ['Hotspot direct', 'positive',
+    'Personal Hotspot is on, so siboot V can connect directly without Loopback software.']
   : d.reach === 'direct' ? ['Wi-Fi direct', 'positive',
     'On Wi-Fi, so siboot V can connect directly without Loopback software.']
   : d.reach === 'backup' && d.mobile ? ['Loopback needs Airplane Mode', 'warning',
@@ -2501,7 +2499,7 @@ function render() {
     fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
     fill('app', J([S.choice, S.builds, S.custom, S.customized, S.customizable, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), ui.keptOpen, S.downloads]), appCard);
     fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing, ui.noteDismissed, (S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement);
-    fill('surface', J([S.run, S.hotspot_steps, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup, signedWith()]), surface);
+    fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup, signedWith()]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'By FrizzleM · siboot V maintained by vaeann'));
   } else if (r === 'install/customize') {
@@ -2514,7 +2512,7 @@ function render() {
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
-    fill('body', J([S.task, S.hotspot_steps, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
+    fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
   } else if (r === 'tools') {
     fill('top', 'top' + busy(), topBar);
     fill('title', 'title', () => h('h1', {class: 'page-title'}, 'Tools'));
@@ -2547,7 +2545,7 @@ function render() {
   } else if (r === 'tools/side') {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', 'side', () => brand('SideBySideLogo', 'Side by Side', null, 'Set up someone else’s iPhone'));
-    fill('body', J([S.side, S.hotspot_steps, S.custom, S.customized, S.customizable, S.account.email, taskFor('side'), taskFor('install'), busy(), ui.upload,
+    fill('body', J([S.side, S.custom, S.customized, S.customizable, S.account.email, taskFor('side'), taskFor('install'), busy(), ui.upload,
                     ui.side.picker, ui.side.net, ui.keptOpen, S.downloads]), sideBody);
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
@@ -2559,14 +2557,14 @@ function render() {
     const tool = TOOLS.find(t => r === 'tools/' + t.id);
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
-    fill('body', J([S.task, S.hotspot_steps, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
+    fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
                     S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search,
                     ...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])]),
          TOOL_BODIES[tool.id]);
   }
   // The note slot every page but My apps carries (see skeleton):
   // expiry everywhere, connection states on Install alone.
-  if (slots.note) fill('note', J([S.device.paired, S.device.reach, S.device.direct, S.device.mobile,
+  if (slots.note) fill('note', J([S.device.paired, S.device.reach, S.device.direct, S.device.direct_via, S.device.mobile,
                     S.self_pair, S.run.running, r, ui.noteDismissed, ui.hotspotTurning, expiringApps(), ui.expiryDismissed, (S.settings || {}).hotspot_tip]), statusNote);
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
   if (dirty.length) {
@@ -2919,30 +2917,13 @@ function stepMark(state) {
  *  the app is installed. */
 const stepsLeft = d => !!d && !!(d.trust || d.lc_certificate || d.notes.length);
 
-/** Ann: no countdown before the hotspot opens any more; the step
- * itself is the notice, in the install steps and a refresh's task
- * box. No Cancel of its own: it opens too fast to tap one (the
- * whole run's Cancel still stops it). */
-function hotspotStep(state, running = true) {
-  const st = !running && state === 'active' ? 'pending' : state;
-  if (!st) return null;
-  return h('li', {class: 'step ' + st, 'data-k': 'hotspot'}, stepMark(st),
-    h('span', null, 'Turning on Personal Hotspot'));
-}
-
-/** An install's steps, this iPhone's or theirs: the hotspot step
- *  sits just after Get pairing file, before Open the device link,
- *  the step that needs it (Ann: not the moment Install is tapped);
- *  while it spins, the step it belongs to waits (a dot), so only
- *  one spins. It shows only in its owner's card (`hotspot_steps`):
- *  a refresh's hotspot never lands in a finished install's steps. */
-function installSteps(steps, running, owner) {
-  const hot = S.hotspot_steps[owner];
-  return h('ol', {class: 'steps'}, steps.flatMap(s => {
-    const shown = hot === 'active' && s.state === 'active' ? 'waiting' : s.state;
-    return [h('li', {class: 'step ' + shown, 'data-k': s.key}, stepMark(shown), h('span', null, s.title)),
-      s.key === 'pair' && hot && hotspotStep(hot, running)];
-  }));
+/** An install's steps, this iPhone's or theirs, as they stand --
+ *  the old flow (Ann): no hotspot step among them; turning Personal
+ *  Hotspot on happens at Open the device link, by shortcut at once
+ *  or by the manual popup, and shows nowhere in this list. */
+function installSteps(steps) {
+  return h('ol', {class: 'steps'}, steps.map(s =>
+    h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title))));
 }
 
 function progressCard(r) {
@@ -2956,7 +2937,7 @@ function progressCard(r) {
                       h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }},
                         r.error ? 'Details' : 'Installation details'),
                     h('button', {class: 'x', type: 'button', 'aria-label': 'Close', onclick: dismissRun}, icon('close')))),
-    installSteps(r.steps, r.running, 'run'),
+    installSteps(r.steps),
     r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
     !r.running && r.error && !stopped && !ui.runPopup && h('p', {class: 'error'}, r.error),
     r.done && r.done.open && h('div', {class: 'btns'},
@@ -3358,12 +3339,10 @@ function taskBox(tool) {
   const dismiss = () => { S.task = null; render(); act('dismiss', {what: 'task'}); };
   if (t.running) {
     const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'certs', 'entitlements', 'apps'].includes(tool);
-    const hot = S.hotspot_steps.task;
     return h('div', {class: 'task running stuck', 'data-k': 'task'},
-      h('div', {class: 'line'}, spinner(hot === 'active'), h('div', {class: 'grow text'},
+      h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
       h('div', {class: 'strong'}, t.title), t.status && h('div', {class: 'meta'}, t.status)),
       stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})),
-      hot && h('ol', {class: 'steps'}, hotspotStep(hot)),
       t.progress != null && bar(t.progress));
   }
   const ok = !t.error;
@@ -4408,7 +4387,7 @@ function sideRun(r) {
       h('div', {class: 'strong'}, t.running ? 'Installing ' + r.name + ' on their iPhone' : stopped ? 'Cancelled' : 'Install stopped'),
       t.running && secondary('Cancel', () => act('cancel_task'), {small: true})),
     r.their && meta(raw(r.their)),
-    installSteps(r.steps, t.running, 'side'),
+    installSteps(r.steps),
     t.running && h('div', {class: 'status'}, meta(t.status || 'Working'), bar(t.progress)),
     !t.running && error && !stopped && [!S.error_popup && h('p', {class: 'error'}, error), steps(r.advice)],
     !t.running && h('div', {class: 'btns'}, primary('Try again', startSide, {small: true, icon: 'refresh', disabled: busy()}),
@@ -4540,7 +4519,7 @@ function settingsPage() {
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
     S.settings, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
-    taskFor('settings'), taskFor('account'), taskFor('about'), S.hotspot_steps, S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
+    taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
     wg && wg.error]};
 }
 
@@ -4575,7 +4554,7 @@ window.addEventListener('scroll', drawCollapseAll, {passive: true});
 /** The portal's page: its title, the short name of the one it goes back to, what it's drawn from and how. */
 function portalPage() {
   const [part, id] = (ui.portal || '').split('/');
-  const of = [S.account, S.portal, S.app_ids, S.certs, S.device.udid, S.device.name, taskFor('portal'), S.hotspot_steps, busy(), ui.search, ui.groups];
+  const of = [S.account, S.portal, S.app_ids, S.certs, S.device.udid, S.device.name, taskFor('portal'), busy(), ui.search, ui.groups];
   if (!part) return {title: 'Developer portal', back: 'Settings', of, body: portalBody};
   if (id) return {title: (appId(id) || {name: 'App ID'}).name, back: 'App IDs', of, body: () => appIdBody(id)};
   return {title: PORTAL[part].title, back: 'Developer portal', of, body: () => portalList(part)};

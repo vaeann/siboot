@@ -317,11 +317,15 @@ class Way(unittest.TestCase):
         self.assertEqual(self.dials, [AT_WIFI])
         d = self.app.snapshot()["device"]
         self.assertEqual((d["reach"], d["direct"], d["backup"], d["ios"]), ("direct", True, True, "27.3"))
+        self.assertEqual(d["direct_via"], "wifi")
 
     def test_the_hotspot_on_mobile_data(self):
         self.net = MOBILE_HOTSPOT
         self.start()
         self.assertEqual((self.ended()["error"], self.dials), ("", [AT_HOTSPOT]))
+        # Ann: cellular with the hotspot on read "Wi-Fi direct" up top.
+        d = self.app.snapshot()["device"]
+        self.assertEqual((d["reach"], d["direct_via"]), ("direct", "hotspot"))
 
     def test_wifi_then_the_hotspot_then_the_backup(self):
         self.net, self.up = WIFI + HOTSPOT, True
@@ -459,8 +463,8 @@ class Way(unittest.TestCase):
         self.patch(app_mod.App, "open_app", shortcut)
         self.start()
         self.assertEqual((self.ended()["error"], self.dials), ("", [AT_HOTSPOT]))
-        self.assertIsNone(self.app.snapshot()["hotspot_steps"]["task"],
-                          "a finished task leaves no hotspot step behind")
+        self.assertNotIn("hotspot_steps", self.app.snapshot(),
+                         "the old flow: no hotspot step anywhere")
 
 
 
@@ -475,7 +479,8 @@ class Way(unittest.TestCase):
         self.question(kind="connection", waiting=app_mod.WAITING_NETWORK)
         self.net = MOBILE_HOTSPOT
         self.assertEqual((self.ended()["error"], self.dials), ("", [AT_WIFI, AT_HOTSPOT]))
-        self.assertEqual(self.app.snapshot()["device"]["reach"], "direct")
+        d = self.app.snapshot()["device"]
+        self.assertEqual((d["reach"], d["direct_via"]), ("direct", "hotspot"))
 
     def test_the_hotspot_turned_on_beside_wifi_is_dialled_first(self):
         self.fails = {AT_WIFI: session.OpenError("hung up")}
@@ -581,6 +586,14 @@ class Way(unittest.TestCase):
         self.app.check_network()
         self.until(lambda s: s["device"]["reach"] == "direct", "the look")
         self.assertEqual((asked, self.app.snapshot()["device"]["vpn"]), ([], None))
+        self.assertEqual(self.app.snapshot()["device"]["direct_via"], "wifi")
+        # Cellular with the hotspot on: hotspot, never Wi-Fi (Ann).
+        self.net = MOBILE_HOTSPOT
+        self.app.check_network()
+        self.until(lambda s: s["device"]["direct_via"] == "hotspot", "the hotspot look")
+        self.net = WIFI
+        self.app.check_network()
+        self.until(lambda s: s["device"]["direct_via"] == "wifi", "back on Wi-Fi")
         # Its own steps are open: it's asked.
         self.app.check_network(backup=True)
         self.until(lambda s: s["device"]["vpn"] is False, "the loopback asked")
@@ -668,7 +681,7 @@ class Way(unittest.TestCase):
         run = self.finished()
         self.assertEqual((run["error"], [x["state"] for x in run["steps"]]), ("", ["done"] * 8))
         self.assertEqual((run["steps"][0]["title"], self.dials, self.on), ("Connect with no VPN", [AT_WIFI], [AT_WIFI]))
-        self.assertIsNone(self.app.snapshot()["hotspot_steps"]["run"], "no hotspot needed: its step never shows")
+        self.assertNotIn("hotspot_steps", self.app.snapshot(), "no hotspot step in the steps")
 
     def test_an_install_waits_for_a_network(self):
         # Mobile data alone, automatic hotspot off: the hotspot is
@@ -685,8 +698,7 @@ class Way(unittest.TestCase):
         snap = self.app.snapshot()
         self.assertEqual(snap["run"]["steps"][0]["title"], "Connect with no VPN",
                          "step 1 says what its check found, during the run")
-        self.assertEqual(snap["hotspot_steps"]["run"], "active",
-                         "the hotspot step shows once found needed, opening by hand")
+        self.assertNotIn("hotspot_steps", snap, "no hotspot step: the popup is the notice")
         self.net = MOBILE_HOTSPOT
         self.assertEqual(self.finished()["error"], "")
 
@@ -706,17 +718,16 @@ class Way(unittest.TestCase):
 
         def first(app, record):
             snap = app.snapshot()
-            checked.append((snap["hotspot_steps"]["run"], snap["run"]["steps"][0]["title"]))
+            checked.append(snap["run"]["steps"][0]["title"])
             connection_first(app, record)
             snap = app.snapshot()
-            checked.append((snap["hotspot_steps"]["run"], snap["run"]["steps"][0]["title"]))
+            checked.append(snap["run"]["steps"][0]["title"])
 
         self.patch(app_mod.App, "connection_first", first)
 
         def shortcut(app, url):
             snap = app.snapshot()
-            opened.append((url, snap["hotspot_steps"]["run"],
-                           {x["key"]: x["state"] for x in snap["run"]["steps"]}))
+            opened.append((url, {x["key"]: x["state"] for x in snap["run"]["steps"]}))
             self.net = MOBILE_HOTSPOT
             return True
 
@@ -726,22 +737,18 @@ class Way(unittest.TestCase):
         self.assertEqual((run["error"], self.dials, self.on), ("", [AT_HOTSPOT], [AT_HOTSPOT]))
         self.assertEqual(len(opened), 1)
         self.assertIn("shortcuts://run-shortcut", opened[0][0])
-        self.assertEqual(opened[0][1], "active")
-        self.assertEqual((opened[0][2]["network"], opened[0][2]["pair"], opened[0][2]["connect"]),
+        self.assertEqual((opened[0][1]["network"], opened[0][1]["pair"], opened[0][1]["connect"]),
                          ("done", "done", "active"),
                          "the hotspot opens at Open the device link, not before")
-        self.assertEqual(self.app.snapshot()["hotspot_steps"]["run"], "done")
-        self.assertIsNone(self.app.snapshot()["hotspot_steps"]["task"],
-                          "the finished install's card keeps its own hotspot step")
+        self.assertNotIn("hotspot_steps", self.app.snapshot())
         self.assertIsNone(self.app.snapshot()["question"])
-        self.assertEqual(checked, [(None, "Check the connection"), ("pending", "Connect with no VPN")],
-                         "no hotspot step and no route title until step 1's check finds them")
+        self.assertEqual(checked, ["Check the connection", "Connect with no VPN"],
+                         "no route title until step 1's check finds it")
 
 
     def test_cancelling_an_install_while_the_hotspot_opens_freezes_the_steps(self):
-        # Ann's video: Check connection and Turning on Personal Hotspot
-        # both spinning, then Cancel -- and the cancelled card showed
-        # four checkmarks (direct, hotspot, pairing file, device link)
+        # Ann's video: two steps spinning, then Cancel -- and the
+        # cancelled card showed four checkmarks
         # because the worker finished its dial behind the cancel and
         # marked the steps done. Cancelling freezes the steps: the
         # bridge appearing afterwards changes nothing on the card.
@@ -751,7 +758,8 @@ class Way(unittest.TestCase):
                    lambda: dict(settings(), auto_hotspot=True))
         self.patch(app_mod.App, "open_app", lambda app, url: True)
         self.install()
-        self.until(lambda s: s["hotspot_steps"]["run"] == "active", "the hotspot step")
+        self.until(lambda s: {x["key"]: x["state"] for x in s["run"]["steps"]}["connect"] == "active",
+                   "Open the device link, opening the hotspot")
         self.app.cancel_install()
         self.net = MOBILE_HOTSPOT      # the bridge arrives after Cancel
         run = self.finished()
@@ -762,7 +770,7 @@ class Way(unittest.TestCase):
         self.assertEqual([x["state"] for x in run["steps"]], ["done", "done"] + ["pending"] * 6)
         self.assertEqual(run["steps"][0]["title"], "Connect with no VPN",
                          "step 1 already said what it found before Cancel")
-        self.assertEqual(self.app.snapshot()["hotspot_steps"]["run"], "pending")
+        self.assertNotIn("hotspot_steps", self.app.snapshot())
         self.assertEqual(self.dials, [])
 
     def test_an_installs_link_waits_too(self):
