@@ -89,9 +89,14 @@ class RangeClient:
         self.data, self.refuse, self.head_status = data, refuse, head_status
         self.fetched, self.ranges, self.whole = 0, [], None
 
-    def head(self, url):
+    def head(self, url, headers=None):
+        # Like raw.githubusercontent: a plain HEAD (the client asks
+        # for gzip) gets a weak ETag, an identity one the strong
+        # ETag the Range answers carry. Asking HEAD for anything
+        # else makes the two look like different files.
+        etag = '"v1"' if (headers or {}).get("Accept-Encoding") == "identity" else 'W/"v1"'
         return RangeResponse(self.head_status, url, headers={
-            "Content-Length": str(len(self.data)), "ETag": '"v1"'})
+            "Content-Length": str(len(self.data)), "ETag": etag})
 
     def get(self, url, headers=None):
         asked = (headers or {}).get("Range", "")

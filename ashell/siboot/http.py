@@ -384,7 +384,11 @@ class RangeFile:
         by HEAD, or by asking for its first byte where HEAD says
         nothing useful."""
         try:
-            r = self.client.head(self.url)
+            # Ask for the same representation the pieces will be read
+            # as: some servers (raw.githubusercontent) answer a plain
+            # HEAD with a weak ETag and an identity Range with a
+            # strong one, and the two never match.
+            r = self.client.head(self.url, headers={"Accept-Encoding": "identity"})
         except HttpError:
             r = None
         if r is not None:
