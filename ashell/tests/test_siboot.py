@@ -807,6 +807,11 @@ class Page(unittest.TestCase):
         self.assertIn(".acct-feature.signing {", page)
         self.assertNotIn("feature('sign',", page)
         self.assertNotIn(".acct-feature.sign {", page)
+        # Ann: the three rows centred as one block; the first icon is
+        # an iOS-style signature, not a person.
+        self.assertIn("grid-template-columns: minmax(0, max-content)", page)
+        self.assertIn("M3.2 19.4h17.6", page)
+        self.assertNotIn("M14 10.7a3.4 3.4", page)
 
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
