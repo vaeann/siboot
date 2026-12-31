@@ -607,7 +607,13 @@ class Verify(unittest.TestCase):
     def test_verified_on_import_over_wifi(self):
         self.lockdown = (verify.VERIFIED, UDID)
         _, remote = remote_keys()
-        said = self.bring(dict(KEYS.record(udid=None), **remote))
+        with mock.patch.object(app_mod, "log") as logged:
+            said = self.bring(dict(KEYS.record(udid=None), **remote))
+        lines = [c.args[0] for c in logged.call_args_list
+                 if c.args and str(c.args[0]).startswith("pairing: imported")]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("lockdown=verified remote=pending", lines[0])
+        self.assertIn("said: Pairing file verified and imported", lines[0])
         # Ann: Lockdown verified is enough -- RemotePairing still to
         # verify is not mentioned, the toast stays short.
         self.assertEqual(said, "Pairing file verified and imported")

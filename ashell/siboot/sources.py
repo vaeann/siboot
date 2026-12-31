@@ -95,6 +95,8 @@ def get(c, url, accept):
         try:
             r = c.get(url, headers={"Accept": accept})
             if r.status < 500 or not waits:
+                if len(waits) < 2:      # it answered after a retry: say so
+                    log("sources: %s: answered after retrying (HTTP %d)" % (url, r.status))
                 return r
             r.read()
             why = "HTTP %d" % r.status
@@ -102,6 +104,7 @@ def get(c, url, accept):
             if e.timeout:
                 raise http.HttpError("it did not answer in time", True)
             if not waits:
+                log("sources: %s: still no answer after retrying (%s)" % (url, e))
                 raise
             why = str(e)
         wait = waits.pop(0)

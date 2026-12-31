@@ -1230,7 +1230,18 @@ class Page(unittest.TestCase):
         self.assertIn("'Loopback available', 'No VPN connection',", page)
         # Ann: RemotePairing pending says 需开回环验证 (turn on
         # Loopback to verify); Lockdown pending stays 记录待验证.
-        self.assertIn("'Turn on Loopback to verify', loopbackLocal,", page)
+        self.assertIn("'Turn on Loopback to verify', () => loopbackLocal(true),", page)
+        # Ann: Loopback's popup reads by entry -- a connection card
+        # just turning it on (打开回环, no record, no direct pitch),
+        # the RemotePairing record row explaining the record first
+        # (本机回环, with Import pairing file). The old iOS-only and
+        # have-a-computer texts are gone.
+        self.assertIn("title: record ? 'Backup connection' : 'Turn on Loopback'", page)
+        self.assertIn("record && importPairingButton({})", page)
+        self.assertIn("'Turn on Loopback to connect to this iPhone. Loopback is turned on", page)
+        self.assertNotIn("iOS only lets siboot V connect", page)
+        self.assertNotIn("Have a computer? With a pairing file made there", page)
+        self.assertNotIn("WHY_LOOPBACK", page)
         # Ann: with Lockdown verified, RemotePairing pending is no
         # orange warning -- grey badge.
         self.assertIn("verdictOf(d, 'lockdown') === 'verified')];", page)
@@ -1257,6 +1268,10 @@ class Page(unittest.TestCase):
         self.assertIn('"Loopback available": "回环可用"', zh)
         self.assertIn('"Record still to verify": "记录待验证"', zh)
         self.assertIn('"Turn on Loopback to verify": "需开回环验证"', zh)
+        self.assertIn('打开回环就能连接这台 iPhone。回环在免费的 WireGuard App 里打开，'
+                      '只在这台 iPhone 上运行，只传输 siboot V 的连接，不会经过你的上网流量。', zh)
+        self.assertIn('回环在免费的 WireGuard App 里打开，只在这台 iPhone 上运行，'
+                      '只传输 siboot V 的连接，不会经过你的上网流量。', zh)
         self.assertIn("\"Not this iPhone's record\": \"不是本机记录\"", zh)
         self.assertIn('"Lockdown record": "Lockdown 记录"', zh)
         self.assertIn('"RemotePairing record": "RemotePairing 记录"', zh)
@@ -1533,7 +1548,7 @@ class Page(unittest.TestCase):
         const directLocal = () => 'direct', turnOnHotspot = () => 'hotspot', checkConnection = () => {};
         const loopbackLocal = () => {}, hotspotTipOff = () => false;
         const importPairingButton = o => ({label: (o || {}).label || 'Import pairing file'}), knobSwitch = () => ({}), h = () => ({});
-        const neverHotspotTip = () => {}, PAIRING_FILE = '', WHY_LOOPBACK = 'why', TRY_OTHER = 'try';
+        const neverHotspotTip = () => {}, PAIRING_FILE = '', TRY_OTHER = 'try';
         const primary = (label, onclick, o) => ({label, onclick, o});
         const secondary = (label, onclick, o) => ({label, onclick, o});
         const noteCard = (ic, tone, title, text, buttons, extra, close) =>

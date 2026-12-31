@@ -360,6 +360,19 @@ def tcp_echo(host, wait):
         listener.close()
 
 
+_miss_logged = {}       # host -> when a miss was last logged (Ann: no spam)
+
+
+def _log_miss(host, text):
+    """A loopback miss, logged at most once a minute per host: the page
+    rechecks every few seconds while the loopback popup is open, and each
+    miss used to write a line (Ann's log, 2026-12-31)."""
+    now = time.monotonic()
+    if now - _miss_logged.get(host, -60) >= 60:
+        _miss_logged[host] = now
+        log(text)
+
+
 def vpn_up(tries=2, quiet=False):
     """Whether the loopback answers (a connection to 10.7.0.1 comes back).
     `quiet`: a miss isn't logged (a popup asks every second)."""
@@ -376,12 +389,13 @@ def vpn_up(tries=2, quiet=False):
         wait = 5.0 if at and (netinfo.discover_vpn() or {}).get("kind") == WIREGUARD else 0.8
         try:
             if tcp_echo(host, wait):
+                _miss_logged.pop(host, None)
                 return True
             if not quiet:
-                log("device: nothing came back from %s" % host)
+                _log_miss(host, "device: nothing came back from %s" % host)
         except OSError as e:
             if not quiet:
-                log("device: %s: %s" % (host, e))
+                _log_miss(host, "device: %s: %s" % (host, e))
     return False
 
 

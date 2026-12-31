@@ -645,7 +645,9 @@ def action(app, r, web):
     """What a tap on the page asks for. Long work runs as a task, and the page
     follows it in the state."""
     a = _s(r, "action")
-    if a not in ("answer", "check", "delete_log", "page_error"):
+    # "settings" saves on every change (a colour drag: a line each 300 ms);
+    # logging it buried the log (Ann).
+    if a not in ("answer", "check", "delete_log", "page_error", "settings"):
         log("page: %s" % " ".join(filter(None, (a, _s(r, "do")))))
     ok = {"ok": True}
     # `auto`: the page's own load as a tool's page opens, not a tap. `alone`: a Shortcut's command (main.run_there).

@@ -907,15 +907,38 @@ def candidate_servers(client, home=""):
     route = saved_route(home)
     out = [route[0]] if route else []
     out += [s for s in anisette.SERVERS if s not in out]
+    for a in _listed_servers(client):
+        if a not in out:
+            out.append(a)
+    return out
+
+
+def _listed_servers(client):
+    """Extra servers from SideStore's live list, cached a day: sign-in used
+    to fetch it (up to 10 s) before trying even the saved server (Ann). A
+    stale cache still serves when the fetch fails."""
+    try:
+        saved = json.loads(state.read_text("anisette-servers.json"))
+        cached = [a for a in saved["servers"] if isinstance(a, str)]
+        if time.time() - saved["at"] < 86400:
+            return cached
+    except (ValueError, KeyError, TypeError):
+        cached = []
     try:
         listed = client.get(SERVER_LIST, timeout=10).json().get("servers") or []
     except (http.HttpError, AttributeError):
-        listed = []
+        return cached
+    out = []
     for s in listed:
         if isinstance(s, dict) and s.get("kind") in (1, 2) and isinstance(s.get("address"), str):
             a = s["address"].rstrip("/")
             if a.startswith("https://") and a not in out:
                 out.append(a)
+    try:
+        state.write_private(state.path("anisette-servers.json"),
+                            json.dumps({"at": time.time(), "servers": out}))
+    except OSError:
+        pass
     return out
 
 

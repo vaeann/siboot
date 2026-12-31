@@ -1879,7 +1879,6 @@ const ui = {
 // that needs no VPN (`device.direct`), over Wi-Fi or Personal Hotspot, and over the backup connection only when that
 // didn't work; with any other, over Wi-Fi with Loopback on.
 const TRY_OTHER = 'Try the other network first: Personal Hotspot if you’re on Wi-Fi, or Wi-Fi if you’re on Personal Hotspot.';
-const WHY_LOOPBACK = 'iOS only lets siboot V connect to this iPhone through a loopback VPN. You set it up once.';
 // Ann's nine short states: the pairing file's lockdown record (`d.direct`)
 // decides the no-VPN states, the rest are Loopback's. Before the first look
 // it's grey and guesses nothing.
@@ -3958,7 +3957,7 @@ function recordRows(d) {
           // warning: grey badge, it verifies when Loopback is used.
           row('RemotePairing record', records.remote, verdictOf(d, 'remote'),
               'Loopback available', 'No VPN connection',
-              'Turn on Loopback to verify', loopbackLocal,
+              'Turn on Loopback to verify', () => loopbackLocal(true),
               verdictOf(d, 'lockdown') === 'verified')];
 }
 /** Ann: 解除配对只在配对页，占原重新配对按钮的位置；解除后这里
@@ -6365,17 +6364,19 @@ function connectionPopup(q) {
 /** Loopback's steps (SideInstaller's LoopbackSetup). `waiting`: what siboot waits for, when it's siboot's question;
  *  `after`: shown once this iPhone wasn't reached with no VPN. */
 function loopbackBody(waiting, after, explain) {
-  const L = S.loopback, direct = S.device.direct;
+  const L = S.loopback;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    after ? h('p', {class: 'strong'}, 'Still not connecting? Use the backup connection:')
-          : h('p', {class: 'lead'}, direct ? 'You only need this when siboot V can’t connect to this iPhone by itself.' : WHY_LOOPBACK),
-    h('p', {class: 'msg'}, (direct ? 'It goes through Loopback, a VPN you turn on in the free WireGuard app.'
-                                   : 'Loopback is a VPN you turn on in the free WireGuard app.') +
-                           ' It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'),
-    // Ann: opened from the RemotePairing record row, say what that
-    // record is; the waiting and backup variants stay as they were.
+    after && h('p', {class: 'strong'}, 'Still not connecting? Use the backup connection:'),
+    // Ann: two entries, two texts. From a connection card, just
+    // turning Loopback on -- no record, no direct-connection pitch.
+    // From the RemotePairing record row, what that record is first,
+    // then Loopback's steps. Waiting takes the connection text;
+    // the backup variant keeps its lead and the short text.
     explain && h('p', {class: 'msg'}, 'A RemotePairing record is the credential left from pairing this iPhone with itself or importing a pairing file. With it, turn on Loopback to connect; without a direct-connection record, this is the one siboot V relies on. A pairing file exported with iLoader on a computer holds both records.'),
+    h('p', {class: 'msg'}, explain || after
+      ? 'Loopback is turned on in the free WireGuard app. It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'
+      : 'Turn on Loopback to connect to this iPhone. Loopback is turned on in the free WireGuard app. It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'),
     steps(['Get WireGuard from the App Store.',
            'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
            APP() + ' › siboot.',
@@ -6384,22 +6385,23 @@ function loopbackBody(waiting, after, explain) {
       secondary('Save ' + L.conf, save, {icon: 'file', small: true})),
     notes(['Loopback works only on Wi-Fi, and only while siboot V is open.',
            'iOS runs one VPN at a time, so turning on Loopback turns off any other.',
-           'Still have LocalDevVPN? Connecting it works too.',
-           !direct && 'Have a computer? With a pairing file made there (iLoader’s, or idevice_pair’s “Lockdown”), siboot V needs no VPN: ' +
-                      'import it in Tools › Pairing.'].filter(Boolean)),
+           'Still have LocalDevVPN? Connecting it works too.']),
     waitLine(waiting),
   ];
 }
 
 /** Loopback's steps from a tap (the Install tab, Settings). Opened while it's off, they close by themselves once it's on. */
-function loopbackLocal() {
+function loopbackLocal(explain) {
+  const record = explain === true;   // the record row's entry; other taps pass their event
   const check = async () => {
     const j = await act('check', {now: true});
     if (j.ok && !j.on) toast(j.message, true);
   };
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    build: () => popup({icon: 'link', title: S.device.direct ? 'Backup connection' : 'Turn on Loopback', body: loopbackBody(null, false, true),
-      actions: [primary('Check again', check, {icon: 'refresh'}), closing('Close', closeLocal)]})});
+    build: () => popup({icon: 'link', title: record ? 'Backup connection' : 'Turn on Loopback',
+      body: loopbackBody(null, false, record),
+      actions: [primary('Check again', check, {icon: 'refresh'}),
+                record && importPairingButton({}), closing('Close', closeLocal)].filter(Boolean)})});
 }
 
 function connectingPopup() {

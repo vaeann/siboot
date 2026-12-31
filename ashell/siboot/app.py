@@ -988,10 +988,18 @@ class App:
         and is logged."""
         if self.busy():
             return
+        with self.lock:
+            if getattr(self, "_looking", False):
+                return      # one look at a time: the page asks every 3 s
+            self._looking = True
 
         def look():
-            if backup or not self.direct_ready():
-                self.note_route(session_mod.route())
+            try:
+                if backup or not self.direct_ready():
+                    self.note_route(session_mod.route())
+            finally:
+                with self.lock:
+                    self._looking = False
 
         threading.Thread(target=look, daemon=True, name="route").start()
 
@@ -3356,8 +3364,6 @@ class App:
         with self.lock:
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
         self.refresh_device(record)
-        log("pairing: imported %s (%d bytes, %s record%s)" % (
-            record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else ""))
         # An imported file skips the pairing that has iOS ask for the local
         # network, which blocks a connection to this iPhone's own address
         # without it: ask now, in front, before verifying.
@@ -3380,11 +3386,19 @@ class App:
             verify.restore(kept_verdicts)
             self.refresh_device(old)
             self.note_reach(bool(self.snapshot_device().get("vpn")))
-            log("pairing: %s proved another iPhone's; the pairing before it is back" % record.imported)
             self.import_notice = {"kind": "not_this_iphone"}
-            return NOT_THIS_IPHONE
-        if verify.REFUSED in present:
+            said = NOT_THIS_IPHONE + " (the pairing before it is back)"
+        elif verify.REFUSED in present:
             self.import_notice = {"kind": "not_this_iphone"}
+            said = NOT_THIS_IPHONE
+        else:
+            said = None
+        if said is not None:
+            log("pairing: imported %s (%d bytes, %s record%s), lockdown=%s remote=%s, said: %s" % (
+                record.imported, len(raw), k.records(),
+                "s" if k.remote and k.lockdown else "",
+                verdicts.get(verify.LOCKDOWN) or "none",
+                verdicts.get(verify.REMOTE) or "none", said))
             return NOT_THIS_IPHONE
         # Ann: the toast only names what still needs doing, short, no
         # filename. A verified Lockdown record is enough: RemotePairing
@@ -3392,15 +3406,24 @@ class App:
         # is really used).
         lockdown, remote = verdicts.get(verify.LOCKDOWN), verdicts.get(verify.REMOTE)
         if lockdown == verify.VERIFIED or (present and all(v == verify.VERIFIED for v in present)):
-            return "Pairing file verified and imported"
-        if lockdown == verify.PENDING and remote == verify.PENDING:
-            return "Pairing file imported, waiting to verify"
-        if lockdown == verify.PENDING and (remote == verify.VERIFIED
-                                            or not session_mod.direct_endpoints()):
-            return "Lockdown needs Wi-Fi or Personal Hotspot to verify"
-        if lockdown == verify.PENDING:
-            return "Verification failed, try again later"
-        return "RemotePairing needs Loopback on to verify"
+            said = "Pairing file verified and imported"
+        elif lockdown == verify.PENDING and remote == verify.PENDING:
+            said = "Pairing file imported, waiting to verify"
+        elif lockdown == verify.PENDING and (remote == verify.VERIFIED
+                                              or not session_mod.direct_endpoints()):
+            said = "Lockdown needs Wi-Fi or Personal Hotspot to verify"
+        elif lockdown == verify.PENDING:
+            said = "Verification failed, try again later"
+        else:
+            said = "RemotePairing needs Loopback on to verify"
+        # Ann: the log says what was imported, how each record verified,
+        # and which toast the page showed -- one line, so a log alone
+        # answers "did the reminder show".
+        log("pairing: imported %s (%d bytes, %s record%s), lockdown=%s remote=%s, said: %s" % (
+            record.imported, len(raw), k.records(),
+            "s" if k.remote and k.lockdown else "",
+            lockdown or "none", remote or "none", said))
+        return said
 
     def pair_again(self):
         if not flow.can_self_pair():

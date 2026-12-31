@@ -240,9 +240,10 @@ def claim_info(claim, advertised):
     return info
 
 
-def advertised(client, server, timeout=30):
+def advertised(client, server, timeout=5):
     """What `server` advertises (/v3/client_info). Servers on Apple's Android
-    library are refused: Apple turns down their token (-80046)."""
+    library are refused: Apple turns down their token (-80046). 5 s, as the
+    settings probe: a dead server shouldn't hold sign-in up for 30 (Ann)."""
     reached = False
     try:
         r = client.get(server + "/v3/client_info", timeout=timeout)
