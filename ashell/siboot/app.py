@@ -1104,7 +1104,9 @@ class App:
         on: a popup says what to turn on, another network first, and closes
         by itself as soon as there's something new to try: an address siboot
         didn't just dial, or the backup. Its Try again dials the same ones.
-        The addresses to dial then, [] when it's the backup that came on.
+        The addresses to dial then, [] when it's the backup that came on, or
+        when Wi-Fi went off under it and it's mobile data alone now (the
+        hotspot is _dial's next move then).
         Where nothing can be asked (a page's own load, `siboot refresh`
         without the page), NoRoute says it."""
         backup = ways_of(record)["backup"]
@@ -1130,6 +1132,15 @@ class App:
             if backup and self.backup_on():
                 log("device: the backup connection is on after %.0f s" % waited)
                 self.set_network_title(False)
+                return True
+            action = self.mobile.action()
+            if not now and netinfo.links().mobile_only \
+                    and not (action is not None and action.hotspot_declined):
+                # Ann: Wi-Fi turned off under this popup, after its old
+                # address was dialled in vain -- mobile data alone now, so
+                # leave the wait and let _dial turn the hotspot on (or ask
+                # for it) instead of waiting here for another network.
+                log("device: mobile data alone now; the hotspot instead of waiting here")
                 return True
             stage = FAILED_HERE if tried else NETWORK
             if not tried and not now and netinfo.links().wifi:
@@ -1201,17 +1212,27 @@ class App:
             s = self.session
             kept = False
             if s is not None:
-                try:
-                    dm = bounded(lambda: services.developer_mode(s), 10, session_mod.NO_ROUTE)
-                    with self.lock:
-                        self.i["device"]["devmode"] = dm
-                    self.set_network_title(getattr(s, "direct", None) is not None)
-                    return s
-                except Exception:
-                    log("device: the kept tunnel doesn't answer; opening a new one")
+                if getattr(s, "direct", None) is not None and not session_mod.direct_endpoints() \
+                        and netinfo.links().mobile_only:
+                    # Ann: Wi-Fi turned off under a kept direct tunnel -- its
+                    # address is gone, so don't spend the probe's 10 seconds
+                    # asking it; close it and go straight to the hotspot.
+                    log("device: mobile data alone and no direct address; closing the kept direct tunnel")
                     s.close()
                     self.session = None
                     kept = True
+                else:
+                    try:
+                        dm = bounded(lambda: services.developer_mode(s), 10, session_mod.NO_ROUTE)
+                        with self.lock:
+                            self.i["device"]["devmode"] = dm
+                        self.set_network_title(getattr(s, "direct", None) is not None)
+                        return s
+                    except Exception:
+                        log("device: the kept tunnel doesn't answer; opening a new one")
+                        s.close()
+                        self.session = None
+                        kept = True
             record = flow.load_record()
             if record is None:
                 raise NotPairedYet(not_paired())
@@ -1289,6 +1310,13 @@ class App:
                 return s
             if said is not None:
                 raise said
+            if ways and self.mobile.can_ask() and not session_mod.direct_endpoints() \
+                    and netinfo.links().mobile_only:
+                # Ann: Wi-Fi turned off while its old address was being
+                # dialled -- that address is gone and it's mobile data
+                # alone now, so the hotspot below, not a wait for another
+                # network that would never turn it on.
+                ways = []
             if not ways and netinfo.links().mobile_only and self.mobile.can_ask():
                 # Ann: direct first. Mobile data alone and nowhere to dial
                 # from, the loopback on or not: Personal Hotspot's bridge is
@@ -1372,6 +1400,9 @@ class App:
         from, or None when its Cancel was tapped: the backup connection
         then, as if direct hadn't been tried. Cancelling the whole run
         still raises Cancelled."""
+        # Ann: the header still said Wi-Fi direct here -- it isn't refreshed
+        # while a task runs, so say what this check found: hotspot needed.
+        self.note_reach(False)
         action = self.mobile.action()
         if action is not None and action.hotspot_declined:
             return None
@@ -2468,6 +2499,10 @@ class App:
             self.set_network_title(True)
             return
         if netinfo.links().mobile_only and self.mobile.can_ask():
+            # Ann: the header still said Wi-Fi direct after Wi-Fi was
+            # turned off -- a running install doesn't refresh it, so this
+            # check updates it: hotspot needed, until the bridge dials.
+            self.note_reach(False)
             self.set_network_title(True)
             return
         backup = ways_of(record)["backup"]
@@ -2475,7 +2510,9 @@ class App:
             self.set_network_title(False)
             return
         ways = self.wait_for_way(record, [])
-        self.set_network_title(bool(ways))
+        # [] with mobile data alone: Wi-Fi went off under the popup, and
+        # step 3 turns the hotspot on -- still the no-VPN route.
+        self.set_network_title(bool(ways) or netinfo.links().mobile_only)
 
     def loopback_first(self, build, c):
         """An install's first step with any other pairing file, or before this

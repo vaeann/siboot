@@ -482,6 +482,120 @@ class Way(unittest.TestCase):
         d = self.app.snapshot()["device"]
         self.assertEqual((d["reach"], d["direct_via"]), ("direct", "hotspot"))
 
+    def test_wifi_turned_off_while_its_old_address_is_dialled(self):
+        # Ann: Wi-Fi turned off just before Install, its old address still
+        # reported and dialled in vain -- by the time that fails it's
+        # mobile data alone, so the hotspot turns on instead of a wait for
+        # another network. The header, stale at Wi-Fi direct, says the
+        # hotspot is needed while it opens, then hotspot direct.
+        self.net, self.up = WIFI + CELL, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        opened = []
+
+        def dial(record, where):
+            self.dials.append(where)
+            if where == AT_WIFI:
+                self.net = MOBILE       # Wi-Fi fully off during the dial
+                raise session.OpenError("hung up")
+            return Dialled(where)
+
+        self.patch(session, "Session", dial)
+
+        def shortcut(app, url):
+            d = app.snapshot()["device"]
+            opened.append((d["reach"], d["direct_via"]))
+            self.net = MOBILE_HOTSPOT
+            return True
+
+        self.patch(app_mod.App, "open_app", shortcut)
+        app = app_mod.App()
+        with app.lock:
+            app.i["device"].update(reach="direct", direct_via="wifi")
+        self.start(app=app)
+        self.assertEqual((self.ended()["error"], self.dials), ("", [AT_WIFI, AT_HOTSPOT]))
+        self.assertEqual(opened, [("network", None)])
+        d = self.app.snapshot()["device"]
+        self.assertEqual((d["reach"], d["direct_via"]), ("direct", "hotspot"))
+        self.assertIsNone(self.app.snapshot()["question"])
+
+    def test_wifi_turned_off_under_the_wait_popup_turns_the_hotspot_on(self):
+        # The same, one beat later: the old address already failed and the
+        # wait-for-another-network popup is up when Wi-Fi goes fully off.
+        # Mobile data alone then leaves that wait for the hotspot.
+        self.net, self.up = WIFI + CELL, False
+        self.fails = {AT_WIFI: session.OpenError("hung up")}
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        opened = []
+
+        def shortcut(app, url):
+            opened.append(url)
+            self.net = MOBILE_HOTSPOT
+            return True
+
+        self.patch(app_mod.App, "open_app", shortcut)
+        self.start()
+        self.question(kind="connection", stage="failed")
+        self.net = MOBILE
+        self.assertEqual((self.ended()["error"], self.dials), ("", [AT_WIFI, AT_HOTSPOT]))
+        self.assertEqual(len(opened), 1)
+        self.assertIsNone(self.app.snapshot()["question"])
+
+    def test_cancelling_the_hotspot_doesnt_bounce_back_to_it(self):
+        # No backup to fall back to: cancelling the hotspot popup leaves
+        # the wait-for-a-network popup, and mobile data alone there must
+        # not send it straight back to the hotspot popup, round and round.
+        self.record, self.net, self.up = self.lockdown_only, MOBILE, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=False))
+        self.start()
+        q = self.question(kind="mobile", stage="hotspot")
+        self.app.answer(q["id"], None)
+        q = self.question(kind="connection", stage="network")
+        time.sleep(1.0)
+        self.assertEqual(self.app.snapshot()["question"]["id"], q["id"])
+        self.app.cancel_task()
+        self.until(lambda s: not self.app.busy(), "the task's end")
+        self.assertEqual(self.dials, [])
+
+    def test_a_kept_direct_tunnel_is_not_asked_on_mobile_data_alone(self):
+        # Ann: Wi-Fi turned off under the tunnel siboot kept -- asking it
+        # whether it still answers took the probe's whole 10 seconds before
+        # the hotspot. Its address is gone, so it's closed at once. On
+        # Wi-Fi still, the kept tunnel is asked and reused as before.
+        self.net, self.up = MOBILE, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        self.patch(app_mod.App, "open_app",
+                   lambda app, url: setattr(self, "net", MOBILE_HOTSPOT) or True)
+        asked = []
+        self.patch(services, "developer_mode",
+                   lambda s: asked.append(s.where) or True)
+        app = app_mod.App()
+        kept = Dialled(AT_WIFI)
+        app.session = kept
+        started = time.monotonic()
+        self.start(job=lambda a: a.device() and "read", app=app)
+        self.assertEqual((self.ended()["error"], self.dials), ("", [AT_HOTSPOT]))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse(kept.alive)
+        self.assertEqual(asked, [AT_HOTSPOT], "the kept tunnel was never asked")
+        # Wi-Fi still there: asked, and the same tunnel carries on.
+        self.net, self.dials = WIFI, []
+        asked.clear()
+        app = app_mod.App()
+        kept = Dialled(AT_WIFI)
+        app.session = kept
+        self.start(job=lambda a: a.device() and "read", app=app)
+        self.assertEqual((self.ended()["error"], self.dials), ("", []))
+        self.assertTrue(kept.alive)
+        self.assertEqual(asked, [AT_WIFI])
+
     def test_the_hotspot_turned_on_beside_wifi_is_dialled_first(self):
         self.fails = {AT_WIFI: session.OpenError("hung up")}
         self.start()
@@ -745,6 +859,39 @@ class Way(unittest.TestCase):
         self.assertEqual(checked, ["Check the connection", "Connect with no VPN"],
                          "no route title until step 1's check finds it")
 
+
+    def test_an_install_on_mobile_data_updates_the_stale_header(self):
+        # Ann's screenshot: Wi-Fi turned off, Install tapped, the header
+        # still said Wi-Fi direct all through the run (it isn't refreshed
+        # while a task runs). Step 1's check now updates it: hotspot
+        # needed while the hotspot opens, hotspot direct once it dials.
+        self.net, self.up = MOBILE, False
+        settings = app_mod.state.settings
+        self.patch(app_mod.state, "settings",
+                   lambda: dict(settings(), auto_hotspot=True))
+        opened = []
+
+        def shortcut(app, url):
+            d = app.snapshot()["device"]
+            opened.append((d["reach"], d["direct_via"]))
+            self.net = MOBILE_HOTSPOT
+            return True
+
+        self.patch(app_mod.App, "open_app", shortcut)
+        start_install = app_mod.App.start_install
+
+        def start(app, *a, **k):
+            with app.lock:
+                app.i["device"].update(reach="direct", direct_via="wifi")
+            return start_install(app, *a, **k)
+
+        self.patch(app_mod.App, "start_install", start)
+        self.install()
+        run = self.finished()
+        self.assertEqual((run["error"], self.dials), ("", [AT_HOTSPOT]))
+        self.assertEqual(opened, [("network", None)])
+        d = self.app.snapshot()["device"]
+        self.assertEqual((d["reach"], d["direct_via"]), ("direct", "hotspot"))
 
     def test_cancelling_an_install_while_the_hotspot_opens_freezes_the_steps(self):
         # Ann's video: two steps spinning, then Cancel -- and the

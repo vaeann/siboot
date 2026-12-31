@@ -121,6 +121,8 @@ body {
 body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); z-index: 10;
                pointer-events: none; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
                -webkit-mask: linear-gradient(#000 60%, transparent); mask: linear-gradient(#000 60%, transparent); }
+/* No rubber-banding past the ends (the app's own view is set in bridge.py). */
+html, body, .popup, pre.log { overscroll-behavior: none; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 p { margin: 0; }
@@ -639,6 +641,32 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .tool-tile img { width: 64px; height: 64px; border-radius: 16px; border: 1px solid var(--hairline); }
 .count { position: absolute; top: 12px; right: 12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
          background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+
+/* Tools fits one screen: the grid takes what height is left and the tiles size to it.
+   If a card above leaves too little, the page scrolls rather than squashing them. */
+#view:has(.tool-tile) { box-sizing: border-box; min-height: 100vh; min-height: 100dvh;
+                        padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 21px); }
+#view > .slot:has(> .grid > .tool-tile) { flex: 1 0 0; min-height: 228px; position: relative; container: tools / size;
+                                              margin-top: -4px; }
+.slot > .grid:has(> .tool-tile) { position: absolute; inset: 0; grid-template-rows: repeat(4, minmax(0, 1fr)); }
+.grid > .tool-tile { aspect-ratio: auto; min-width: 0; min-height: 0; gap: min(12px, 1.6cqh); padding: 8px; }
+.grid > .tool-tile img { width: clamp(32px, 9cqh, 64px); height: clamp(32px, 9cqh, 64px); border-radius: 25%; flex: none; }
+.grid > .tool-tile span { min-width: 0; max-width: 100%; line-height: 1.2; overflow-wrap: anywhere;
+                          font-size: clamp(14px, 3.4cqh, 17px); }
+.tool-tile .count { top: 8px; right: 8px; }
+/* Short screens: icon beside the name. */
+@container tools (max-height: 420px) {
+  .grid > .tool-tile { flex-direction: row; justify-content: flex-start; gap: 6px; text-align: left; }
+  .tool-tile .count { top: 4px; right: 4px; min-width: 20px; height: 20px; }
+}
+/* Wide (landscape, iPad split): four across, two down. */
+@container tools (min-aspect-ratio: 6/5) {
+  .slot > .grid:has(> .tool-tile) { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+  .grid > .tool-tile { flex-direction: column; justify-content: center; gap: 6px; text-align: center; }
+  .grid > .tool-tile img { width: clamp(32px, 20cqh, 64px); height: clamp(32px, 20cqh, 64px); }
+  .grid > .tool-tile span { font-size: clamp(13px, 7cqh, 17px); }
+}
+@media (orientation: landscape) { #view > .slot:has(> .grid > .tool-tile) { min-height: 140px; } }
 
 .task { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--r-control);
         background: var(--control); border: 1px solid var(--hairline); transition: border-color .4s, background-color .4s; }
