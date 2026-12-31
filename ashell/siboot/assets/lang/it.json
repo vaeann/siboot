@@ -1731,5 +1731,14 @@
   "stable": "stabile",
   "Unavailable": "Non disponibile",
   "%@ of %@ available": "%@ di %@ disponibili",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "Disponibile significa che il server risponde. Apple può comunque rifiutare l’identità che crea."
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Disponibile significa che il server risponde. Apple può comunque rifiutare l’identità che crea.",
+  "Test native notification": "Prova la notifica nativa",
+  "siboot V test notification": "Notifica di prova di siboot V",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "Le notifiche native funzionano. Questa è stata inviata subito; toccala per vedere dove arriva.",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "Le notifiche native funzionano. Questa è stata inviata 15 secondi dopo; toccala per vedere dove arriva.",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "Autorizzato. Una è già nel centro notifiche, un'altra arriva tra 15 secondi: blocca il telefono o cambia app per vederla.",
+  "Notifications are off for %@. Turn them on in Settings.": "Le notifiche sono disattivate per %@. Attivale in Impostazioni.",
+  "Native notification failed: %@": "Notifica nativa non riuscita: %@",
+  "Native notifications need a-Shell.": "Le notifiche native richiedono a-Shell.",
+  "The notification permission question went unanswered.": "La richiesta di autorizzazione per le notifiche è rimasta senza risposta."
 }

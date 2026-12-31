@@ -533,8 +533,15 @@ button.switch:disabled { opacity: .4; }
 .record-mark.off { color: var(--negative); }
 .record-mark.wait { color: var(--warning); }
 .row.record-missing .v { color: var(--muted); }
-.row.record-row .k { flex: none; white-space: nowrap; }
+.row.record-row .k { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
 .row.record-row .v { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+/* Ann: each record row opens its own setup popup -- Lockdown the
+   direct one, RemotePairing Loopback's. The blue question mark
+   after the name says so; the whole row is the tap, pressed like
+   Settings' tappable rows. */
+.row.record-row:active { background: var(--control); }
+.row.record-row .record-help { width: 17px; height: 17px; color: #0a84ff; }
+html[data-scheme="dark"] .row.record-row .record-help { color: #409cff; }
 .row.record-row .record-mark { flex: none; margin-left: 0; }
 @media (max-width: 360px) { .row.record-row { font-size: 14px; gap: 8px; padding-left: 10px; padding-right: 10px; } }
 .cmd { font: 600 15px/1.35 var(--mono); overflow-wrap: anywhere; }
@@ -1998,8 +2005,8 @@ function directLocal() {
 // something done — title and explanation are the ? help's own words —
 // show on the Install page only, where installing and refreshing
 // happen. Apps expiring soon, from the local install records, show
-// on every page except My apps (its “Refresh now” goes there, and the
-// list itself already says it). One at a time, nothing stacks: on
+// on the Install page only too (Ann: nowhere else — it squeezed the
+// Tools grid; My apps' list already says it). One at a time, nothing stacks: on
 // Install a bad connection wins over expiring apps, because
 // refreshing needs the connection first; once that card is
 // understood, the expiry card shows. Gone when the state is good,
@@ -2042,9 +2049,9 @@ function statusNote() {
                    : soon + " apps expire within 2 days or have expired, and then won't open. Refresh them in My apps.",
         secondary('Refresh now', () => go('myapps'), {small: true}),
         secondary('I understand', () => { ui.expiryDismissed = soon; render(); }, {small: true}));
-  // Ann: connection states are Install's alone; everywhere else only
-  // the expiry card shows, whatever the connection is doing.
-  if (ui.route !== 'install') return expiryNote();
+  // Ann: connection states and the expiry card are Install's alone;
+  // no other page shows either.
+  if (ui.route !== 'install') return null;
   const look = title === 'Direct needs hotspot' && hotspotTipOff() ? null : NOTE_LOOK[title];
   if (look) {
     // On Install the requirement card already says it, and the expiry
@@ -2557,15 +2564,15 @@ function render() {
     built = r;
     if (!withinPortal) ui.search = {};
     if (r !== 'settings' && !ui.about) ui.acctList = false;
-    // Ann: every page carries the note slot under its header/title —
-    // expiry shows everywhere — except My apps, where “Refresh now”
-    // lands and the list already says it. Connection cards are
-    // Install's alone (statusNote), beside its requirement card.
-    // When an update and another note both show, the update card is
-    // the topmost card, the notes under it.
+    // Ann: every page carries the note slot under its header/title,
+    // but the cards in it (connection states and expiry alike) are
+    // Install's alone (statusNote), beside its requirement card;
+    // elsewhere the slot stays empty. My apps has no slot at all.
+    // Ann: the automatic update card shows on Install alone, above
+    // the notes there; Settings keeps only Check for updates below.
     if (r === 'install') skeleton(['top', 'header', 'update', 'note', 'req', 'app', 'surface', 'advanced', 'footer'], dir);
     else if (r === 'tools') skeleton(['top', 'title', 'note', 'grid'], dir);
-    else if (r === 'settings') skeleton(['top', 'header', 'update', 'note', 'body', 'footer'], dir);
+    else if (r === 'settings') skeleton(['top', 'header', 'note', 'body', 'footer'], dir);
     else if (r === 'myapps') skeleton(['top', 'header', 'body'], dir);
     else skeleton(['top', 'header', 'note', 'body'], dir);
   }
@@ -2631,7 +2638,6 @@ function render() {
     const page = settingsPage();
     fill('top', 'top' + busy(), topBar);
     fill('header', 'header', () => h('h1', {class: 'page-title'}, 'Settings'));
-    fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
     fill('body', J(page.of), page.body);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'By FrizzleM · siboot V maintained by vaeann'));
   } else if (r === 'about' || r === 'about/notes') {
@@ -2673,7 +2679,7 @@ function render() {
          TOOL_BODIES[tool.id]);
   }
   // The note slot every page but My apps carries (see skeleton):
-  // expiry everywhere, connection states on Install alone.
+  // filled on Install alone, empty everywhere else.
   if (slots.note) fill('note', J([S.device.paired, S.device.reach, S.device.direct, S.device.direct_via, S.device.mobile,
                     S.self_pair, S.run.running, r, ui.noteDismissed, ui.hotspotTurning, expiringApps(), ui.expiryDismissed, (S.settings || {}).hotspot_tip]), statusNote);
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
@@ -3890,24 +3896,28 @@ function importPairing(file) {
 const PAIRING_FILE = 'On a computer, open iLoader, choose Manage Pairing File, then Export (idevice_pair’s “Lockdown” file and ' +
                      'jitterbugpair’s work too). Put the file in Files, then import it here.';
 
-/** The two records a pairing file can hold, and what each is for. */
+/** The two records a pairing file can hold, and what each is for.
+ *  Ann: each row opens its own setup popup -- Lockdown the direct
+ *  one, RemotePairing Loopback's -- marked by the question mark
+ *  after the name, the whole row tappable in every state. */
 function recordRows(d) {
   const records = d.records || {};
-  const row = (name, present, verdict, yes, no) => {
+  const row = (name, present, verdict, yes, no, onclick) => {
     const text = !present ? no
       : verdict === 'verified' ? yes
       : verdict === 'refused' ? "Not this iPhone's record"
       : 'Record still to verify';
     const tone = !present || verdict === 'refused' ? 'off' : verdict === 'verified' ? 'on' : 'wait';
-    return h('div', {class: 'row record-row' + (present ? '' : ' record-missing'), 'data-k': name},
-      h('span', {class: 'k'}, name),
+    return h('button', {class: 'row record-row' + (present ? '' : ' record-missing'),
+                        type: 'button', 'data-k': name, onclick},
+      h('span', {class: 'k'}, name, icon('help', 'record-help')),
       h('span', {class: 'v'}, text,
         h('span', {class: 'record-mark ' + tone}, recordMark(present, verdict))));
   };
   return [row('Lockdown record', records.lockdown, verdictOf(d, 'lockdown'),
-              'Direct connection available', 'Direct connection not supported'),
+              'Direct connection available', 'Direct connection not supported', directLocal),
           row('RemotePairing record', records.remote, verdictOf(d, 'remote'),
-              'Loopback available', 'No VPN connection')];
+              'Loopback available', 'No VPN connection', loopbackLocal)];
 }
 /** Ann: 解除配对只在配对页，占原重新配对按钮的位置；解除后这里
  *  显示配对这台 iPhone 和导入配对文件，不再单独给重新配对。 */
@@ -5413,6 +5423,12 @@ function settingsBody() {
       taskBox('about'),
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),
+        // Temporary (2026-12-31): does a-Shell's process get to post a native
+        // notification? Deleted once that's known either way (notify.py).
+        secondary('Test native notification', async () => {
+          const j = await act('notify_test');
+          if (j.ok && j.message) toast(j.message);
+        }, {disabled: busy()}),
         secondary('Add to Home Screen', () => { ui.homeHelp = !ui.homeHelp; render(); }),
         ui.homeHelp && homeHelp(),
         secondary('Quit siboot V', quitPopup, {danger: true, disabled: busy()}))),

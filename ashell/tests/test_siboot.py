@@ -1223,11 +1223,18 @@ class Page(unittest.TestCase):
         self.assertNotIn("Pair with siboot (Side by Side)", page)
         self.assertNotIn("Pair with siboot again", page)
         self.assertNotIn("Pair with siboot at", page)
-        self.assertIn("'Direct connection available', 'Direct connection not supported'", page)
-        self.assertIn("'Loopback available', 'No VPN connection'", page)
+        self.assertIn("'Direct connection available', 'Direct connection not supported', directLocal)", page)
+        self.assertIn("'Loopback available', 'No VPN connection', loopbackLocal)", page)
         self.assertIn('"Not this iPhone\'s record"', page)
         self.assertIn("'Record still to verify'", page)
-        self.assertIn(".row.record-row .k { flex: none; white-space: nowrap; }", page)
+        # Ann: each record row carries the blue question mark after
+        # its name and the whole row opens that record's setup popup
+        # (Lockdown direct, RemotePairing Loopback), pressed like
+        # Settings' tappable rows; no chevron, badge unchanged.
+        self.assertIn("h('span', {class: 'k'}, name, icon('help', 'record-help'))", page)
+        self.assertIn(".row.record-row .k { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }", page)
+        self.assertIn(".row.record-row:active { background: var(--control); }", page)
+        self.assertIn(".row.record-row .record-help { width: 17px; height: 17px; color: #0a84ff; }", page)
         self.assertIn(".row.record-row .record-mark { flex: none; margin-left: 0; }", page)
         self.assertNotIn("No direct connection", page)
         with open(os.path.join(helpers.ROOT, "siboot", "assets", "lang", "zh-Hans.json"),
@@ -1420,11 +1427,12 @@ class Page(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("pip close ok", done.stdout)
 
-    def test_connection_notes_only_on_install_expiry_everywhere(self):
+    def test_connection_notes_and_expiry_only_on_install(self):
         # Ann: a reminder card like the install page's requirement
         # cards. The six connection states that need something done
-        # show on the Install page only; apps expiring soon show on
-        # every page except My apps (where “Refresh now” lands). One
+        # and apps expiring soon show on the Install page only —
+        # Ann: the expiry card squeezed the Tools grid, so no other
+        # page shows it (My apps' list already says it). One
         # at a time, gone when the state is good. “I understand”
         # closes it for that state only — another state shows again, a
         # restart shows it again, and there is no never-show. It stays
@@ -1440,7 +1448,8 @@ class Page(unittest.TestCase):
         self.assertIn("ui.noteDismissed = title; render();", page)
         self.assertIn("secondary('I understand'", page)
         self.assertIn("if (!S || S.run.running || ui.route === 'myapps') return null;", page)
-        self.assertIn("if (ui.route !== 'install') return expiryNote();", page)
+        self.assertIn("if (ui.route !== 'install') return null;", page)
+        self.assertNotIn("return expiryNote();\n  const look", page)
         self.assertIn("if (requirement()) return null;", page)
         # Ann: unpaired, pairing is the only prompt — requirement()
         # returns before its Join Wi-Fi / Turn on Loopback / Couldn't
@@ -1469,16 +1478,17 @@ class Page(unittest.TestCase):
         self.assertIn("ui.expiryDismissed = soon; render();", page)
         self.assertIn("expiringApps(), ui.expiryDismissed", page)
         # Ann: every page's skeleton carries the note slot under its
-        # header/title — expiry everywhere — except My apps, whose
+        # header/title — filled on Install alone — except My apps, whose
         # skeleton has no note slot at all. Install keeps the
         # requirement card in the same place, right after it. The
         # slot is filled once, generically, wherever it exists.
-        # Ann: when an update and another note both show, the update
-        # card is the topmost card, the notes under it — on Install
-        # and on Settings, the two pages that carry it.
+        # Ann: the automatic update card shows on Install alone,
+        # above the notes there; Settings carries no update slot,
+        # only its Check for updates button at the bottom.
         self.assertIn("['top', 'header', 'update', 'note', 'req', 'app'", page)
         self.assertIn("['top', 'title', 'note', 'grid']", page)
-        self.assertIn("['top', 'header', 'update', 'note', 'body', 'footer']", page)
+        self.assertIn("['top', 'header', 'note', 'body', 'footer']", page)
+        self.assertNotIn("['top', 'header', 'update', 'note', 'body', 'footer']", page)
         self.assertIn("else if (r === 'myapps') skeleton(['top', 'header', 'body'], dir);", page)
         self.assertIn("else skeleton(['top', 'header', 'note', 'body'], dir);", page)
         self.assertNotIn("'top', 'note'", page)
@@ -1659,11 +1669,17 @@ class Page(unittest.TestCase):
         self.assertIn("n.animate(frames, {duration: 380, easing: EASE});", page)
         # Ann: while the check/update runs and once it has finished, the
         # What's new / Update buttons hide instead of sitting greyed; a
-        # failure (t.error) brings them back for another try. The one
-        # banner serves the Install and Settings tabs alike.
+        # failure (t.error) brings them back for another try. The banner
+        # is filled on the Install tab alone; Settings and About keep
+        # their Check for updates buttons.
         self.assertIn("const hideBtns = t && (t.running || (!t.error && t.result));", page)
         self.assertIn("!hideBtns && h('div', {class: 'btns right'}", page)
-        self.assertEqual(page.count("updateBanner)"), 2)
+        self.assertEqual(page.count("updateBanner)"), 1)
+        self.assertEqual(page.count("secondary('Check for updates'"), 2)
+        # Temporary (2026-12-31): the native-notification test button sits
+        # under Settings' Check for updates alone, not About's.
+        self.assertEqual(page.count("secondary('Test native notification'"), 1)
+        self.assertIn("act('notify_test')", page)
 
     def test_coming_back_to_install_checks_the_connection_at_once(self):
         # Ann: coming back to Install checks the connection at once

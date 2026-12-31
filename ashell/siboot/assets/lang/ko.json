@@ -1731,5 +1731,14 @@
   "stable": "안정 버전",
   "Unavailable": "사용 불가",
   "%@ of %@ available": "%2$@대 중 %1$@대 사용 가능",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "사용 가능은 서버가 응답한다는 뜻입니다. Apple이 만든 신원을 거부할 수도 있습니다."
+  "Available means the server answers. Apple may still refuse the identity it makes.": "사용 가능은 서버가 응답한다는 뜻입니다. Apple이 만든 신원을 거부할 수도 있습니다.",
+  "Test native notification": "네이티브 알림 테스트",
+  "siboot V test notification": "siboot V 테스트 알림",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "네이티브 알림이 작동합니다. 이것은 즉시 보낸 것입니다. 눌러서 어디로 가는지 확인하세요.",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "네이티브 알림이 작동합니다. 이것은 15초 뒤에 보낸 것입니다. 눌러서 어디로 가는지 확인하세요.",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "허용되었습니다. 하나는 지금 알림 센터에 있고, 다른 하나는 15초 뒤에 옵니다. 바로 화면을 잠그거나 다른 앱으로 전환해 확인하세요.",
+  "Notifications are off for %@. Turn them on in Settings.": "%@의 알림이 꺼져 있습니다. 설정에서 켜세요.",
+  "Native notification failed: %@": "네이티브 알림 실패: %@",
+  "Native notifications need a-Shell.": "네이티브 알림은 a-Shell에서만 보낼 수 있습니다.",
+  "The notification permission question went unanswered.": "알림 권한 질문에 응답이 없었습니다."
 }

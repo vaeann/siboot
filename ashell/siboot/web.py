@@ -44,7 +44,7 @@ from socketserver import TCPServer
 
 from . import app as app_mod
 from . import ashell, awake, bridge as bridge_mod, catalog, devicekind, devportal, language, location, maps, notes, owncert, routes
-from . import photos, state, update
+from . import notify, photos, state, update
 from .apple import anisette
 from .device import wireguard
 from . import log as log_mod
@@ -944,6 +944,9 @@ def action(app, r, web):
             return ok
         if a == "update":
             return task("about", "Checking for updates", lambda x: x.update_siboot())
+        if a == "notify_test":          # temporary, until native notifications are known to work
+            ok, message = notify.test()
+            return {"ok": ok, "message": message}
         if a == "hotspot_on":
             return {"ok": app.turn_on_hotspot()}
         if a == "open_url":

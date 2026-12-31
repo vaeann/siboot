@@ -1731,5 +1731,14 @@
   "stable": "安定版",
   "Unavailable": "利用不可",
   "%@ of %@ available": "%2$@ 台中 %1$@ 台が利用可能",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "利用可能とはサーバーが応答することです。Apple がその身元を拒否する場合もあります。"
+  "Available means the server answers. Apple may still refuse the identity it makes.": "利用可能とはサーバーが応答することです。Apple がその身元を拒否する場合もあります。",
+  "Test native notification": "ネイティブ通知をテスト",
+  "siboot V test notification": "siboot V テスト通知",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "ネイティブ通知が使えます。これはすぐに送られたものです。タップしてどこに届くか確認してください。",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "ネイティブ通知が使えます。これは15秒後に送られたものです。タップしてどこに届くか確認してください。",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "許可されました。1件は通知センターに入り、もう1件は15秒後に届きます。すぐに画面をロックするか別のアプリに切り替えて確認してください。",
+  "Notifications are off for %@. Turn them on in Settings.": "%@ の通知がオフになっています。設定でオンにしてください。",
+  "Native notification failed: %@": "ネイティブ通知に失敗しました：%@",
+  "Native notifications need a-Shell.": "ネイティブ通知には a-Shell が必要です。",
+  "The notification permission question went unanswered.": "通知の許可の確認に応答がありませんでした。"
 }

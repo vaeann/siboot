@@ -1731,5 +1731,14 @@
   "stable": "正式版",
   "Unavailable": "不可用",
   "%@ of %@ available": "%@/%@ 台可用",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "可用只代表服务器能连上。Apple 仍可能拒绝它开的身份。"
+  "Available means the server answers. Apple may still refuse the identity it makes.": "可用只代表服务器能连上。Apple 仍可能拒绝它开的身份。",
+  "Test native notification": "测试原生通知",
+  "siboot V test notification": "siboot V 测试通知",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "原生通知能触发。这一条是立刻发的，点开看看落在哪。",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "原生通知能触发。这一条是 15 秒后发的，点开看看落在哪。",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "已授权。一条已进通知中心，另一条 15 秒后到：立刻锁屏或切到别的 app 看横幅。",
+  "Notifications are off for %@. Turn them on in Settings.": "%@ 的通知是关着的。去设置里打开。",
+  "Native notification failed: %@": "原生通知失败：%@",
+  "Native notifications need a-Shell.": "原生通知要在 a-Shell 里才能发。",
+  "The notification permission question went unanswered.": "通知授权弹窗一直没人答。"
 }

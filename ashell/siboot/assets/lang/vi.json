@@ -1731,5 +1731,14 @@
   "stable": "ổn định",
   "Unavailable": "Không khả dụng",
   "%@ of %@ available": "%@/%@ khả dụng",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "Khả dụng nghĩa là máy chủ có phản hồi. Apple vẫn có thể từ chối danh tính nó tạo."
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Khả dụng nghĩa là máy chủ có phản hồi. Apple vẫn có thể từ chối danh tính nó tạo.",
+  "Test native notification": "Kiểm tra thông báo gốc",
+  "siboot V test notification": "Thông báo kiểm tra siboot V",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "Thông báo gốc hoạt động. Cái này được gửi ngay; chạm để xem nó đến đâu.",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "Thông báo gốc hoạt động. Cái này được gửi sau 15 giây; chạm để xem nó đến đâu.",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "Đã cho phép. Một cái đã vào Trung tâm thông báo, một cái nữa đến sau 15 giây: khóa máy hoặc chuyển ứng dụng để xem.",
+  "Notifications are off for %@. Turn them on in Settings.": "Thông báo đang tắt đối với %@. Bật trong Cài đặt.",
+  "Native notification failed: %@": "Thông báo gốc thất bại: %@",
+  "Native notifications need a-Shell.": "Thông báo gốc cần a-Shell.",
+  "The notification permission question went unanswered.": "Câu hỏi cấp quyền thông báo không có phản hồi."
 }

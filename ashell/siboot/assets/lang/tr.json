@@ -1731,5 +1731,14 @@
   "stable": "kararlı",
   "Unavailable": "Kullanılamıyor",
   "%@ of %@ available": "%2$@ sunucudan %1$@ tanesi kullanılabilir",
-  "Available means the server answers. Apple may still refuse the identity it makes.": "Kullanılabilir, sunucunun yanıt verdiği anlamına gelir. Apple, oluşturduğu kimliği yine de reddedebilir."
+  "Available means the server answers. Apple may still refuse the identity it makes.": "Kullanılabilir, sunucunun yanıt verdiği anlamına gelir. Apple, oluşturduğu kimliği yine de reddedebilir.",
+  "Test native notification": "Yerel bildirimi test et",
+  "siboot V test notification": "siboot V test bildirimi",
+  "Native notifications work. This one was sent at once; tap to see where it lands.": "Yerel bildirimler çalışıyor. Bu hemen gönderildi; nereye gittiğini görmek için dokunun.",
+  "Native notifications work. This one was sent 15 seconds later; tap to see where it lands.": "Yerel bildirimler çalışıyor. Bu 15 saniye sonra gönderildi; nereye gittiğini görmek için dokunun.",
+  "Authorized. One is in Notification Center now, one comes in 15 seconds: lock the phone or switch apps to see it.": "İzin verildi. Biri şimdi Bildirim Merkezi'nde, diğeri 15 saniye içinde gelecek: görmek için telefonu kilitleyin veya başka uygulamaya geçin.",
+  "Notifications are off for %@. Turn them on in Settings.": "%@ için bildirimler kapalı. Ayarlar'dan açın.",
+  "Native notification failed: %@": "Yerel bildirim başarısız: %@",
+  "Native notifications need a-Shell.": "Yerel bildirimler a-Shell gerektirir.",
+  "The notification permission question went unanswered.": "Bildirim izni sorusu yanıtsız kaldı."
 }
