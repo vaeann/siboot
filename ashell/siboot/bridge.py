@@ -245,6 +245,7 @@ class Bridge:
             call(None, view, "setBackgroundColor:", (ID, colour))       # until the page is drawn, and under it
             call(None, web, "setOpaque:", (BOOL, False))
             call(None, web, "setBackgroundColor:", (ID, call(ID, o.cls("UIColor"), "clearColor")))
+            call(None, call(ID, web, "scrollView"), "setBounces:", (BOOL, False))
             call(None, web, "setAllowsBackForwardNavigationGestures:", (BOOL, True))    # as in a-Shell's browser
             call(None, web, "setTranslatesAutoresizingMaskIntoConstraints:", (BOOL, False))
             call(None, view, "addSubview:", (ID, web))
