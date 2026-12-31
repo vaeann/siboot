@@ -792,10 +792,14 @@ class Page(unittest.TestCase):
             page = f.read()
         order = [page.index("feature('%s'" % kind) for kind in ("sign", "pair", "sideload")]
         self.assertEqual(order, sorted(order))
-        self.assertIn(".acct-body { position: relative; height: 146px; }", page)
+        self.assertIn(".acct-body { height: 146px; }", page)
         self.assertIn("else if (progress) shown = ui.acctShown;", page)
         self.assertIn("'data-k': 'acct-' + shown.email", page)
-        self.assertIn("n.classList.contains('acct-pane')", page)
+        # One pane at a time, in flow: the cross-fading absolute panes
+        # left the three rows overlapping when the leaving pane's
+        # animation was cancelled and it was never removed (Ann).
+        self.assertIn(".acct-pane { height: 100%; }", page)
+        self.assertNotIn("classList.contains('acct-pane')", page)
 
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
@@ -2299,6 +2303,17 @@ class Page(unittest.TestCase):
         self.assertIn("onpointerdown: hold, oncontextmenu: e => e.preventDefault()", page)
         self.assertIn("if (!ui.pkgDragging) fill('body'", page)
         self.assertIn("if (after.join() !== before.join()) act('package_order', {builds: after});", page)
+        # Ann's video: the displaced rows jumped in one frame and read
+        # as a ghost over the dragged row, and the swap was judged by
+        # painted positions, so a glide still running moved the
+        # centres and the rows flashed back and forth. Slots now come
+        # from the DOM order and heights, neighbours glide to their
+        # new slots, a patch glide never touches the list mid-drag,
+        # and letting go settles instead of snapping.
+        self.assertIn("const heights = new Map(rows().map(x => [x, x.offsetHeight]));", page)
+        self.assertIn("x._pkgGlide = x.animate(", page)
+        self.assertIn("if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;", page)
+        self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
 
     def test_edit_packages_is_the_native_navigation_layout(self):
         # Ann, option A: Edit/Done top right as in iOS's own lists; at

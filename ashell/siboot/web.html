@@ -464,12 +464,15 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
                           border-radius: var(--r-control); color: var(--accent); font-weight: 600; }
 /* Ann: signed out, the card is as tall as signed in -- three features
    where the three rows will be, the Sign in button where Sign out
-   will be. The middle is one fixed-height stage and its panes cross
-   over each other (enter/leave), so signing in, adding another and
-   switching swap the whole block at once: the email never shows
-   before its team, and nothing below moves. */
-.acct-body { position: relative; height: 146px; }
-.acct-pane { position: absolute; inset: 0; }
+   will be. The middle is one fixed-height stage and only ever holds
+   one pane -- the old one goes at once, the new one fades in -- so
+   signing in, adding another and switching swap the whole block at
+   once: the email never shows before its team, and nothing below
+   moves. (Two panes cross-fading absolute over each other left the
+   three rows overlapping when the leaving one's animation was
+   cancelled and it never got removed, Ann's screenshot.) */
+.acct-body { height: 146px; }
+.acct-pane { height: 100%; }
 .acct-pane .rows { height: 100%; }
 .acct-pane .row { flex: 1; }
 .acct-features { display: flex; flex-direction: column; justify-content: space-between; padding: 5px 2px; }
@@ -1332,13 +1335,6 @@ function enter(n) {
     expandUpdate(n); return;
   }
   if (reduced || n.nodeType !== 1 || !n.parentElement) return;
-  // The Apple ID card's middle: the new pane settles in over the old
-  // one leaving under it, the stage the same height throughout.
-  if (n.classList.contains('acct-pane')) {
-    n.animate([{opacity: 0, transform: 'translateY(8px) scale(.99)'}, {opacity: 1, transform: 'none'}],
-              {duration: 340, easing: EASE});
-    return;
-  }
   const p = n.parentElement;
   let frames;
   if (n.classList.contains('menu')) frames = [{opacity: 0, transform: 'translateY(-8px) scale(.97)'}, {opacity: 1, transform: 'none'}];
@@ -1352,16 +1348,6 @@ function enter(n) {
 function leave(n) {
   const p = n.parentElement;
   if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight) { n.remove(); return; }
-  // The Apple ID card's old pane fades out where it stands (absolute,
-  // so no height to fold); the new one is already settling over it.
-  if (n.classList.contains('acct-pane')) {
-    n._leaving = true;
-    n.style.pointerEvents = 'none';
-    const a = n.animate([{opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-6px)'}],
-                        {duration: 260, easing: 'ease-in', fill: 'forwards'});
-    a.onfinish = () => n.remove();
-    return;
-  }
   if (!columnar(p)) { n.remove(); return; }
   n._leaving = true;
   const s = getComputedStyle(n);
@@ -1374,7 +1360,9 @@ function leave(n) {
     {height: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px',
      marginBottom: -gap + 'px'},
   ], {duration: n.classList.contains('note-card') ? 350 : 300, easing: EASE, fill: 'forwards'});
-  a.onfinish = () => n.remove();
+  // Cancelled (the page hidden mid-fold, say) it still goes: a
+  // leaving element left behind overlaps what replaced it.
+  a.onfinish = a.oncancel = () => n.remove();
 }
 
 /** Where the blocks are, each from the top of its parent, before a patch. */
@@ -1401,6 +1389,10 @@ function flip(at) {
   const moved = [];
   for (const [el] of at) {
     if (!el.isConnected || el._leaving) continue;
+    // A package row mid-drag is placed by the finger; gliding it (or
+    // its neighbours) from a patch elsewhere on the page would fight
+    // the drag and flash the row back to its slot (Ann's video).
+    if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;
     if (unfolding !== null && (el.contains(banner) || el.getBoundingClientRect().top > unfolding + 1)) continue;
     if (el._flip) { el._flip.cancel(); el._flip = null; }
     moved.push(el);
@@ -2800,8 +2792,22 @@ function packagesBody() {
     const rows = () => [...box.querySelectorAll('[data-pkg]')];
     const keys = () => rows().map(x => x.dataset.pkg);
     const before = keys();
-    const height = row.getBoundingClientRect().height;
-    const origin = row.getBoundingClientRect().top;
+    /* Slots are worked out from the DOM order and the rows' heights,
+     * never from where a row happens to be painted: a neighbour
+     * gliding out of the way (below) or a patch glide still running
+     * would otherwise move the centres the swap is judged by, and
+     * the rows swapped back and forth and flashed (Ann's video). */
+    for (const x of rows()) if (x._flip) { x._flip.cancel(); x._flip = null; }
+    const heights = new Map(rows().map(x => [x, x.offsetHeight]));
+    const height = heights.get(row);
+    const boxTop = () => box.getBoundingClientRect().top + box.clientTop;
+    const slots = () => {
+      let y = boxTop();
+      const at = new Map();
+      for (const x of rows()) { at.set(x, y); y += heights.get(x); }
+      return [at, y];
+    };
+    const grab = startY - slots()[0].get(row);
     let dy = 0;
     const sel = getSelection();
     if (sel) sel.removeAllRanges();
@@ -2809,19 +2815,37 @@ function packagesBody() {
     row.classList.add('dragging');
     const noScroll = ev => ev.preventDefault();
     document.addEventListener('touchmove', noScroll, {passive: false});
+    /* The rows the dragged one displaces glide to their new slots
+     * from wherever they are painted now, as iOS lists do; jumping
+     * there in one frame read as a ghost over the dragged row. */
+    const glide = visual => {
+      if (reduced) return;
+      const [at] = slots();
+      for (const x of rows()) {
+        if (x === row || !visual.has(x)) continue;
+        const d = visual.get(x) - at.get(x);
+        if (Math.abs(d) < 1) continue;
+        if (x._pkgGlide) x._pkgGlide.cancel();
+        x._pkgGlide = x.animate([{transform: `translateY(${d}px)`}, {transform: 'none'}],
+                                {duration: 220, easing: EASE});
+        x._pkgGlide.onfinish = () => { x._pkgGlide = null; };
+      }
+    };
     const move = ev => {
       if (ev.pointerId !== pointerId) return;
       ev.preventDefault();
       const all = rows();
-      const layout = x => { const r = x.getBoundingClientRect();
-                            return x === row ? [r.top - dy, r.bottom - dy] : [r.top, r.bottom]; };
-      const top = Math.min(...all.map(x => layout(x)[0]));
-      const bottom = Math.max(...all.map(x => layout(x)[1]));
-      const want = Math.max(top, Math.min(bottom - height, origin + ev.clientY - startY));
-      const edge = want >= layout(row)[0] ? want + height : want;
-      const next = all.find(x => x !== row && edge < (layout(x)[0] + layout(x)[1]) / 2) || null;
-      if (next !== row.nextSibling) box.insertBefore(row, next);
-      dy = want - layout(row)[0];
+      const [at, bottom] = slots();
+      const want = Math.max(boxTop(), Math.min(bottom - height, ev.clientY - grab));
+      const edge = want >= at.get(row) ? want + height : want;
+      const next = all.find(x => x !== row && edge < at.get(x) + heights.get(x) / 2) || null;
+      if (next !== row.nextSibling) {
+        const visual = new Map(all.filter(x => x !== row)
+                                  .map(x => [x, x.getBoundingClientRect().top]));
+        box.insertBefore(row, next);
+        glide(visual);
+      }
+      dy = want - slots()[0].get(row);
       row.style.transform = `translateY(${dy}px)`;
     };
     const finish = save => ev => {
@@ -2831,13 +2855,21 @@ function packagesBody() {
       window.removeEventListener('pointercancel', cancel);
       document.removeEventListener('touchmove', noScroll);
       row.classList.remove('dragging');
-      row.style.transform = '';
-      ui.pkgDragging = false;
+      const visual = new Map(rows().map(x => [x, x.getBoundingClientRect().top]));
       if (!save) {
         const byKey = new Map(rows().map(x => [x.dataset.pkg, x]));
         for (const k of before) box.appendChild(byKey.get(k));
-        return;
+        glide(visual);
+        dy = visual.get(row) - slots()[0].get(row);
       }
+      /* Settle into the slot instead of snapping: let go mid-overlap
+       * and the row jumped the rest of the way in one frame. */
+      if (!reduced && Math.abs(dy) >= 1)
+        row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],
+                    {duration: 180, easing: EASE});
+      row.style.transform = '';
+      ui.pkgDragging = false;
+      if (!save) return;
       const after = keys();
       if (after.join() !== before.join()) act('package_order', {builds: after});
     };
