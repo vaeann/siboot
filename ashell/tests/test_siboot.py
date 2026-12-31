@@ -841,6 +841,26 @@ class Page(unittest.TestCase):
         # The disc stays 52px; the chevrons sit smaller inside it.
         self.assertIn("#collapse-all .icon { width: 19px; height: 19px;", page)
 
+    def test_check_device_row_changes_state_in_place(self):
+        # Ann: checking showed a second "Checking device connection"
+        # row over the fading "Check device connection", then "Check
+        # complete" over "Checking", then a blank row. The morph key
+        # changed with the label, so each state was inserted as a new
+        # row while the old one folded away. One stable key, one row.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("'data-k': 'check-device'", page)
+        self.assertNotIn("'data-k': ui.checking", page)
+        # The direct-with-backup note under the status rows is gone
+        # (Ann), not rendered as an empty line.
+        self.assertNotIn("until it is set up, Loopback software is still used", page)
+        self.assertIn("d.direct ? (d.backup ? null", page)
+        self.assertIn("deviceNote && meta(deviceNote)", page)
+        # Ann: when the check lands the three refreshed rows must not
+        # deepen in colour -- no checked tint on them, ever.
+        self.assertNotIn(".row.status-check.checked", page)
+        self.assertNotIn("ui.checkDone ? ' checked'", page)
+
     def test_an_unfolded_entry_title_keeps_the_folded_margins(self):
         # Ann: unfolding a Settings entry moved its title down -- the
         # folded card pads 8 at the top and 16 at the sides (margin -4),
@@ -872,6 +892,16 @@ class Page(unittest.TestCase):
         self.assertIn("ui.unusedOpen && h('div', {class: 'rows'}, S.unused.map(unused))", page)
         self.assertNotIn("sectionTitle('file', 'Unused profiles')", page)
 
+    def test_sideloaded_apps_fold_away_by_default(self):
+        # Ann: the sideloaded apps list folds like Unused profiles --
+        # the head "All sideloaded apps on this iPhone" carries the
+        # count and chevron, rows only show once unfolded.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("appsOpen: false", page)
+        self.assertIn("entryHead('apps', 'All sideloaded apps on this iPhone', String(apps.length), ui.appsOpen,", page)
+        self.assertIn("ui.appsOpen && (apps.length ? h('div', {class: 'rows'}, apps.map(row))", page)
+
     def test_sideloaded_apps_count_down_past_sixty_days(self):
         # Ann: a TestFlight app's subtitle counts down like siboot V's
         # own ("67 days 5 hours ... · TestFlight"), never "Until <date>", even
@@ -896,15 +926,15 @@ class Page(unittest.TestCase):
         self.assertIn("pairedRow(d),", page)
         self.assertIn("onclick: () => go('tools/pairing')", page)
         self.assertIn("reachRow(d),", page)
-        self.assertIn("entryHead('phone', 'iPhone', reachText(d)", page)
+        self.assertIn("entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d))", page)
         self.assertNotIn("reach-help", page)
         self.assertIn("class: 'row reach-row status-check tappable'", page)
         self.assertIn("disabled: ui.checking, 'data-k': 'Connection'", page)
         self.assertIn("chevSlot(!ui.checking)", page)
         self.assertIn("chevSlot(onclick && !ui.checking)", page)
-        self.assertIn("d.vpn == null ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal)", page)
+        self.assertIn("d.vpn == null || (d.direct && !d.vpn) ? 'muted'", page)
         self.assertNotIn("secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal)", page)
-        self.assertIn(".iphone-more .chev-slot { flex: none; width: 18px;", page)
+        self.assertIn(".iphone-more .chev-slot { flex: none; width: 21px;", page)
         self.assertIn("color: var(--muted); }", page)
         # SF questionmark.circle proportions, redrawn: round outline,
         # centred hook into a short stem, solid dot.
@@ -912,10 +942,9 @@ class Page(unittest.TestCase):
                       "M9.4 9.3a2.6 2.5 0 1 1 2.6 2.5v1.9M12 16.6v.01'", page)
         self.assertIn("primary('Got it', closeLocal)", page)
         self.assertEqual(page.count("seconds idle"), 1)
-        # Ann: the state looked small beside the other rows at 15px; it
-        # keeps their 17px, and only the longest state shrinks to fit.
-        self.assertNotIn(".iphone-more .row.reach-row .v { font-size: 15px; }", page)
-        self.assertIn(".iphone-more .row.reach-row .v.long { font-size: 15px; }", page)
+        # Ann: every settings value sits at 15px, labels black at 17.
+        self.assertIn(".iphone-more .row .v { font-size: 15px; }", page)
+        self.assertIn(".settings-card .row .k { color: var(--text); }", page)
         self.assertIn("text === 'Pairing file is not for this iPhone' ? ' long'", page)
 
     def test_the_log_actions_are_icon_only(self):
@@ -924,11 +953,30 @@ class Page(unittest.TestCase):
         # spinning refresh and the delete confirm stay.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn(".log-actions .btn.small { width: 36px; min-height: 36px; padding: 0; border: 0; background: none;",
+        self.assertIn(".log-actions .btn.small { width: 44px; min-height: 44px; padding: 0; border: 0; background: none;",
                       page)
         self.assertIn(".log-actions .btn.small.danger { color: var(--negative); }", page)
         self.assertIn("cls: ui.logLoading ? 'spinning' : ''", page)
         self.assertIn("localPopup({title: 'Delete the log?'", page)
+
+    def test_settings_one_set_of_measures(self):
+        # Ann: the settings page's 28 mismatches, style only -- one
+        # card padding/gap, black 17 labels, 15 values, 13/1.45 notes,
+        # 44 buttons, one chevron size, grey checking and grey
+        # loopback-off while direct works.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn(".card.settings-card { padding: 16px; margin-block: 0; }", page)
+        self.assertIn("for (const el of cards) el.classList.add('settings-card');", page)
+        self.assertIn(".settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }", page)
+        self.assertIn(".meta { color: var(--secondary); font-size: 13px; line-height: 1.45; }", page)
+        self.assertIn(".subhead { font-size: 15px; font-weight: 600; color: var(--text);", page)
+        self.assertIn("h('span', {class: 'muted'}, 'Checking…')", page)
+        self.assertIn("min-height: 44px; padding: 6px 4px", page)   # notify pills
+        self.assertIn(".btn.notify-test { width: 100%; min-height: 44px;", page)
+        self.assertIn("class: 'check-slot'", page)
+        self.assertIn(".entry-head.nav .chev { color: var(--accent); }", page)
+        self.assertNotIn("ui.dlOpen && !all.length && meta('No downloads yet.')", page)
 
     def test_my_apps_shows_each_apps_own_icon(self):
         # Ann: My apps shows the app's own icon, not the default download
@@ -1213,7 +1261,7 @@ class Page(unittest.TestCase):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("h('span', {class: 'entry-title'}, 'Running log')", page)
-        self.assertIn("ui.log == null && h('span', {class: 'entry-value'}, 'View run history')", page)
+        self.assertIn("h('span', {class: 'entry-value'}, 'View run history')", page)
         self.assertIn("'aria-label': 'Running log'", page)
         self.assertNotIn("h('span', {class: 'entry-title'}, 'Log')", page)
 
@@ -1704,6 +1752,20 @@ class Page(unittest.TestCase):
         self.assertNotIn("'Choose from downloads'", page)
         self.assertIn("kids.push(packageRow(b), cancelSelection())", page)
         self.assertIn("act('custom_clear')", page)
+        # Ann's video: picking a local IPA with the Downloaded list open
+        # collapsed in a jump -- the list was hidden by the upload state,
+        # its button vanished (Local IPA widened), and the fold (300ms)
+        # fought the slide below it (440ms) under the dismissing picker.
+        # Now picking closes it explicitly, the button stays disabled in
+        # place, the fold is the one animation below it, and it starts
+        # only once the picker sheet is gone.
+        self.assertIn("ui.keptOpen = false;\n  ui.uploadPending = true;", page)
+        self.assertIn("}, reduced ? 0 : 380);", page)
+        self.assertIn("(ui.keptOpen || ui.uploadPending) && keptList()", page)
+        self.assertIn("disabled: !!ui.upload || !!ui.uploadPending,", page)
+        self.assertNotIn("!up && keptButton()", page)
+        self.assertIn("'data-k': 'kept-list'", page)
+        self.assertIn("'.update-card, .note-card, .rows[data-k=\"kept-list\"]'", page)
 
     def test_the_update_card_unfolds_in_place(self):
         # Ann: the update card looked like it flew in from the top. It now

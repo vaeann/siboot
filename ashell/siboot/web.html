@@ -160,7 +160,7 @@ a { color: var(--accent); text-decoration: none; }
 .accent { color: var(--accent); } .muted { color: var(--muted); }
 .grow { flex: 1; min-width: 0; }
 .strong { font-weight: 600; }
-.meta { color: var(--secondary); font-size: 13px; }
+.meta { color: var(--secondary); font-size: 13px; line-height: 1.45; }
 .meta.centered { text-align: center; }
 .positive { color: var(--positive); } .warning { color: var(--warning); } .negative { color: var(--negative); }
 .break { overflow-wrap: anywhere; }
@@ -227,6 +227,26 @@ a { color: var(--accent); text-decoration: none; }
 .entry-value { flex: 0 1 auto; min-width: 0; max-width: 45%; color: var(--secondary);
                font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry-head .chev { flex: none; color: var(--muted); }
+/* Settings, one set of measures (Ann): every card the same padding and
+   the same gap to the next, labels black at 17, values at 15, notes
+   13/1.45 flush with the card edge. Control kinds keep their own
+   shapes; their sizes and colours follow the same scale. */
+.card.settings-card { padding: 16px; margin-block: 0; }
+.card.settings-card:has(> .entry-head), .card.settings-card:has(> .log-head) { padding: 12px 16px 16px; }
+.card.settings-card:has(> .entry-head[aria-expanded="false"]),
+.card.settings-card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 12px; }
+.settings-card .row .k { color: var(--text); }
+.settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }
+.settings-card .row > .meta { color: var(--secondary); }
+.settings-card .strong { font-weight: 400; }
+.settings-card .section-title .strong, .settings-card .entry-title { font-weight: 600; }
+.settings-card .meta { padding-left: 0; }
+.settings-card .btn.danger { border-color: rgb(var(--negative-rgb) / .45);
+                             background: rgb(var(--negative-rgb) / .06); }
+.settings-card .btns .btn.small { flex: 1 1 auto; }
+.settings-card .linkish { font-size: inherit; font-weight: 500; }
+.settings-card .check-slot { flex: none; width: 21px; display: grid; place-items: center; }
+.entry-head.nav .chev { color: var(--accent); }
 /* A folded entry is one row, not a whole card's worth of padding: the row
    keeps its 44 tap height, the card around it and the gap to the next
    shrink. Ann: unfolded, the title keeps the folded entry's top and side
@@ -243,7 +263,7 @@ a { color: var(--accent); text-decoration: none; }
    between them. */
 .iphone-more { display: flex; flex-direction: column; gap: 16px; }
 .iphone-more .group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.iphone-more .meta { line-height: 1.45; padding: 0 2px; }
+.iphone-more .meta { line-height: 1.45; padding: 0; }
 .iphone-more .row .k { flex: none; }
 .iphone-more .row .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Ann: three of the four status rows are tappable whole -- Paired
@@ -251,15 +271,15 @@ a { color: var(--accent); text-decoration: none; }
    Backup connection opens Loopback's steps (its button below is
    gone) -- each with the same muted chevron; Developer Mode isn't
    tappable but keeps the empty chevron column, so all four values
-   share one right edge. The state keeps the rows' 17px (Ann: Wi-Fi
-   direct looked small beside them); only the longest state drops to
-   15px, so it still fits whole on a 320-wide phone. */
-.iphone-more .row.reach-row .v.long { font-size: 15px; }
+   share one right edge. Values sit at 15px like every other
+   settings value, so the longest state still fits whole on a
+   320-wide phone. */
+.iphone-more .row .v, .iphone-more .row.reach-row .v { font-size: 15px; }
 .iphone-more .row.tappable:active:not(:disabled) { background: var(--control); }
 .iphone-more .row.tappable:disabled { color: inherit; opacity: 1; cursor: default; }
-.iphone-more .chev-slot { flex: none; width: 18px; margin-left: -4px; display: grid;
+.iphone-more .chev-slot { flex: none; width: 21px; margin-left: -4px; display: grid;
                           place-items: center; color: var(--muted); }
-.iphone-more .chev-slot .icon { width: 18px; height: 18px; }
+.iphone-more .chev-slot .icon { width: 21px; height: 21px; }
 .chev { transition: transform .35s var(--ease); }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
 
@@ -288,7 +308,7 @@ a { color: var(--accent); text-decoration: none; }
            object-fit: cover; background: var(--raised); }
 .appicon.big { width: 60px; height: 60px; border-radius: 15px; }
 .pick { position: relative; cursor: pointer; }
-select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-size: 13px; font-weight: 600;
+select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-size: 15px; font-weight: 500;
               field-sizing: content;
               line-height: 1.2; text-align: center; text-align-last: center;
               color: var(--accent); background: var(--control); border: 0; border-radius: 999px; padding: 6px 12px;
@@ -359,7 +379,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
               border-radius: 7px; background: var(--thumb); box-shadow: 0 3px 8px rgb(var(--shadow) / .18);
               transform: translateX(calc(var(--i) * 100%)); transition: transform .38s var(--ease); }
 .seg button { position: relative; flex: 1; border: 0; background: none; padding: 7px 8px; border-radius: 7px;
-              font-size: 13px; font-weight: 600; color: var(--muted); transition: opacity .2s, color .2s; }
+              min-height: 38px; font-size: 15px; font-weight: 600; color: var(--muted); transition: opacity .2s, color .2s; }
 .seg button[aria-checked="true"] { color: var(--text); }
 .seg button:disabled { opacity: .5; }
 
@@ -380,7 +400,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
   transition: transform .22s var(--ease), background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s;
 }
 .btn:active:not(:disabled), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
-.round:active, .pick:active { transform: scale(.97); filter: brightness(1.12); }
+.round:active, .pick:active:not(:disabled) { transform: scale(.97); filter: brightness(1.12); }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btns.right { justify-content: flex-end; }
 .btns .btn:not(.small) { flex: 1 1 auto; }
@@ -388,14 +408,18 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    together as wide as the full-width button under them, same height. */
 .btns.halves { flex-wrap: nowrap; }
 .btns.halves .btn { flex: 1 1 0; min-width: 0; }
-.log-head { display: flex; align-items: center; gap: 6px; }
+/* Open, the summary stays and the icon actions take their own line
+   at the right, so a narrow phone squeezes neither title nor summary. */
+.log-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.log-head[aria-expanded="true"] .section-toggle { flex-basis: calc(100% - 30px); }
+.log-head .log-actions { margin-left: auto; }
 .log-head .section-toggle { width: auto; flex: 1; min-width: 0; }
 .log-head .log-chev { flex: none; background: none; border: 0; padding: 6px 2px; display: flex; align-items: center; }
 .log-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .log-actions { display: flex; gap: 6px; flex: none; }
 /* Icon only, no button frame, so they sit with the fold chevron beside
-   them; the 36px tap area stays. */
-.log-actions .btn.small { width: 36px; min-height: 36px; padding: 0; border: 0; background: none;
+   them; the 44px tap area matches the other buttons. */
+.log-actions .btn.small { width: 44px; min-height: 44px; padding: 0; border: 0; background: none;
                           color: var(--muted); }
 .log-actions .btn.small.danger { color: var(--negative); }
 .log-actions .btn.small .icon { width: 18px; height: 18px; }
@@ -435,7 +459,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row.choice.on { background: rgb(var(--tint) / .09); }
 /* Settings › Anisette server unfolded: whether each server answers, on its
    own row (Ann) -- a dot and how long it took, red when it didn't. */
-.ani-status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+.ani-status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 15px;
               color: var(--secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ani-status.ok { color: var(--positive); } .ani-status.slow { color: var(--warning); }
 .ani-status.bad { color: var(--negative); }
@@ -446,27 +470,29 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    as plain rows, a pale test button. Pills share the width evenly and
    never take the primary button's full width. */
 .notify-more { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.notify-more .meta { line-height: 1.45; }
+.notify-more .meta { line-height: 1.45; padding-left: 0; }
 .notify-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .notify-head-row .subhead { margin-top: 0; }
 .notify-pills { display: flex; gap: 8px; }
-.notify-pill { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 6px 4px; border: 0;
+.notify-pill { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 6px 4px; border: 0;
   border-radius: 999px; background: var(--control); color: var(--secondary);
   font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; transition: background-color .25s, color .25s, transform .22s var(--ease); }
 .notify-pill.on { background: var(--blue); color: rgb(var(--onFill-c)); font-weight: 600; }
 .notify-pill:active:not(:disabled) { transform: scale(.96); }
-.notify-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.notify-line { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px;
+  padding: 10px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
+  background: rgb(var(--tint) / .03); }
 .notify-line .icon { flex: none; width: 20px; height: 20px; color: var(--accent); }
 .notify-line .grow { min-width: 0; }
-.notify-line.divided { border-top: 1px solid var(--hairline); padding-top: 12px; }
+.notify-line.divided { border-top: 1px solid var(--hairline); }
 .notify-next-label { flex: none; white-space: nowrap; }
 .notify-next-value { min-width: 0; margin-left: auto; overflow: hidden; font-size: 15px;
   text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .notify-state { flex: none; font-size: 15px; white-space: nowrap; }
 .notify-state.ok { color: var(--positive); }
-.btn.notify-test { width: 100%; min-height: 48px; border-color: transparent;
-  background: rgb(var(--tint) / .12); color: var(--accent); font-weight: 600; font-size: 16px; }
+.btn.notify-test { width: 100%; min-height: 44px; border-color: transparent;
+  background: rgb(var(--tint) / .12); color: var(--accent); font-weight: 600; font-size: 15px; }
 /* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
 .row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
 .row.check-device:disabled { opacity: .45; }
@@ -475,11 +501,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row.check-device .spinner { width: 16px; height: 16px; }
 .row.check-device .icon { width: 18px; height: 18px; }
 .row.check-device:active:not(:disabled) { opacity: .6; }
-/* Ann: a manual check spins in the rows it refreshes, then those rows
-   flash once with the new values; no toast sentence after it. */
+/* Ann: a manual check spins in the rows it refreshes; when it lands
+   the values come back with no colour change on the rows. */
 .row.status-check .v { display: inline-flex; align-items: center; gap: 6px; }
 .row.status-check .spinner { width: 15px; height: 15px; }
-.row.status-check.checked { background: rgb(var(--positive-rgb) / .08); }
 /* Settings › Apple ID: three rows as usual; the switch button by the title
    turns the card into the account list, the one in use tinted with a check
    disc (Ann's pick). Colors follow the theme through --tint/--accent. */
@@ -539,7 +564,7 @@ html[data-scheme="dark"] .acct-feature.sideload { color: #409cff; }
 .acct-feature .badge { fill: currentColor; stroke: var(--card); stroke-width: 1.6; }
 .acct-feature.pair .badge { stroke-width: 3.8; }   /* drawn scaled down; same cut-out width */
 .acct-feature .detail { opacity: .45; }
-.acct-feature .strong { font-size: 16px; line-height: 1.25; color: var(--text);
+.acct-feature .strong { font-size: 17px; line-height: 1.25; color: var(--text);
                         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acct-feature .meta { margin-top: 1px; line-height: 1.3;
                       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -605,7 +630,7 @@ html[data-scheme="dark"] .row.record-row .record-help { color: #409cff; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
-.subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
+.subhead { font-size: 15px; font-weight: 600; color: var(--text); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .linkrow { display: flex; gap: 8px; }
@@ -929,7 +954,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
           border: 1px solid var(--hairline); color: var(--secondary); }
 /* Settings' colors: nine presets a row, 26px circles, then the custom row
    with its # code; the whole row opens the system picker. */
-.color-group { display: flex; flex-direction: column; gap: 2px; }
+.color-group { display: flex; flex-direction: column; gap: 8px; }
 .color-row { display: flex; align-items: center; }
 .color-swatches { display: flex; flex: 1; min-width: 0; margin: 0 -4px; }
 .color-swatch { flex: 1; min-width: 0; height: 40px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
@@ -939,7 +964,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 .color-swatch .icon { width: 15px; height: 15px; stroke-width: 2.8; }
 .custom-color { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px;
                 padding: 8px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
-                background: rgb(var(--tint) / .03); cursor: pointer; font-size: 15px; }
+                background: rgb(var(--tint) / .03); cursor: pointer; font-size: 17px; }
 .custom-color .hexcode { flex: none; color: var(--secondary); font: 15px var(--mono); }
 .custom-color .swatch-dot { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 1px solid var(--hairline2); }
 .custom-color input[type=color] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
@@ -1275,8 +1300,8 @@ function recordMark(present, verdict) {
 const card = (...kids) => h('section', {class: 'card'}, kids);
 const sectionTitle = (ic, text, extra) => h('div', {class: 'section-title'}, icon(ic), h('span', {class: 'grow'}, text), extra);
 /** A Settings entry row: the section's icon and name, current value, chevron. */
-const entryHead = (ic, title, value, open, onclick) =>
-  h('button', {class: 'section-toggle entry-head', type: 'button',
+const entryHead = (ic, title, value, open, onclick, cls) =>
+  h('button', {class: 'section-toggle entry-head' + (cls ? ' ' + cls : ''), type: 'button',
                'aria-expanded': open ? 'true' : 'false', onclick},
     icon(ic),
     h('span', {class: 'entry-title'}, title),
@@ -1471,10 +1496,12 @@ function measure(root) {
 function flip(at) {
   if (!at) return;
   // While the update card or a reminder/requirement card unfolds (or a
-  // reminder card folds away), it and everything below it are already
-  // moving with its changing height; gliding them too would fly the card
-  // in from above (its empty slot measured as nowhere) and double the slide.
-  const banner = Array.from(document.querySelectorAll('.update-card, .note-card'))
+  // reminder card or the Downloaded list folds away), it and everything
+  // below it are already moving with its changing height; gliding them
+  // too would fly the card in from above (its empty slot measured as
+  // nowhere) and double the slide at a second speed (Ann's video).
+  const banner = Array.from(document.querySelectorAll(
+      '.update-card, .note-card, .rows[data-k="kept-list"]'))
     .find(el => el._expanding || el._leaving);
   const unfolding = banner ? banner.getBoundingClientRect().top : null;
   const moved = [];
@@ -1877,7 +1904,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false, unusedOpen: false,
+  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false, unusedOpen: false, appsOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
@@ -1929,19 +1956,19 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
 const verdictOf = (d, kind) => (d.verification || {})[kind];
 const reachText = d => reachStatus(d)[0];
 const checkedValue = (v, tone) => ui.checking
-  ? [spinner(), h('span', null, 'Checking…')]
+  ? [spinner(), h('span', {class: 'muted'}, 'Checking…')]
   : h('span', {class: tone || ''}, v);
 /** The chevron column every status row keeps, tappable or not, so
     their values share one right edge; empty while a check runs. */
 const chevSlot = show => h('span', {class: 'chev-slot', 'aria-hidden': 'true'},
   show && icon('chevron'));
 /** A status row the manual check refreshes: spinner while it runs,
-    one flash with the new value when it lands. With an action the
+    the new value in place when it lands. With an action the
     whole row is the button, chevron and all, and it rests while the
     check runs; without one it keeps the empty chevron column. */
 const statusKv = (k, v, tone, onclick) =>
   h(onclick ? 'button' : 'div',
-    {class: 'row status-check' + (onclick ? ' tappable' : '') + (ui.checkDone ? ' checked' : ''),
+    {class: 'row status-check' + (onclick ? ' tappable' : ''),
      type: onclick ? 'button' : null, disabled: !!onclick && ui.checking,
      'data-k': k, onclick: onclick || null},
     h('span', {class: tr(k).length < 15 ? 'k short' : 'k'}, k),
@@ -1964,7 +1991,7 @@ const pairedRow = d => h('button', {class: 'row tappable', type: 'button', 'data
     what it means. */
 const reachRow = d => {
   const [text, tone, help] = reachStatus(d);
-  return h('button', {class: 'row reach-row status-check tappable' + (ui.checkDone ? ' checked' : ''),
+  return h('button', {class: 'row reach-row status-check tappable',
                       type: 'button', disabled: ui.checking, 'data-k': 'Connection',
                       onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
                         body: h('p', {class: 'msg'}, help),
@@ -2132,8 +2159,8 @@ function statusNote() {
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
 let checkDoneTimer = 0;
-/** 设置页「检查设备连接」：对应状态行转圈，查完状态刷回对应行并闪一下，
-    文字行绿勾「检查完成」停一下恢复；不弹提醒句。 */
+/** 设置页「检查设备连接」：对应状态行转圈，查完状态刷回对应行，
+    行颜色不变；文字行绿勾「检查完成」停一下恢复；不弹提醒句。 */
 async function checkConnection() {
   if (ui.checking) return;
   clearTimeout(checkDoneTimer);
@@ -3169,9 +3196,9 @@ function importControl() {
       h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon('file', 'muted'),
         h('span', {class: 'grow'}, up ? 'Sending ' + up.name : 'Local IPA'),
         up && h('span', {class: 'meta'}, up.pct + '%')),
-      !up && keptButton()),
+      keptButton()),
     up && bar(up.pct),
-    !up && ui.keptOpen && keptList(),
+    (ui.keptOpen || ui.uploadPending) && keptList(),
     h('div', {class: 'or'}, 'or'),
     h('div', {class: 'linkrow'},
       textInput('link', {type: 'url', placeholder: 'Paste a download link', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
@@ -3183,6 +3210,7 @@ function importControl() {
 function keptButton() {
   if (!(S.downloads || []).length) return null;
   return h('button', {class: 'field pick', type: 'button', 'data-k': 'kept',
+                 disabled: !!ui.upload || !!ui.uploadPending,
                  'aria-expanded': ui.keptOpen ? 'true' : 'false',
                  onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
       icon('install', 'muted'), h('span', {class: 'grow'}, 'Downloaded'),
@@ -3191,24 +3219,34 @@ function keptButton() {
 function keptList() {
   const files = S.downloads || [];
   if (!files.length) return null;
-  return h('div', {class: 'rows'}, files.map(f => h('div', {class: 'row', 'data-k': f.file},
+  return h('div', {class: 'rows', 'data-k': 'kept-list'}, files.map(f => h('div', {class: 'row', 'data-k': f.file},
       h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(f.name + (f.version ? ' ' + f.version : ''))),
         h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
       secondary('Choose', async () => { const j = await act('custom_kept', {file: f.file});
-        if (j && j.ok) { ui.keptOpen = false; render(); } }, {small: true, disabled: busy()}))));
+        if (j && j.ok) { ui.keptOpen = false; render(); } },
+        {small: true, disabled: busy() || !!ui.upload || !!ui.uploadPending}))));
 }
 
 function upload(file) {
   if (!file) return;
-  if (busy()) return toast('siboot V is busy.', true);
-  ui.upload = {name: file.name, pct: 0};
-  render();
-  sendFile('api/upload', file, ui.upload).then(j => {
-    ui.upload = null;
-    if (!j.ok) toast(j.message, true);
+  if (busy() || ui.upload || ui.uploadPending) return toast('siboot V is busy.', true);
+  // Ann: picking a local IPA closes the Downloaded list explicitly, and
+  // the fold waits for the file picker's own dismissal (~380ms) so the
+  // whole collapse is seen, not its second half under the sheet. Until
+  // then the list stays drawn (uploadPending) and its button disabled.
+  ui.keptOpen = false;
+  ui.uploadPending = true;
+  setTimeout(() => {
+    ui.uploadPending = false;
+    ui.upload = {name: file.name, pct: 0};
     render();
-    pollSoon();
-  });
+    sendFile('api/upload', file, ui.upload).then(j => {
+      ui.upload = null;
+      if (!j.ok) toast(j.message, true);
+      render();
+      pollSoon();
+    });
+  }, reduced ? 0 : 380);
 }
 /** Sends a file whole, with how far it is in `shown.pct`; siboot's answer. */
 function sendFile(url, file, shown) {
@@ -3811,7 +3849,12 @@ function appsBody() {
       h('div', {class: 'btns'},
         primary(mine ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy() || !mine}),
         secondary(apps ? 'Reload' : 'Load apps', () => act('apps'), {disabled: busy()}))),
-    apps && card(apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.')),
+    // Folded by default too (Ann): the head carries the count, and
+    // the rows only show once unfolded, as Unused profiles below.
+    apps && card(
+      entryHead('apps', 'All sideloaded apps on this iPhone', String(apps.length), ui.appsOpen,
+        () => { ui.appsOpen = !ui.appsOpen; render(); }),
+      ui.appsOpen && (apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.'))),
     // Folded by default (Ann): the list runs long with every app's
     // extensions and older copies; the head carries the count, and
     // the note and rows only show once unfolded, as Settings' groups.
@@ -5316,7 +5359,6 @@ function downloadsCard() {
   return card(entryHead('file', 'Downloaded IPAs',
       all.length ? (all.length === 1 ? '1 file' : all.length + ' files') : 'No downloads yet.',
       ui.dlOpen, toggle),
-    ui.dlOpen && !all.length && meta('No downloads yet.'),
     ui.dlOpen && !!all.length && h('div', {class: 'rows'}, all.map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(f.name + ' ' + f.version)),
           h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
@@ -5426,7 +5468,8 @@ function notifyCard() {
 function settingsBody() {
   const a = S.account, d = S.device;
   const radio = (label, on, pick, status) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
-    h('span', {class: 'grow' + (status ? ' ani-name' : '')}, label), status, on && icon('check', 'accent'));
+    h('span', {class: 'grow' + (status ? ' ani-name' : '')}, label), status,
+    h('span', {class: 'check-slot'}, on && icon('check', 'accent')));
   // Unfolded, each anisette server says whether it answers (Ann): asked
   // once on unfolding, and not again for five minutes -- siboot keeps
   // that answer, this only keeps the page from asking on every redraw.
@@ -5443,8 +5486,8 @@ function settingsBody() {
   const aniStatus = url => {
     if (aniLocal) return null;
     const ms = aniProbe && url in aniProbe.results ? aniProbe.results[url] : undefined;
-    if (ms === undefined) return h('span', {class: 'ani-status'}, 'Checking…');
-    if (ms === null) return h('span', {class: 'ani-status bad'}, 'Unavailable');
+    if (ms === undefined) return h('span', {class: 'ani-status'}, h('span', {class: 'dot'}), 'Checking…');
+    if (ms === null) return h('span', {class: 'ani-status bad'}, h('span', {class: 'dot'}), 'Unavailable');
     return h('span', {class: 'ani-status ' + (ms >= 1000 ? 'slow' : 'ok')},
       h('span', {class: 'dot'}), raw(ms + ' ms'));
   };
@@ -5459,6 +5502,12 @@ function settingsBody() {
     if (!url) return;
     act('anisette', {url}).then(j => { if (j.ok) { ui.anisetteUrl = ''; render(); } });
   };
+  const deviceNote = !(d.paired || S.self_pair) ? null
+    : d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
+    : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
+    : d.direct ? (d.backup ? null
+        : 'Direct without Loopback over Wi-Fi or cellular hotspot — no Loopback software needed.')
+    : 'Over Wi-Fi with Loopback on. A lockdown pairing file from a computer needs no VPN.';
   const iphoneMore = ui.iphoneOpen ? h('div', {class: 'iphone-more'},
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Status'),
         h('div', {class: 'rows'},
@@ -5466,25 +5515,22 @@ function settingsBody() {
           reachRow(d),
           d.backup && statusKv('Backup connection',
                          d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off',
-                         d.vpn == null ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal),
+                         d.vpn == null || (d.direct && !d.vpn) ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal),
           S.loopback.wireguard && S.loopback.wireguard.error && plainStatusKv('WireGuard', 'Another app answers it'),
           (d.mobile || S.mobile.on) && plainStatusKv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
           statusKv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off',
                    d.devmode == null ? 'muted' : d.devmode ? 'positive' : 'negative'),
+          // One row through every state: the morph key must not change
+          // with the label, or the new state is inserted as a second
+          // row while the old one folds away underneath it.
           h('button', {class: 'row check-device' + (ui.checking ? ' checking' : ui.checkDone ? ' done' : ''),
                        type: 'button', disabled: busy() || ui.checking || ui.checkDone,
-                       'data-k': ui.checking ? 'Checking device connection'
-                                 : ui.checkDone ? 'Check complete' : 'Check device connection',
+                       'data-k': 'check-device',
                        onclick: checkConnection},
             ui.checking ? [spinner(), h('span', null, 'Checking device connection')]
               : ui.checkDone ? [icon('check'), h('span', null, 'Check complete')]
               : h('span', null, 'Check device connection'))),
-        (d.paired || S.self_pair) && meta(d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
-          : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
-          : d.direct
-          ? (d.backup ? 'Direct without Loopback over Wi-Fi or cellular hotspot; until it is set up, Loopback software is still used.'
-                      : 'Direct without Loopback over Wi-Fi or cellular hotspot — no Loopback software needed.')
-          : 'Over Wi-Fi with Loopback on. A lockdown pairing file from a computer needs no VPN.')),
+        deviceNote && meta(deviceNote)),
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Switches'),
         h('div', {class: 'rows'}, keepaliveRow(), hotspotRows(),
           d.backup && switchNoteRow('Pause to switch VPNs',
@@ -5498,16 +5544,19 @@ function settingsBody() {
       d.devmode === false && h('div', {class: 'btns'},
         secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
           message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}))) : [];
-  return [
+  const cards = [
     accountCard(),
     card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
-        : S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
+        : h('span', {class: !aniLocal && aniDone
+            ? (aniServers.every(u => aniProbe.results[u] === null) ? 'negative'
+              : aniServers.some(u => aniProbe.results[u] === null) ? 'warning' : '') : ''},
+            S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate'), ui.aniOpen,
         () => { ui.aniOpen = !ui.aniOpen;
           if (ui.aniOpen && !aniLocal && (!ui.aniProbeAsked || ui.aniProbeAsked.key !== aniKey
               || Date.now() - ui.aniProbeAsked.at >= 300000)) askAni();
           render(); }),
-      ui.aniOpen && [switchNoteRow('Generate anisette on this iPhone',
-          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.', 'anisette_local'),
+      ui.aniOpen && [h('div', {class: 'rows'}, switchNoteRow('Generate anisette on this iPhone',
+          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.', 'anisette_local')),
         meta(S.settings.anisette_local ? 'Auto rotate is off while this is on.'
           : 'Auto rotate tries each server in turn.'),
         h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }, aniSummary),
@@ -5525,14 +5574,14 @@ function settingsBody() {
           secondary('Use', useAnisette)),
         h('div', {class: 'rows'}, pageRow('Client config', Object.keys(clientSaved()).length ? 'Custom' : 'Default',
           () => openSettings('anisette'), {note: 'What siboot V tells Apple it is'}))]),
-    card(entryHead('phone', 'iPhone', reachText(d), ui.iphoneOpen,
+    card(entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d)), ui.iphoneOpen,
         () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
       iphoneMore,
       // Folded shut, the developer-mode result stays in sight under
       // the entry instead of hidden in the fold.
       !ui.iphoneOpen && taskBox('settings')),
     card(entryHead('seal', 'Developer portal', 'Team details', false,
-        () => openSettings('portal'))),
+        () => openSettings('portal'), 'nav')),
     notifyCard(),
     lookCard(),
     commandsCard(),
@@ -5542,7 +5591,7 @@ function settingsBody() {
                             onclick: () => { if (ui.log == null) loadLog(); else { ui.log = null; render(); } }},
           icon('list'),
           h('span', {class: 'entry-title'}, 'Running log'),
-          ui.log == null && h('span', {class: 'entry-value'}, 'View run history')),
+          h('span', {class: 'entry-value'}, 'View run history')),
         ui.log != null && h('div', {class: 'log-actions'},
           secondary('', () => loadLog(true), {small: true, icon: 'refresh', aria: 'Refresh the log',
             disabled: ui.logLoading, cls: ui.logLoading ? 'spinning' : ''}),
@@ -5564,6 +5613,8 @@ function settingsBody() {
         secondary('Desktop start', desktopStartPopup),
         secondary('Quit siboot V', quitPopup, {danger: true, disabled: busy()}))),
   ];
+  for (const el of cards) el.classList.add('settings-card');
+  return cards;
 }
 
 // ------------------------------------------- Tools › Certificates › Your own certificate
