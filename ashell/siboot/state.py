@@ -97,7 +97,8 @@ DEFAULTS = {"jit_scripts": {}, "theme": "mist", "appearance": "system", "keepali
             "saved_themes": [], "saved_theme": "",
             "auto_hotspot": False, "hotspot_tip": True, "anisette_client": {}, "anisette_local": False,
             "signing_certificate": "", "device_ip": "", "apple_id": "",
-            "side_app": "", "language": "", "ignored_updates": {}}
+            "side_app": "", "language": "", "ignored_updates": {},
+            "notify_expiry": False, "notify_leads": [24, 6]}
 
 _settings_lock = threading.Lock()
 
@@ -216,6 +217,11 @@ def _clean_settings(s, old_theme=None):
     if old_theme in LEGACY_THEMES:
         _legacy_theme(s, old_theme)
     s["device_ip"] = ipv4(s["device_ip"]) if isinstance(s["device_ip"], str) else ""
+    # Refresh reminders (Ann): which lead times are picked, of 24/12/6/1
+    # hours. At least one always: turning reminders off is the switch's
+    # job, not an empty pick's.
+    leads = s["notify_leads"] if isinstance(s["notify_leads"], list) else []
+    s["notify_leads"] = [h for h in (24, 12, 6, 1) if h in leads] or [24, 6]
     return s
 
 

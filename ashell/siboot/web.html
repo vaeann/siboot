@@ -433,6 +433,33 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .ani-status.ok { color: var(--positive); } .ani-status.slow { color: var(--warning); }
 .ani-status.bad { color: var(--negative); }
 .ani-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Settings › Refresh reminders (Ann, option A): an orange bell badge on
+   the entry, lead-time pills that pick more than one, the next reminder
+   and the system state as plain rows, a pale test button. Pills share
+   the width evenly and never take the primary button's full width. */
+.entry-head .icon-badge { flex: none; width: 30px; height: 30px; border-radius: 8px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(180deg, #ffa02e, #f07d00); }
+.entry-head .icon-badge .icon { width: 18px; height: 18px; }
+.notify-more { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.notify-more .meta { line-height: 1.45; }
+.notify-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.notify-head-row .subhead { margin-top: 0; }
+.notify-pills { display: flex; gap: 8px; }
+.notify-pill { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 6px 4px; border: 0;
+  border-radius: 999px; background: var(--control); color: var(--secondary);
+  font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; transition: background-color .25s, color .25s, transform .22s var(--ease); }
+.notify-pill.on { background: var(--blue); color: rgb(var(--onFill-c)); font-weight: 600; }
+.notify-pill:active:not(:disabled) { transform: scale(.96); }
+.notify-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.notify-line .icon { flex: none; width: 20px; height: 20px; color: var(--accent); }
+.notify-line .grow { min-width: 0; }
+.notify-line.divided { border-top: 1px solid var(--hairline); padding-top: 12px; }
+.notify-state { flex: none; font-size: 15px; white-space: nowrap; }
+.notify-state.ok { color: var(--positive); }
+.btn.notify-test { width: 100%; min-height: 48px; border-color: transparent;
+  background: rgb(var(--tint) / .12); color: var(--accent); font-weight: 600; font-size: 16px; }
 /* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
 .row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
 .row.check-device:disabled { opacity: .45; }
@@ -1180,6 +1207,7 @@ const ICONS = {
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
   terminal: 'M4 5.5h16v13H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4.5',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
+  bell: 'M12 3.8a4.8 4.8 0 0 1 4.8 4.8c0 2.9.7 4.4 1.6 5.8H5.6C6.5 13 7.2 11.5 7.2 8.6A4.8 4.8 0 0 1 12 3.8zM9.8 17.6a2.3 2.3 0 0 0 4.4 0',
   eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 };
 
@@ -1229,10 +1257,10 @@ function recordMark(present, verdict) {
 const card = (...kids) => h('section', {class: 'card'}, kids);
 const sectionTitle = (ic, text, extra) => h('div', {class: 'section-title'}, icon(ic), h('span', {class: 'grow'}, text), extra);
 /** A Settings entry row: the section's icon and name, current value, chevron. */
-const entryHead = (ic, title, value, open, onclick) =>
+const entryHead = (ic, title, value, open, onclick, badge) =>
   h('button', {class: 'section-toggle entry-head', type: 'button',
                'aria-expanded': open ? 'true' : 'false', onclick},
-    icon(ic),
+    badge ? h('span', {class: 'icon-badge'}, icon(ic)) : icon(ic),
     h('span', {class: 'entry-title'}, title),
     value != null && value !== '' && h('span', {class: 'entry-value'}, value),
     icon('chevron', 'chev'));
@@ -1830,7 +1858,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, homeHelp: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false,
+  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, homeHelp: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
@@ -4899,7 +4927,7 @@ function settingsPage() {
   // though nothing in S changed (Ann: they stayed the other scheme's
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
-    S.settings, S.anisette_probe, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
+    S.settings, S.notify, S.anisette_probe, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.notifyOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
     taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
     wg && wg.error]};
 }
@@ -4907,7 +4935,7 @@ function settingsPage() {
 /** Settings unfolded: its floating fold button, once the page has scrolled
  *  away from the entries' own fold buttons. At the top they are in reach,
  *  so it stays out of the way there; folded, there is nothing for it to do. */
-const settingsUnfolded = () => ui.iphoneOpen || ui.lookOpen || ui.aniOpen || ui.cmdOpen ||
+const settingsUnfolded = () => ui.iphoneOpen || ui.lookOpen || ui.aniOpen || ui.cmdOpen || ui.notifyOpen ||
                                ui.dlOpen || ui.log != null;
 function drawCollapseAll() {
   const el = document.getElementById('collapse-all');
@@ -4921,7 +4949,7 @@ function drawCollapseAll() {
   el.tabIndex = show ? 0 : -1;
 }
 function collapseAllSettings() {
-  ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = false;
+  ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = ui.notifyOpen = false;
   ui.log = null;
   render();
   window.scrollTo({top: 0, behavior: reduced ? 'auto' : 'smooth'});
@@ -5286,6 +5314,65 @@ function homeHelp() {
       secondary('Open Shortcuts', () => openLink('shortcuts://'))));
 }
 
+/** Settings › Refresh reminders (Ann, option A): folded by default like
+ *  the other groups; unfolded, the expiry switch, lead-time pills that
+ *  pick more than one (at least one always), the next reminder, the
+ *  system state and a test button. */
+function notifyCard() {
+  const on = !!(S.settings || {}).notify_expiry;
+  const leads = (S.settings || {}).notify_leads || [24, 6];
+  const permission = (S.notify || {}).permission || 'not_asked';
+  const next = (S.notify || {}).next;
+  const summary = permission === 'denied' ? h('span', {class: 'negative'}, 'System off')
+    : on ? h('span', {class: 'positive'}, 'Reminders on') : 'Reminders off';
+  const head = entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,
+    () => { ui.notifyOpen = !ui.notifyOpen; render(); }, true);
+  if (!ui.notifyOpen) return card(head);
+  const pick = lead => {
+    const picked = leads.includes(lead) ? leads.filter(x => x !== lead) : [...leads, lead];
+    if (!picked.length) { toast('Keep at least one. Use the switch above to turn reminders off.'); return; }
+    saveSetting({notify_leads: [24, 12, 6, 1].filter(x => picked.includes(x))});
+  };
+  const when = next && new Date(next.at * 1000).toLocaleString(LOCALE,
+    {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+  return card(head, h('div', {class: 'notify-more'},
+    h('div', {class: 'notify-line', 'data-k': 'notify_expiry'},
+      h('div', {class: 'grow text'}, h('div', null, 'Expiry reminder')),
+      knobSwitch('Expiry reminder', on, async v => {
+        const j = await act('notify_set', {on: v});
+        if (!j.ok && j.message) toast(j.message, true);
+      })),
+    meta('Remind me before apps expire. It works on the Lock Screen too.'),
+    h('div', {class: 'notify-head-row'},
+      h('div', {class: 'subhead'}, 'Remind me'),
+      h('div', {class: 'meta'}, 'You can pick more than one')),
+    h('div', {class: 'notify-pills', role: 'group', 'aria-label': 'Remind me'},
+      [24, 12, 6, 1].map(lead => h('button',
+        {class: 'notify-pill' + (leads.includes(lead) ? ' on' : ''), type: 'button',
+         'data-k': lead + ' hours', 'aria-pressed': String(leads.includes(lead)),
+         onclick: () => pick(lead)},
+        mix('%@ hours', raw(String(lead)))))),
+    meta('24 and 12 hours are silent. 6 and 1 hour ring.'),
+    h('div', {class: 'notify-line divided'}, icon('clock'),
+      h('div', {class: 'grow text'},
+        h('div', null, 'Next reminder'),
+        h('div', {class: 'meta'}, next
+          ? [raw(when), ' · ', mix('%@ apps', raw(String(next.count)))]
+          : 'No reminder yet'))),
+    h('div', {class: 'notify-line divided'},
+      h('div', {class: 'grow text'}, h('div', null, 'System notifications')),
+      permission === 'denied'
+        ? h('button', {class: 'linkish', type: 'button',
+                       onclick: () => act('notify_settings')}, 'Open Settings')
+        : h('span', {class: 'notify-state' + (permission === 'allowed' ? ' ok' : '')},
+            permission === 'allowed' ? 'Allowed' : 'Not asked yet')),
+    h('button', {class: 'btn notify-test', type: 'button', disabled: busy(),
+                 onclick: async () => {
+                   const j = await act('notify_test');
+                   if (j.message) toast(j.message, !j.ok);
+                 }}, h('span', null, 'Send a test notification'))));
+}
+
 function settingsBody() {
   const a = S.account, d = S.device;
   const radio = (label, on, pick, status) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
@@ -5396,6 +5483,7 @@ function settingsBody() {
       !ui.iphoneOpen && taskBox('settings')),
     card(entryHead('seal', 'Developer portal', 'Team details', false,
         () => openSettings('portal'))),
+    notifyCard(),
     lookCard(),
     commandsCard(),
     downloadsCard(),
@@ -5423,12 +5511,6 @@ function settingsBody() {
       taskBox('about'),
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),
-        // Temporary (2026-12-31): does a-Shell's process get to post a native
-        // notification? Deleted once that's known either way (notify.py).
-        secondary('Test native notification', async () => {
-          const j = await act('notify_test');
-          if (j.ok && j.message) toast(j.message);
-        }, {disabled: busy()}),
         secondary('Add to Home Screen', () => { ui.homeHelp = !ui.homeHelp; render(); }),
         ui.homeHelp && homeHelp(),
         secondary('Quit siboot V', quitPopup, {danger: true, disabled: busy()}))),

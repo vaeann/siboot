@@ -1,0 +1,170 @@
+"""Refresh reminders: the plan (batches, lead times, quiet nights, names
+in the words), the picks kept to at least one, and a refused permission
+turning the switch back off. The native center itself is the phone's.
+
+    python3 -I tests/test_notify.py"""
+
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+os.environ["SIBOOT_HOME"] = tempfile.mkdtemp(prefix="siboot-notify-home-")
+os.environ["TZ"] = "Asia/Shanghai"
+if hasattr(time, "tzset"):
+    time.tzset()
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from siboot import app as app_mod  # noqa: E402
+from siboot import notify, state  # noqa: E402
+
+
+def at(day, hour, minute=0):
+    return int(time.mktime((2026, 1, day, hour, minute, 0, 0, 0, -1)))
+
+
+NOW = at(1, 12)
+
+
+class Plan(unittest.TestCase):
+    def test_apps_close_together_remind_together(self):
+        items = notify.plan([(at(4, 12), "LiveContainer"), (at(4, 18), "SideStore"),
+                             (at(5, 2), "Madeira"), (at(1, 11), "Gone")],
+                            [24, 6], now=NOW)
+        self.assertEqual([(i["count"], i["lead"]) for i in items],
+                         [(2, 24), (2, 6), (1, 24), (1, 6)])
+        self.assertEqual(items[0]["names"], ["LiveContainer", "SideStore"])
+        self.assertFalse(items[0]["sound"])
+        self.assertTrue(items[1]["sound"])
+
+    def test_at_most_four_batches(self):
+        entries = [(at(4 + n, 12), "App %d" % n) for n in range(6)]
+        items = notify.plan(entries, [24], now=NOW)
+        self.assertEqual(len(items), 4)
+
+    def test_a_lead_time_past_is_skipped_not_made_up(self):
+        items = notify.plan([(at(1, 17), "LiveContainer")], [24, 6, 1], now=NOW)
+        self.assertEqual([i["lead"] for i in items], [1])
+
+    def test_quiet_nights_move_to_the_morning(self):
+        # 24 hours before a 07:00 expiry is 07:00 the day before: 08:00.
+        items = notify.plan([(at(3, 7), "LiveContainer")], [24], now=NOW)
+        self.assertEqual(items[0]["at"], at(2, 8))
+        # Too close to expiry for the morning: the evening before, 23:00.
+        self.assertEqual(notify._night(at(2, 23, 30), at(3, 10)), at(2, 23))
+        # 6 and 1 hour ring as picked, night or not.
+        items = notify.plan([(at(2, 5), "LiveContainer")], [6], now=NOW)
+        self.assertEqual(items[0]["at"], at(1, 23))
+
+    def test_first_enable_inside_a_day_catches_up_once(self):
+        items = notify.plan([(at(2, 6), "LiveContainer")], [24, 6],
+                            now=NOW, first_enable=True)
+        self.assertIn(0, [i["lead"] for i in items])
+        catch = next(i for i in items if i["lead"] == 0)
+        self.assertEqual(catch["at"], NOW + 1800)
+        # Kept across a replan while it is still ahead; not re-made after.
+        again = notify.plan([(at(2, 6), "LiveContainer")], [24, 6],
+                            now=NOW + 600, keep=items)
+        self.assertIn(catch["id"], [i["id"] for i in again])
+        # Under 2 hours to expiry: nothing, the Install card says it.
+        items = notify.plan([(at(1, 13, 30), "LiveContainer")], [24],
+                            now=NOW, first_enable=True)
+        self.assertEqual(items, [])
+
+
+class Words(unittest.TestCase):
+    def setUp(self):
+        state.save_settings({"language": "zh-Hans"})
+
+    def item(self, names, count, lead=24):
+        return {"names": names, "count": count, "lead": lead}
+
+    def test_names_by_count(self):
+        self.assertEqual(notify.body(self.item(["LiveContainer"], 1)),
+                         "LiveContainer 明天到期，打开 siboot V 续签。")
+        self.assertEqual(notify.body(self.item(["LiveContainer", "SideStore"], 2)),
+                         "LiveContainer、SideStore 明天到期，打开 siboot V 续签。")
+        self.assertEqual(
+            notify.body(self.item(["LiveContainer", "SideStore"], 5)),
+            "LiveContainer、SideStore 等 5 个应用明天到期，打开 siboot V 续签。")
+        # Three in a batch still write two names at most.
+        items = notify.plan([(at(4, 12), "LiveContainer"),
+                             (at(4, 13), "SideStore"),
+                             (at(4, 14), "Madeira")], [24], now=NOW)
+        self.assertEqual(items[0]["names"], ["LiveContainer", "SideStore"])
+        self.assertIn("等 3 个应用明天到期", notify.body(items[0]))
+        self.assertEqual(notify.body(self.item(["LiveContainer"], 1, lead=6)),
+                         "LiveContainer 6 小时后到期，打开 siboot V 续签。")
+
+    def test_names_together_stay_within_the_banner(self):
+        # Two long names together pass ~30 half-width units once each is
+        # shortened: they still fit, and the words say how many in all,
+        # so the last half sentence shows in a banner's two lines.
+        items = notify.plan([(at(4, 12), "LiveContainerPlus"),
+                             (at(4, 13), "SideStorePlus"),
+                             (at(4, 14), "MadeiraPlus")], [24], now=NOW)
+        self.assertLessEqual(notify._width("、".join(items[0]["names"])), 30)
+        self.assertEqual(len(items[0]["names"]), 2)
+        state.save_settings({"language": "zh-Hans"})
+        self.assertIn("等 3 个应用明天到期", notify.body(items[0]))
+        # Chinese counts double.
+        self.assertEqual(notify._width("应用快到期"), 10)
+
+    def test_a_long_name_is_shortened(self):
+        items = notify.plan([(at(4, 12), "A" * 40), (at(4, 13), "B" * 40)],
+                            [24], now=NOW)
+        self.assertTrue(all(len(n) <= 14 and n.endswith("…")
+                            for n in items[0]["names"]))
+
+
+class PicksAndPermission(unittest.TestCase):
+    def setUp(self):
+        state.save_settings({"language": "", "notify_expiry": False,
+                             "notify_leads": [24, 6]})
+
+    def test_at_least_one_lead_time_always(self):
+        state.save_settings({"notify_leads": []})
+        self.assertEqual(state.settings()["notify_leads"], [24, 6])
+        state.save_settings({"notify_leads": [1, 99, 12]})
+        self.assertEqual(state.settings()["notify_leads"], [12, 1])
+
+    def bare_app(self):
+        app = app_mod.App.__new__(app_mod.App)
+        app.lock = threading.RLock()
+        app.i = {"notify": {"permission": "not_asked", "next": None}}
+        return app
+
+    def test_refused_permission_turns_the_switch_back_off(self):
+        old = notify.request, notify.sync, app_mod.ashell.is_ashell
+        notify.request = lambda: "denied"
+        notify.sync = lambda items: items
+        app_mod.ashell.is_ashell = lambda: True
+        try:
+            ok, _ = self.bare_app().notify_set(True)
+        finally:
+            notify.request, notify.sync, app_mod.ashell.is_ashell = old
+        self.assertFalse(ok)
+        self.assertFalse(state.settings()["notify_expiry"])
+
+    def test_a_replan_takes_back_the_old_plan(self):
+        # sync() is what removes the old identifiers; the app hands it
+        # the whole new plan each time, never additions.
+        seen = []
+        old = notify.permission, notify.sync, app_mod.ashell.is_ashell
+        notify.permission = lambda: "allowed"
+        notify.sync = lambda items: seen.append(items) or items
+        app_mod.ashell.is_ashell = lambda: True
+        state.save_settings({"notify_expiry": True})
+        try:
+            self.bare_app().notify_reschedule()
+            self.bare_app().notify_reschedule()
+        finally:
+            notify.permission, notify.sync, app_mod.ashell.is_ashell = old
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0], seen[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

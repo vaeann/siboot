@@ -15,7 +15,7 @@ import time
 import traceback
 
 from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
-               loopback, maps, mobiledata, owncert, planner, report, routes, sidebyside, sources, state, update)
+               loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
 from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -429,6 +429,7 @@ class App:
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
+            "notify": {"permission": "not_asked", "next": None},
         }
         record = flow.load_record()
         if record is not None:
@@ -440,6 +441,11 @@ class App:
         except OSError:
             pass
         self.rescue_custom()
+        if ashell.is_ashell():
+            # Refresh reminders are replanned on opening, from the local
+            # records alone; off the phone there is no center to ask.
+            threading.Thread(target=self.notify_reschedule, daemon=True,
+                             name="notify").start()
 
     @staticmethod
     def _run(build):
@@ -463,6 +469,56 @@ class App:
             if self.listed is None or self.listed[0] is not apps or self.listed[1] != ios:
                 self.listed = apps, ios, sources.shown(apps, *ios), self.listed[3] + 1 if self.listed else 1
             return self.listed[2], self.listed[3]
+
+    # ------------------------------------------------- refresh reminders
+
+    def notify_reschedule(self, first_enable=False, ask=False):
+        """Settings › Refresh reminders: the queued notifications are
+        made to match the local records (installed.json's expiries, no
+        refresh needed) and the picked lead times. Called on opening,
+        after an install, refresh, delete or reload, and when the
+        account, certificate, picks or language change. Never raises:
+        a reminder failing must not fail the thing that triggered it."""
+        try:
+            settings = state.settings()
+            permission = notify.request() if ask else notify.permission()
+            if not settings["notify_expiry"] or permission != "allowed":
+                if permission == "denied" and settings["notify_expiry"]:
+                    state.save_settings({"notify_expiry": False})
+                if ashell.is_ashell():
+                    notify.sync([])
+                with self.lock:
+                    self.i["notify"] = {"permission": permission, "next": None}
+                return permission
+            items = notify.plan([(e.expires, e.name) for e in install.installed()],
+                                settings["notify_leads"],
+                                first_enable=first_enable, keep=notify.scheduled())
+            queued = notify.sync(items) if ashell.is_ashell() else items
+            nxt = next((i for i in queued if i["at"] > time.time()), None)
+            with self.lock:
+                self.i["notify"] = {"permission": permission,
+                                    "next": ({"at": nxt["at"], "count": nxt["count"]}
+                                             if nxt else None)}
+            return permission
+        except Exception as e:
+            log("notify: replanning failed (%s)" % e)
+            return "unavailable"
+
+    def notify_set(self, on):
+        """The expiry-reminder switch. Going on asks for permission the
+        first time; refused, the switch goes back off and the page says
+        the system has it off. Returns (ok, message)."""
+        was = state.settings()["notify_expiry"]
+        state.save_settings({"notify_expiry": bool(on)})
+        permission = self.notify_reschedule(first_enable=bool(on) and not was,
+                                            ask=bool(on))
+        if on and permission == "denied":
+            return False, ("Notifications are off for %s. Turn them on in Settings."
+                           % ashell.app_name())
+        if on and permission != "allowed":
+            state.save_settings({"notify_expiry": False})
+            return False, "Native notifications need a-Shell."
+        return True, ""
 
     def snapshot(self):
         entries = install.installed()
@@ -531,6 +587,7 @@ class App:
                                    if i["anisette_probe"] else None),
                 "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
+                "notify": dict(i["notify"]),
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
                 "crashes": i["crashes"], "location": self.location.shown(), "side": self.side.shown(),
             }
@@ -1816,7 +1873,8 @@ class App:
             self._show_accounts()
             self._apple_changed()
             saved = saved_team(account.home)
-            return not (saved and saved[2] is not None)
+        self.notify_reschedule()
+        return not (saved and saved[2] is not None)
 
     def read_team(self):
         """The Apple ID in use's team, read from Apple and saved, for its
@@ -2832,6 +2890,7 @@ class App:
                 lc_certificate = livecontainer_certificate_url(p12.pkcs12(*signer, password, "siboot"), password)
             except Exception as e:
                 log("install: no certificate link for LiveContainer: %s" % e)
+        self.notify_reschedule()
         return {"title": "%s is installed" % prepared.name, "notes": notes, "trust": trust,
                 "open": catalog.URL_SCHEMES.get(prepared.build) if prepared.build else None,
                 "lc_certificate": lc_certificate}
@@ -2879,10 +2938,26 @@ class App:
                            "icon": customize.installed_icon(bid, record.ipa) if record else "",
                            "profiles": own_profiles})
         listed.sort(key=lambda a: (a["expires"], a["name"]))
+        # The device's own expiry is the true one (refreshed elsewhere,
+        # say): write it back to the record the reminders read.
+        changed = False
+        for a in listed:
+            record = next((e for e in kept if e.bundle_id == a["bundle_id"]), None)
+            if record is not None and a["expires"] and record.expires != a["expires"]:
+                record.expires, changed = a["expires"], True
+        if changed:
+            install.save(kept)
         self._keep(apps=listed, unused=[p for p in profiles if p not in used])
+        self.notify_reschedule()
         return ""
 
     def refresh(self, only=None):
+        try:
+            return self._refresh_all(only)
+        finally:
+            self.notify_reschedule()
+
+    def _refresh_all(self, only=None):
         """Refreshes apps siboot installed: a new profile when it's signed with
         the certificate siboot signs with, else signed and installed again
         from the IPA it was installed from. Each with what signed it, an
@@ -3018,6 +3093,7 @@ class App:
         customize.forget_installed_icon(bundle_id)
         with self.lock:
             self.i["apps"] = None
+        self.notify_reschedule()
         return "Deleted."
 
     def load_certs(self):

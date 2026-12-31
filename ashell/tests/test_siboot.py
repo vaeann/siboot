@@ -829,7 +829,7 @@ class Page(unittest.TestCase):
         self.assertIn('id="collapse-all"', page)
         self.assertIn("ui.route === 'settings' && ui.portal === null && !ui.about", page)
         self.assertIn("settingsUnfolded() && window.scrollY > 160", page)
-        self.assertIn("ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = false", page)
+        self.assertIn("ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = ui.notifyOpen = false", page)
         self.assertIn("ui.log = null", page)
         self.assertIn("window.scrollTo({top: 0", page)
         self.assertIn("bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 18px)", page)
@@ -1676,10 +1676,13 @@ class Page(unittest.TestCase):
         self.assertIn("!hideBtns && h('div', {class: 'btns right'}", page)
         self.assertEqual(page.count("updateBanner)"), 1)
         self.assertEqual(page.count("secondary('Check for updates'"), 2)
-        # Temporary (2026-12-31): the native-notification test button sits
-        # under Settings' Check for updates alone, not About's.
-        self.assertEqual(page.count("secondary('Test native notification'"), 1)
-        self.assertIn("act('notify_test')", page)
+        # Refresh reminders (Ann, option A): its own folded group above
+        # Appearance and language, the test button inside it alone; the
+        # temporary one under Check for updates is gone.
+        self.assertNotIn("Test native notification", page)
+        self.assertEqual(page.count("act('notify_test')"), 1)
+        self.assertLess(page.index("notifyCard(),"), page.index("lookCard(),"))
+        self.assertIn("notifyOpen: false", page)
 
     def test_coming_back_to_install_checks_the_connection_at_once(self):
         # Ann: coming back to Install checks the connection at once

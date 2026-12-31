@@ -811,6 +811,8 @@ def action(app, r, web):
             if isinstance(patch.get("device_ip"), str):
                 app.set_device_ip(patch.pop("device_ip"))
             state.save_settings(patch)
+            if {"notify_leads", "language", "signing_certificate"} & patch.keys():
+                app.notify_reschedule()
             if {"theme", "appearance"} & patch.keys():
                 web.bridge.restyle()
             return ok
@@ -944,9 +946,14 @@ def action(app, r, web):
             return ok
         if a == "update":
             return task("about", "Checking for updates", lambda x: x.update_siboot())
-        if a == "notify_test":          # temporary, until native notifications are known to work
+        if a == "notify_set":           # Settings › Refresh reminders' switch
+            ok, message = app.notify_set(r.get("on") is True)
+            return {"ok": ok, "message": message}
+        if a == "notify_test":
             ok, message = notify.test()
             return {"ok": ok, "message": message}
+        if a == "notify_settings":      # the system page for this app's notifications
+            return {"ok": app.open_app("app-settings:")}
         if a == "hotspot_on":
             return {"ok": app.turn_on_hotspot()}
         if a == "open_url":
