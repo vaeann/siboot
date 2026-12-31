@@ -1756,14 +1756,16 @@ class Page(unittest.TestCase):
         # collapsed in a jump -- the list was hidden by the upload state,
         # its button vanished (Local IPA widened), and the fold (300ms)
         # fought the slide below it (440ms) under the dismissing picker.
-        # Now picking closes it explicitly, the button stays disabled in
-        # place, the fold is the one animation below it, and it starts
-        # only once the picker sheet is gone.
+        # Now picking closes it explicitly, the fold is the one animation
+        # below it, and it starts only once the picker sheet is gone.
+        # Ann: while sending, the two buttons merge into one full-width
+        # row (Sending + name + % was cramped at half width); tapping it
+        # is blocked without a disabled look.
         self.assertIn("ui.keptOpen = false;\n  ui.uploadPending = true;", page)
         self.assertIn("}, reduced ? 0 : 380);", page)
         self.assertIn("(ui.keptOpen || ui.uploadPending) && keptList()", page)
-        self.assertIn("disabled: !!ui.upload || !!ui.uploadPending,", page)
-        self.assertNotIn("!up && keptButton()", page)
+        self.assertIn("!up && keptButton()", page)
+        self.assertIn("if (up || ui.uploadPending) e.preventDefault();", page)
         self.assertIn("'data-k': 'kept-list'", page)
         self.assertIn("'.update-card, .note-card, .rows[data-k=\"kept-list\"]'", page)
 

@@ -3193,10 +3193,11 @@ function importControl() {
   return [
     picked,
     h('div', {class: 'pickrow'},
-      h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon('file', 'muted'),
+      h('label', {class: 'field pick', 'data-k': 'choose',
+                  onclick: e => { if (up || ui.uploadPending) e.preventDefault(); }}, file, icon('file', 'muted'),
         h('span', {class: 'grow'}, up ? 'Sending ' + up.name : 'Local IPA'),
         up && h('span', {class: 'meta'}, up.pct + '%')),
-      keptButton()),
+      !up && keptButton()),
     up && bar(up.pct),
     (ui.keptOpen || ui.uploadPending) && keptList(),
     h('div', {class: 'or'}, 'or'),
@@ -3210,9 +3211,8 @@ function importControl() {
 function keptButton() {
   if (!(S.downloads || []).length) return null;
   return h('button', {class: 'field pick', type: 'button', 'data-k': 'kept',
-                 disabled: !!ui.upload || !!ui.uploadPending,
                  'aria-expanded': ui.keptOpen ? 'true' : 'false',
-                 onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+                 onclick: () => { if (ui.uploadPending) return; ui.keptOpen = !ui.keptOpen; render(); }},
       icon('install', 'muted'), h('span', {class: 'grow'}, 'Downloaded'),
       icon('chevron', 'chev muted'));
 }
@@ -3233,7 +3233,8 @@ function upload(file) {
   // Ann: picking a local IPA closes the Downloaded list explicitly, and
   // the fold waits for the file picker's own dismissal (~380ms) so the
   // whole collapse is seen, not its second half under the sheet. Until
-  // then the list stays drawn (uploadPending) and its button disabled.
+  // then the list stays drawn (uploadPending); once sending starts the
+  // two pick buttons merge into one full-width Sending row (Ann).
   ui.keptOpen = false;
   ui.uploadPending = true;
   setTimeout(() => {
