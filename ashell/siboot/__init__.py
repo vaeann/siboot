@@ -15,7 +15,7 @@ BRANCH = "beta"
 # Which push to the beta branch this build is (Ann, 2026-12-30), written by
 # `build.py --channel beta N out` so the banner and the badge can say
 # 内测版 N and an old beta is told from a new one. 0 on main.
-BETA_PUSH = 32
+BETA_PUSH = 33
 
 # The site a beta build is out on, which `build.py --beta` writes here: siboot
 # updates from it, and the SideInstaller it installs is the beta there. Empty

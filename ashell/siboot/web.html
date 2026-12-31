@@ -231,20 +231,17 @@ a { color: var(--accent); text-decoration: none; }
    the same gap to the next, labels black at 17, values at 15, notes
    13/1.45 flush with the card edge. Control kinds keep their own
    shapes; their sizes and colours follow the same scale. */
-.card.settings-card { padding: 16px; margin-block: 0; }
+.card.settings-card { padding: 16px; }
 .card.settings-card:has(> .entry-head), .card.settings-card:has(> .log-head) { padding: 12px 16px 16px; }
 .card.settings-card:has(> .entry-head[aria-expanded="false"]),
 .card.settings-card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 12px; }
 .settings-card .row .k { color: var(--text); }
 .settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }
-.settings-card .row > .meta { color: var(--secondary); }
 .settings-card .strong { font-weight: 400; }
-.settings-card .section-title .strong, .settings-card .entry-title { font-weight: 600; }
-.settings-card .meta { padding-left: 0; }
 .settings-card .btn.danger { border-color: rgb(var(--negative-rgb) / .45);
                              background: rgb(var(--negative-rgb) / .06); }
 .settings-card .btns .btn.small { flex: 1 1 auto; }
-.settings-card .linkish { font-size: inherit; font-weight: 500; }
+.settings-card .linkish { font-size: inherit; }
 .settings-card .check-slot { flex: none; width: 21px; display: grid; place-items: center; }
 .entry-head.nav .chev { color: var(--accent); }
 /* A folded entry is one row, not a whole card's worth of padding: the row
@@ -255,15 +252,13 @@ a { color: var(--accent); text-decoration: none; }
    card's foot. */
 .card:has(> .entry-head),
 .card:has(> .log-head) { padding: 8px 16px 20px; margin-block: -4px; }
-.card:has(> .entry-head[aria-expanded="false"]),
-.card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }
+.card:has(> .entry-head[aria-expanded="false"]) { padding-bottom: 8px; }
 .card:has(> .entry-head[aria-expanded="false"]):has(> .task) { padding-bottom: 20px; }
 /* Settings › iPhone, unfolded: status, switches (Device IP is their
    last row) and buttons, each its own group with the same spacing
    between them. */
 .iphone-more { display: flex; flex-direction: column; gap: 16px; }
 .iphone-more .group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.iphone-more .meta { line-height: 1.45; padding: 0; }
 .iphone-more .row .k { flex: none; }
 .iphone-more .row .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Ann: three of the four status rows are tappable whole -- Paired
@@ -274,9 +269,8 @@ a { color: var(--accent); text-decoration: none; }
    share one right edge. Values sit at 15px like every other
    settings value, so the longest state still fits whole on a
    320-wide phone. */
-.iphone-more .row .v, .iphone-more .row.reach-row .v { font-size: 15px; }
 .iphone-more .row.tappable:active:not(:disabled) { background: var(--control); }
-.iphone-more .row.tappable:disabled { color: inherit; opacity: 1; cursor: default; }
+.iphone-more .row.tappable:disabled { color: inherit; cursor: default; }
 .iphone-more .chev-slot { flex: none; width: 21px; margin-left: -4px; display: grid;
                           place-items: center; color: var(--muted); }
 .iphone-more .chev-slot .icon { width: 21px; height: 21px; }
@@ -470,7 +464,6 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    as plain rows, a pale test button. Pills share the width evenly and
    never take the primary button's full width. */
 .notify-more { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.notify-more .meta { line-height: 1.45; padding-left: 0; }
 .notify-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .notify-head-row .subhead { margin-top: 0; }
 .notify-pills { display: flex; gap: 8px; }
@@ -479,13 +472,12 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
   font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; transition: background-color .25s, color .25s, transform .22s var(--ease); }
 .notify-pill.on { background: var(--blue); color: rgb(var(--onFill-c)); font-weight: 600; }
-.notify-pill:active:not(:disabled) { transform: scale(.96); }
+.notify-pill:active { transform: scale(.96); }
 .notify-line { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px;
   padding: 10px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
   background: rgb(var(--tint) / .03); }
 .notify-line .icon { flex: none; width: 20px; height: 20px; color: var(--accent); }
 .notify-line .grow { min-width: 0; }
-.notify-line.divided { border-top: 1px solid var(--hairline); }
 .notify-next-label { flex: none; white-space: nowrap; }
 .notify-next-value { min-width: 0; margin-left: auto; overflow: hidden; font-size: 15px;
   text-overflow: ellipsis; white-space: nowrap; text-align: right; }
@@ -1984,20 +1976,20 @@ const plainStatusKv = (k, v) => {
     jump to Tools › Pairing, paired or not. */
 const pairedRow = d => h('button', {class: 'row tappable', type: 'button', 'data-k': 'Paired',
                                     onclick: () => go('tools/pairing')},
-  h('span', {class: 'k short'}, 'Paired'),
+  h('span', {class: 'k'}, 'Paired'),
   h('span', {class: 'v'}, d.paired ? raw(d.name || d.imported) || 'Yes' : 'Not paired'),
   chevSlot(true));
 /** Settings › iPhone's connection row: the state, whole row opening
     what it means. */
 const reachRow = d => {
   const [text, tone, help] = reachStatus(d);
-  return h('button', {class: 'row reach-row status-check tappable',
+  return h('button', {class: 'row status-check tappable',
                       type: 'button', disabled: ui.checking, 'data-k': 'Connection',
                       onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
                         body: h('p', {class: 'msg'}, help),
                         actions: primary('Got it', closeLocal)})})},
-    h('span', {class: 'k short'}, 'Connection'),
-    h('span', {class: 'v' + (!ui.checking && text === 'Pairing file is not for this iPhone' ? ' long' : '')},
+    h('span', {class: 'k'}, 'Connection'),
+    h('span', {class: 'v'},
       checkedValue(text, tone)),
     chevSlot(!ui.checking));
 };
@@ -2751,7 +2743,7 @@ function render() {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
-                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search,
+                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search, ui.appsOpen, ui.unusedOpen,
                     ...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])]),
          TOOL_BODIES[tool.id]);
   }
@@ -3194,12 +3186,27 @@ function importControl() {
     picked,
     h('div', {class: 'pickrow'},
       h('label', {class: 'field pick', 'data-k': 'choose',
-                  onclick: e => { if (up || ui.uploadPending) e.preventDefault(); }}, file, icon('file', 'muted'),
+                  onclick: e => {
+                    if (up || ui.uploadPending) return e.preventDefault();
+                    // Ann: with the Downloaded list open, tapping Local IPA
+                    // folds it away first (300ms) and only then opens the
+                    // file picker, so the collapse is seen whole and the
+                    // return from the picker has nothing left to fold.
+                    // Cancelling the picker leaves the list closed.
+                    if (!ui.keptOpen) return;
+                    e.preventDefault();
+                    ui.keptOpen = false;
+                    ui.uploadPending = true;
+                    const input = e.currentTarget.querySelector('input[type=file]');
+                    render();
+                    setTimeout(() => { ui.uploadPending = false; render(); input.click(); },
+                               reduced ? 0 : 320);
+                  }}, file, icon('file', 'muted'),
         h('span', {class: 'grow'}, up ? 'Sending ' + up.name : 'Local IPA'),
         up && h('span', {class: 'meta'}, up.pct + '%')),
       !up && keptButton()),
     up && bar(up.pct),
-    (ui.keptOpen || ui.uploadPending) && keptList(),
+    ui.keptOpen && keptList(),
     h('div', {class: 'or'}, 'or'),
     h('div', {class: 'linkrow'},
       textInput('link', {type: 'url', placeholder: 'Paste a download link', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
@@ -3229,25 +3236,19 @@ function keptList() {
 
 function upload(file) {
   if (!file) return;
-  if (busy() || ui.upload || ui.uploadPending) return toast('siboot V is busy.', true);
-  // Ann: picking a local IPA closes the Downloaded list explicitly, and
-  // the fold waits for the file picker's own dismissal (~380ms) so the
-  // whole collapse is seen, not its second half under the sheet. Until
-  // then the list stays drawn (uploadPending); once sending starts the
-  // two pick buttons merge into one full-width Sending row (Ann).
+  if (busy() || ui.upload) return toast('siboot V is busy.', true);
+  // The Downloaded list already folded away before the picker opened
+  // (see the Local IPA tap); sending merges the two pick buttons into
+  // one full-width Sending row (Ann).
   ui.keptOpen = false;
-  ui.uploadPending = true;
-  setTimeout(() => {
-    ui.uploadPending = false;
-    ui.upload = {name: file.name, pct: 0};
+  ui.upload = {name: file.name, pct: 0};
+  render();
+  sendFile('api/upload', file, ui.upload).then(j => {
+    ui.upload = null;
+    if (!j.ok) toast(j.message, true);
     render();
-    sendFile('api/upload', file, ui.upload).then(j => {
-      ui.upload = null;
-      if (!j.ok) toast(j.message, true);
-      render();
-      pollSoon();
-    });
-  }, reduced ? 0 : 380);
+    pollSoon();
+  });
 }
 /** Sends a file whole, with how far it is in `shown.pct`; siboot's answer. */
 function sendFile(url, file, shown) {
@@ -5447,12 +5448,12 @@ function notifyCard() {
          'data-k': lead + ' hours', 'aria-pressed': String(leads.includes(lead)),
          onclick: () => pick(lead)},
         mix('%@ hours', raw(String(lead)))))),
-    h('div', {class: 'notify-line divided'}, icon('clock'),
+    h('div', {class: 'notify-line'}, icon('clock'),
       h('div', {class: 'notify-next-label'}, 'Next reminder'),
       h('span', {class: 'meta notify-next-value'}, next
         ? [raw(when), ' · ', mix('%@ apps', raw(String(next.count)))]
         : 'No reminder yet')),
-    h('div', {class: 'notify-line divided'},
+    h('div', {class: 'notify-line'},
       h('div', {class: 'grow text'}, h('div', null, 'System notifications')),
       permission === 'denied'
         ? h('button', {class: 'linkish', type: 'button',
@@ -5467,7 +5468,7 @@ function notifyCard() {
 }
 
 function settingsBody() {
-  const a = S.account, d = S.device;
+  const d = S.device;
   const radio = (label, on, pick, status) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
     h('span', {class: 'grow' + (status ? ' ani-name' : '')}, label), status,
     h('span', {class: 'check-slot'}, on && icon('check', 'accent')));

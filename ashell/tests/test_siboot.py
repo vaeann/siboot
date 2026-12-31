@@ -874,8 +874,7 @@ class Page(unittest.TestCase):
             page = f.read()
         self.assertIn(".card:has(> .entry-head),\n"
                       ".card:has(> .log-head) { padding: 8px 16px 20px; margin-block: -4px; }", page)
-        self.assertIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
-                      '.card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }', page)
+        self.assertIn('.card:has(> .entry-head[aria-expanded="false"]) { padding-bottom: 8px; }', page)
         self.assertNotIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
                          '.card:has(> .log-head[aria-expanded="false"]) { padding: 8px 16px;', page)
 
@@ -901,6 +900,9 @@ class Page(unittest.TestCase):
         self.assertIn("appsOpen: false", page)
         self.assertIn("entryHead('apps', 'All sideloaded apps on this iPhone', String(apps.length), ui.appsOpen,", page)
         self.assertIn("ui.appsOpen && (apps.length ? h('div', {class: 'rows'}, apps.map(row))", page)
+        # Both folds must be in the tools body signature, or toggling
+        # them re-renders to the same signature and nothing moves.
+        self.assertIn("ui.search, ui.appsOpen, ui.unusedOpen,", page)
 
     def test_sideloaded_apps_count_down_past_sixty_days(self):
         # Ann: a TestFlight app's subtitle counts down like siboot V's
@@ -928,7 +930,7 @@ class Page(unittest.TestCase):
         self.assertIn("reachRow(d),", page)
         self.assertIn("entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d))", page)
         self.assertNotIn("reach-help", page)
-        self.assertIn("class: 'row reach-row status-check tappable'", page)
+        self.assertIn("class: 'row status-check tappable'", page)
         self.assertIn("disabled: ui.checking, 'data-k': 'Connection'", page)
         self.assertIn("chevSlot(!ui.checking)", page)
         self.assertIn("chevSlot(onclick && !ui.checking)", page)
@@ -943,9 +945,9 @@ class Page(unittest.TestCase):
         self.assertIn("primary('Got it', closeLocal)", page)
         self.assertEqual(page.count("seconds idle"), 1)
         # Ann: every settings value sits at 15px, labels black at 17.
-        self.assertIn(".iphone-more .row .v { font-size: 15px; }", page)
+        self.assertIn(".settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }", page)
         self.assertIn(".settings-card .row .k { color: var(--text); }", page)
-        self.assertIn("text === 'Pairing file is not for this iPhone' ? ' long'", page)
+        self.assertNotIn("reach-row", page)
 
     def test_the_log_actions_are_icon_only(self):
         # Ann: refresh/copy/delete in the log head lose the button frame,
@@ -966,7 +968,7 @@ class Page(unittest.TestCase):
         # loopback-off while direct works.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn(".card.settings-card { padding: 16px; margin-block: 0; }", page)
+        self.assertIn(".card.settings-card { padding: 16px; }", page)
         self.assertIn("for (const el of cards) el.classList.add('settings-card');", page)
         self.assertIn(".settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }", page)
         self.assertIn(".meta { color: var(--secondary); font-size: 13px; line-height: 1.45; }", page)
@@ -1761,11 +1763,17 @@ class Page(unittest.TestCase):
         # Ann: while sending, the two buttons merge into one full-width
         # row (Sending + name + % was cramped at half width); tapping it
         # is blocked without a disabled look.
-        self.assertIn("ui.keptOpen = false;\n  ui.uploadPending = true;", page)
-        self.assertIn("}, reduced ? 0 : 380);", page)
-        self.assertIn("(ui.keptOpen || ui.uploadPending) && keptList()", page)
+        # Ann then moved the fold earlier: tapping Local IPA with the
+        # list open folds it (300ms) before the file picker opens, so
+        # returning from the picker -- picked or cancelled -- has
+        # nothing left to collapse; no dismissal wait in upload().
+        self.assertIn("if (!ui.keptOpen) return;", page)
+        self.assertIn("ui.keptOpen = false;\n                    ui.uploadPending = true;", page)
+        self.assertIn("reduced ? 0 : 320);", page)
+        self.assertIn("ui.keptOpen && keptList()", page)
+        self.assertNotIn("(ui.keptOpen || ui.uploadPending) && keptList()", page)
         self.assertIn("!up && keptButton()", page)
-        self.assertIn("if (up || ui.uploadPending) e.preventDefault();", page)
+        self.assertIn("if (up || ui.uploadPending) return e.preventDefault();", page)
         self.assertIn("'data-k': 'kept-list'", page)
         self.assertIn("'.update-card, .note-card, .rows[data-k=\"kept-list\"]'", page)
 
