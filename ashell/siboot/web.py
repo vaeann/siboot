@@ -171,14 +171,16 @@ def page(accept=""):
     # value pins the page (and prefers-color-scheme with it) to that one.
     declared = scheme if s["appearance"] in ("light", "dark") else "light dark"
     grounds = {name: "#%02x%02x%02x" % state.page_colour(s, name) for name in ("light", "dark")}
+    glows = {name: "%d %d %d" % state.glow_colour(s, name) for name in ("light", "dark")}
     colour = grounds[scheme]
     return pkgutil.get_data(__package__, "web.html").replace(
         b'<html lang="en">',
         ('<html lang="%s" data-theme="%s" data-appearance="%s" data-scheme="%s" data-colors="%s,%s"'
-         ' data-page="%s,%s">'
+         ' data-page="%s,%s" data-glow="%s;%s">'
          % (lang, s["theme"], s["appearance"], scheme,
             s["main_color"], s["secondary_color"],
-            grounds["light"], grounds["dark"])).encode(), 1).replace(
+            grounds["light"], grounds["dark"],
+            glows["light"], glows["dark"])).encode(), 1).replace(
         b'<meta name="color-scheme" content="light">',
         ('<meta name="color-scheme" content="%s">' % declared).encode(), 1).replace(
         b'<meta name="theme-color" content="#f7eef1">',
@@ -913,21 +915,7 @@ def action(app, r, web):
             log_mod.clear()
             return ok
         if a == "save_icon":
-            # The Home Screen shortcut's icon, into Photos to be picked in
-            # Shortcuts' Add to Home Screen. The copy in Files is written
-            # first either way: it is what Photos reads, and the fallback
-            # where Photos can't be used (photos.py).
-            path = os.path.join(state.exports(), "siboot V 图标.png")
-            with open(path, "wb") as f:
-                f.write(icon_png(_s(r, "data")))
-            saved = photos.save(path)
-            if saved == "saved":
-                return {"ok": True, "message": "Icon saved to Photos."}
-            where = (devicekind.mine(), ashell.app_name())
-            if saved == "denied":
-                return {"ok": True, "message": "Photos access is off, so the icon was saved in "
-                                               "Files: %s \u203a %s \u203a siboot" % where}
-            return {"ok": True, "message": "Icon saved in Files: %s \u203a %s \u203a siboot" % where}
+            return {"ok": True, "message": save_icon(_s(r, "data"))}
         if a == "delete_download":
             catalog.delete_kept(_s(r, "file"))
             return ok
@@ -1009,6 +997,40 @@ def icon_png(data):
             or (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) != (216, 216)):
         raise app_mod.Failure("The file wasn't received whole.")
     return png
+
+
+def save_icon(data):
+    """The Home Screen shortcut's icon, into Photos to be picked in
+    Shortcuts' Add to Home Screen. Photos reads it from a hidden temp
+    file, deleted once saved, so no copy is left in Files; a copy an
+    older version left there goes too. Only where Photos can't be used
+    (photos.py) is the icon kept in Files, and the message says so."""
+    png = icon_png(data)
+    os.makedirs(state.home(), exist_ok=True)
+    temp = state.path("icon.png")
+    with open(temp, "wb") as f:
+        f.write(png)
+    try:
+        saved = photos.save(temp)
+    finally:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+    if saved == "saved":
+        old = os.path.join(os.path.dirname(state.home()), "siboot", "siboot V 图标.png")
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+        return "Icon saved to Photos."
+    with open(os.path.join(state.exports(), "siboot V 图标.png"), "wb") as f:
+        f.write(png)
+    where = (devicekind.mine(), ashell.app_name())
+    if saved == "denied":
+        return ("Photos access is off, so the icon was saved in "
+                "Files: %s \u203a %s \u203a siboot" % where)
+    return "Icon saved in Files: %s \u203a %s \u203a siboot" % where
 
 
 def save_file(name, data):

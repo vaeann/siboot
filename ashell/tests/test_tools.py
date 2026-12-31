@@ -632,6 +632,33 @@ class Profiles(Case):
                          (["com.apple.developer.healthkit"], "Ann", "TEAM123456", True, now["expires"]))
         self.assertEqual([p["app_id"] for p in s["unused"]], ["TEAM123456.com.gone"])
 
+    def test_an_apps_source_is_read_from_its_profile(self):
+        def made(bid, days, **extra):
+            rights = {"application-identifier": "TEAM123456." + bid}
+            rights.update(extra.pop("rights", {}))
+            return b"x" + plistlib.dumps(dict({
+                "AppIDName": bid, "TeamName": "Ann", "TeamIdentifier": ["TEAM123456"], "UUID": bid,
+                "CreationDate": datetime.datetime(2026, 1, 1),
+                "ExpirationDate": datetime.datetime(2026, 1, 1) + datetime.timedelta(days=days),
+                "Entitlements": rights}, **extra)) + b"y"
+
+        bids = ["com.tf", "com.ent", "com.free", "com.paid", "com.unknown"]
+        app = lambda bid: {"CFBundleIdentifier": bid, "CFBundleName": bid, "ProfileValidated": True,
+                           "Entitlements": {"application-identifier": "TEAM123456." + bid}}
+        self.patch(app_mod.App, "device_for_tool", lambda a: "session")
+        self.patch(services, "installed_apps", lambda s: [app(b) for b in bids])
+        self.patch(services, "profiles", lambda s: [
+            made("com.tf", 90, rights={"beta-reports-active": True}),
+            made("com.ent", 365, ProvisionsAllDevices=True),
+            made("com.free", 7, ProvisionedDevices=["UDID"]),
+            made("com.paid", 365, ProvisionedDevices=["UDID"]),
+            made("com.unknown", 90)])
+        self.act("apps")
+        self.assertEqual(self.ended()["error"], "")
+        self.assertEqual({a["bundle_id"]: a["source"] for a in self.siboot.snapshot()["apps"]},
+                         {"com.tf": "testflight", "com.ent": "enterprise", "com.free": "free",
+                          "com.paid": "paid", "com.unknown": ""})
+
 
 class DeviceIp(Case):
     def test_set_in_settings(self):
@@ -678,10 +705,13 @@ class Colors(Case):
 
     def test_the_page_starts_in_them(self):
         self.assertIn(b'data-theme="mist" data-appearance="system" data-scheme="light" '
-                      b'data-colors="," data-page="#f7eef1,#2b1c24">', web.page())
+                      b'data-colors="," data-page="#f7eef1,#2b1c24" '
+                      b'data-glow="232 162 180;176 72 108">', web.page())
         self.act("settings", settings={"main_color": "DB2B33", "secondary_color": "0B8589"})
-        self.assertIn(b'data-colors="DB2B33,0B8589" data-page="#e7f3f3,#162222">', web.page(),
-                      "the ground drawn from the picked secondary, not the built-in pink")
+        self.assertIn(b'data-colors="DB2B33,0B8589" data-page="#e7f3f3,#162222" '
+                      b'data-glow="235 138 143;224 75 82">', web.page(),
+                      "the ground and the top glow drawn from the picked colours, "
+                      "not the built-in pink left across the top of the first paint")
 
 
 if __name__ == "__main__":

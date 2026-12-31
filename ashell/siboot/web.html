@@ -12,6 +12,7 @@
 (function () {
   var d = document.documentElement.dataset;
   var pages = (d.page || '#f7eef1,#2b1c24').split(',');
+  var glows = (d.glow || '232 162 180;176 72 108').split(';');
   var scheme = d.appearance === 'light' || d.appearance === 'dark' ? d.appearance
     : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   d.scheme = scheme;
@@ -19,6 +20,9 @@
     d.appearance === 'light' || d.appearance === 'dark' ? scheme : 'light dark';
   document.querySelector('meta[name="theme-color"]').content = pages[scheme === 'dark' ? 1 : 0];
   document.documentElement.style.setProperty('--page', pages[scheme === 'dark' ? 1 : 0]);
+  /* The glow across the top too, or it paints mist pink over the saved
+     ground until the main script's paint() lands. */
+  document.documentElement.style.setProperty('--glow', glows[scheme === 'dark' ? 1 : 0]);
 })();
 </script>
 <link rel="icon" href="assets/SibootLogo.png">
@@ -1509,12 +1513,13 @@ function fmtDay(text) {
   const t = Date.parse(text);
   return isNaN(t) ? text : new Date(t).toLocaleDateString(LOCALE, DATE);
 }
-function expiry(unix, long) {
+function expiry(unix, mode) {
   if (!unix) return {text: 'Expiry unknown', tone: 'muted'};
   const s = unix - Date.now() / 1000;
   if (s <= 0) return {text: 'Expired', tone: 'negative'};
   const days = Math.floor(s / 86400), hours = Math.floor(s % 86400 / 3600);
-  if (long || days > 60) return {text: 'Until ' + fmtDate(unix), tone: 'muted'};
+  if (mode === 'date' || (mode !== 'countdown' && days > 60))
+    return {text: 'Until ' + fmtDate(unix), tone: 'muted'};
   if (days < 1) return {text: hours < 1 ? `Expires in ${Math.max(1, Math.floor(s / 60))} minute${Math.floor(s / 60) === 1 ? '' : 's'}`
                                          : `Expires in ${hours} hour${hours === 1 ? '' : 's'}`, tone: 'warning'};
   return {text: hours ? `Expires in ${days} day${days === 1 ? '' : 's'} ${hours} hour${hours === 1 ? '' : 's'}`
@@ -1864,7 +1869,7 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false,
+  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false, unusedOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
@@ -3780,13 +3785,15 @@ function taskBox(tool) {
 function appsBody() {
   const apps = S.apps;
   const mine = S.installed.length;
+  const sources = {siboot: 'siboot V', testflight: 'TestFlight', enterprise: 'Enterprise certificate',
+                   free: 'Free Apple ID', paid: 'Paid developer'};
   const row = a => {
-    const e = expiry(a.expires);
+    const e = expiry(a.expires, 'countdown'), source = sources[a.source] || (a.by_siboot ? sources.siboot : '');
     return pageRow([raw(a.name), a.version && h('span', {class: 'meta'}, ' ' + a.version)], null, () => appPopup(a.bundle_id),
-      {key: a.bundle_id, strong: true, note: [h('span', {class: e.tone}, e.text), a.by_siboot ? ' · siboot V' : '']});
+      {key: a.bundle_id, strong: true, note: [h('span', {class: e.tone}, e.text), source && ' · ' + source]});
   };
   const unused = p => {
-    const e = expiry(p.expires, true);
+    const e = expiry(p.expires, 'date');
     return pageRow(raw(p.name || p.app_id), null, () => entryPopup('file', raw(p.name) || 'Profile', profileRows(p), []),
       {key: p.uuid, note: [p.name && p.app_id + ' · ', h('span', {class: e.tone}, e.text)]});
   };
@@ -3797,9 +3804,14 @@ function appsBody() {
         primary(mine ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy() || !mine}),
         secondary(apps ? 'Reload' : 'Load apps', () => act('apps'), {disabled: busy()}))),
     apps && card(apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.')),
-    apps && S.unused.length > 0 && card(sectionTitle('file', 'Unused profiles'),
-      meta('Made for App IDs that no app on this iPhone runs on, deleted apps’ mostly. They do no harm.'),
-      h('div', {class: 'rows'}, S.unused.map(unused))),
+    // Folded by default (Ann): the list runs long with every app's
+    // extensions and older copies; the head carries the count, and
+    // the note and rows only show once unfolded, as Settings' groups.
+    apps && S.unused.length > 0 && card(
+      entryHead('file', 'Unused profiles', String(S.unused.length), ui.unusedOpen,
+        () => { ui.unusedOpen = !ui.unusedOpen; render(); }),
+      ui.unusedOpen && meta('Made for App IDs that no app on this iPhone runs on, deleted apps’ mostly. They do no harm.'),
+      ui.unusedOpen && h('div', {class: 'rows'}, S.unused.map(unused))),
   ];
 }
 const profileRows = p => [
@@ -3828,7 +3840,7 @@ function certsBody() {
   const certs = S.certs, t = taskFor('certs');
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
   const row = c => {
-    const e = expiry(c.expires, true);
+    const e = expiry(c.expires, 'date');
     return h('div', {class: 'row', 'data-k': c.serial},
       h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')),
         h('div', {class: 'meta'}, '…' + c.serial.slice(-6) + ' · ', h('span', {class: e.tone}, e.text))),
@@ -5355,7 +5367,7 @@ function notifyCard() {
   const permission = (S.notify || {}).permission || 'not_asked';
   const next = (S.notify || {}).next;
   const summary = permission === 'denied' ? h('span', {class: 'negative'}, 'System off')
-    : on ? h('span', {class: 'positive'}, 'Reminders on') : 'Reminders off';
+    : on ? 'Reminders on' : 'Reminders off';
   const head = entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,
     () => { ui.notifyOpen = !ui.notifyOpen; render(); });
   if (!ui.notifyOpen) return card(head);
@@ -5924,7 +5936,7 @@ const PORTAL = {
     more: list => list.length > 1 && secondary('Delete all', () => localPopup({title: 'Delete all ' + list.length + ' profiles?', ok: 'Delete all',
       danger: true, message: 'Those made by hand too. Installed apps keep opening until they expire, and Apple makes siboot V a new ' +
       'profile at the next install or refresh.', onok: () => act('delete_profiles')}), {danger: true, disabled: busy()}),
-    row: p => { const e = expiry(p.expires, true);
+    row: p => { const e = expiry(p.expires, 'date');
       const open = () => entryPopup('file', raw(p.name), [kv('App ID', p.identifier),
         kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], () => [
         p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share', disabled: busy()}),

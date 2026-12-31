@@ -859,6 +859,29 @@ class Page(unittest.TestCase):
         self.assertNotIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
                          '.card:has(> .log-head[aria-expanded="false"]) { padding: 8px 16px;', page)
 
+    def test_unused_profiles_fold_away_by_default(self):
+        # Ann: the unused profiles list runs long (every extension and
+        # older copy), so it folds like a Settings group -- the head
+        # carries the count and chevron, and the note and rows only
+        # show once unfolded.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("unusedOpen: false", page)
+        self.assertIn("entryHead('file', 'Unused profiles', String(S.unused.length), ui.unusedOpen,", page)
+        self.assertIn("ui.unusedOpen && meta('Made for App IDs", page)
+        self.assertIn("ui.unusedOpen && h('div', {class: 'rows'}, S.unused.map(unused))", page)
+        self.assertNotIn("sectionTitle('file', 'Unused profiles')", page)
+
+    def test_sideloaded_apps_count_down_past_sixty_days(self):
+        # Ann: a TestFlight app's subtitle counts down like siboot V's
+        # own ("67 days 5 hours ... · TestFlight"), never "Until <date>", even
+        # past 60 days; unused profiles keep the date.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("expiry(a.expires, 'countdown')", page)
+        self.assertIn("mode !== 'countdown' && days > 60", page)
+        self.assertIn("expiry(p.expires, 'date')", page)
+
     def test_the_connection_state_row_opens_its_explanation(self):
         # Ann: three of the four status rows are tappable whole, each
         # with the same muted chevron -- Paired jumps to Tools ›

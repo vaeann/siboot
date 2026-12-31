@@ -289,13 +289,33 @@ def display_name(d):
 USUAL = ("application-identifier", "com.apple.developer.team-identifier", "keychain-access-groups", "get-task-allow")
 
 
+def profile_source(p, rights, made, expires):
+    """Where an app came from, as its profile tells it: TestFlight's
+    beta entitlement, an enterprise profile's all-devices flag, and a
+    device list whose profile lasts a free Apple ID's week or a paid
+    developer's longer span. Anything else is left unsaid."""
+    if rights.get("beta-reports-active") is True:
+        return "testflight"
+    if p.get("ProvisionsAllDevices") is True:
+        return "enterprise"
+    devices = p.get("ProvisionedDevices")
+    if not isinstance(devices, list) or not any(isinstance(d, str) and d for d in devices):
+        return ""
+    ttl = p.get("TimeToLive")
+    days = ttl if isinstance(ttl, (int, float)) and not isinstance(ttl, bool) else \
+        (expires - made) / 86400 if made and expires > made else 0
+    return "free" if 0 < days <= 7 else "paid" if days > 7 else ""
+
+
 def profile_facts(p):
     """What Tools › Sideloaded apps says of a profile on the iPhone."""
     rights = p.get("Entitlements") if isinstance(p.get("Entitlements"), dict) else {}
+    made, expires = install._unix(p.get("CreationDate")), install._unix(p.get("ExpirationDate"))
     return {"app_id": _text(rights, "application-identifier"), "name": _text(p, "AppIDName") or _text(p, "Name"),
             "team": _text(p, "TeamName"), "team_id": next((t for t in p.get("TeamIdentifier") or [] if isinstance(t, str)), ""),
-            "uuid": _text(p, "UUID"), "made": install._unix(p.get("CreationDate")),
-            "expires": install._unix(p.get("ExpirationDate")), "can": sorted(k for k in rights if k not in USUAL)}
+            "uuid": _text(p, "UUID"), "made": made, "expires": expires,
+            "source": profile_source(p, rights, made, expires),
+            "can": sorted(k for k in rights if k not in USUAL)}
 
 
 def steps_for(build):
@@ -2944,9 +2964,13 @@ class App:
             version = _text(a, "CFBundleShortVersionString")
             # One changed on the Customize page isn't the version updates are compared with.
             own = record.version if record and record.shown_version == version else version
+            rights = a.get("Entitlements") if isinstance(a.get("Entitlements"), dict) else {}
+            source = "siboot" if record is not None else own_profiles[0]["source"] if own_profiles else \
+                "testflight" if rights.get("beta-reports-active") is True else ""
             listed.append({"bundle_id": bid, "name": display_name(a), "version": version, "own_version": own,
                            "app_id": app_id, "expires": expires, "refreshable": record is not None,
-                           "by_siboot": record is not None, "build": record.build if record else "",
+                           "by_siboot": record is not None, "source": source,
+                           "build": record.build if record else "",
                            "original_id": record.original_id if record else "",
                            "icon": customize.installed_icon(bid, record.ipa) if record else "",
                            "profiles": own_profiles})

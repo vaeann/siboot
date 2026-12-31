@@ -106,6 +106,14 @@ _settings_lock = threading.Lock()
 # The built-in themes' page colours (web.html's --page), light and dark.
 PAGE_COLOURS = {"original": {"light": (238, 244, 255), "dark": (5, 11, 24)},
                 "mist": {"light": (247, 238, 241), "dark": (43, 28, 36)}}
+# And their card and glow colours (web.html's --card-c and --glow): the
+# glow is the gradient across the top of the page, so the first paint
+# needs it too -- page ground alone left the top mist pink until the
+# page's own script repainted it in the picked colours.
+CARD_COLOURS = {"original": {"light": (255, 255, 255), "dark": (13, 21, 36)},
+                "mist": {"light": (255, 255, 255), "dark": (59, 38, 49)}}
+GLOW_COLOURS = {"original": {"light": (185, 211, 249), "dark": (9, 50, 143)},
+                "mist": {"light": (232, 162, 180), "dark": (176, 72, 108)}}
 
 
 def _luminance(c):
@@ -138,6 +146,40 @@ def page_colour(saved, scheme):
     if scheme == "dark":
         return _toned(sec, base)
     return tuple(math.floor(c + (255 - c) * .9 + .5) for c in sec)
+
+
+def _mix(c, to, percent):
+    return tuple(math.floor(v + (to[k] - v) * percent / 100 + .5) for k, v in enumerate(c))
+
+
+def _contrast(a, b):
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + .05) / (min(la, lb) + .05)
+
+
+def glow_colour(saved, scheme):
+    """The glow across the top of the page in effect, as web.html's
+    shadesOf draws it (the picked main colour, moved until it reads on
+    the card, then washed toward white), for the first paint."""
+    theme = saved.get("theme") if saved.get("theme") in GLOW_COLOURS else "mist"
+    main = saved.get("main_color") or ""
+    if not re.fullmatch("[0-9A-Fa-f]{6}", main):
+        return GLOW_COLOURS[theme][scheme]
+    dark = scheme == "dark"
+    card = CARD_COLOURS[theme][scheme]
+    secondary = saved.get("secondary_color") or ""
+    if re.fullmatch("[0-9A-Fa-f]{6}", secondary):
+        sec = tuple(int(secondary[i:i + 2], 16) for i in (0, 2, 4))
+        card = _toned(sec, card) if dark else _mix(sec, (255, 255, 255), 94)
+    fill = tuple(int(main[i:i + 2], 16) for i in (0, 2, 4))
+    toward = (255, 255, 255) if dark else (0, 0, 0)
+    for percent in range(100):
+        if _contrast(_mix(fill, toward, percent), card) >= 2:
+            fill = _mix(fill, toward, percent)
+            break
+    else:
+        fill = toward
+    return _mix(fill, (255, 255, 255), 15 if dark else 45)
 
 
 def _merge(into, patch):
