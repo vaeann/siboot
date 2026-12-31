@@ -2308,7 +2308,9 @@ class Page(unittest.TestCase):
         # list isn't redrawn under the finger.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn(".row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }", page)
+        self.assertIn(".row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;\n"
+                      "           transition: background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s; }",
+                      page)
         self.assertIn("row.style.transform = `translateY(${dy}px)`;", page)
         self.assertIn("window.addEventListener('pointermove', move);", page)
         self.assertNotIn("setPointerCapture(e.pointerId);\n        row.classList.add('dragging');", page)
@@ -2321,7 +2323,11 @@ class Page(unittest.TestCase):
         # centres and the rows flashed back and forth. Slots now come
         # from the DOM order and heights, neighbours glide to their
         # new slots, a patch glide never touches the list mid-drag,
-        # and letting go settles instead of snapping.
+        # and letting go settles instead of snapping. The dragged row
+        # still jittered after that: the global .row transform
+        # transition lagged it behind the finger and slid the swap's
+        # jump, so package rows carry no transform transition (the
+        # exact rule asserted above).
         self.assertIn("const heights = new Map(rows().map(x => [x, x.offsetHeight]));", page)
         self.assertIn("x._pkgGlide = x.animate(", page)
         self.assertIn("if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;", page)

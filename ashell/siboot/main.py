@@ -918,6 +918,7 @@ def serve(saved, restarted, kept, page="", steps=None):
         open_page(bridge, running, restarted, moved=saved is None or port != saved.port, page=page)
         app.refresh_catalog()
         app.look_for_update()
+        app.fetch_package_icons()
         if steps is not None:
             threading.Thread(target=begin, args=(steps, running), daemon=True, name="command").start()
         event = serving(running, events, kept)

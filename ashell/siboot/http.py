@@ -13,6 +13,7 @@ import http.client
 import json as _json
 import os
 import pkgutil
+import re
 import socket
 import ssl
 import struct
@@ -349,6 +350,138 @@ class Client:
 
     def patch(self, url, **kw):
         return self.request("PATCH", url, **kw)
+
+
+class RangeFile:
+    """A remote file read a piece at a time, as a seekable file object:
+    only the pieces read are asked for (HTTP Range), never the whole
+    file. A server that answers a range with the whole file (200) is
+    refused without its body being read, so this can't turn into a
+    download. Pieces are cached in blocks, and how much may be fetched
+    in all is capped. For reading an IPA's icon out of a package that
+    hasn't been downloaded: its directory, Info.plist and icon are a
+    few pieces of a file of many megabytes."""
+
+    BLOCK = 32768
+    MAX_FETCHED = 8 << 20
+    MAX_REQUESTS = 128
+
+    def __init__(self, url, client):
+        self.url, self.client = url, client
+        self.pos, self.blocks = 0, {}
+        self.fetched, self.requests = 0, 0
+        self.refreshed = False
+        self.final, self.total, self.etag = self._probe()
+
+    @staticmethod
+    def _said(r):
+        """A 206 answer's Content-Range as (first, last, total), or None."""
+        m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", (r.headers.get("Content-Range") or "").strip())
+        return tuple(int(g) for g in m.groups()) if m else None
+
+    def _probe(self):
+        """Where the file is (after redirects), how big, and its ETag:
+        by HEAD, or by asking for its first byte where HEAD says
+        nothing useful."""
+        try:
+            r = self.client.head(self.url)
+        except HttpError:
+            r = None
+        if r is not None:
+            try:
+                if r.ok and r.content_length():
+                    return r.url, r.content_length(), r.headers.get("ETag")
+            finally:
+                r.close()
+        r = self.client.get(self.url, headers={"Accept-Encoding": "identity", "Range": "bytes=0-0"})
+        try:
+            said = self._said(r) if r.status == 206 else None
+            if not said or said[0] != 0 or not said[2]:
+                raise HttpError("that link won't be read a piece at a time (HTTP %d)" % r.status)
+            return r.url, said[2], r.headers.get("ETag")
+        finally:
+            r.close()
+
+    def _fetch(self, first, last):
+        """The file's bytes `first`..`last`, exactly, or HttpError."""
+        while True:
+            if self.requests >= self.MAX_REQUESTS or \
+                    self.fetched + (last - first + 1) > self.MAX_FETCHED:
+                raise HttpError("reading that file a piece at a time asked for too much")
+            self.requests += 1
+            r = self.client.get(self.final, headers={
+                "Accept-Encoding": "identity", "Range": "bytes=%d-%d" % (first, last)})
+            try:
+                if r.status in (401, 403, 404, 410) and not self.refreshed and self.final != self.url:
+                    # A signed storage link that has expired: ask where
+                    # the file is again, once, and go on from there --
+                    # only while it's still the same file.
+                    self.refreshed = True
+                    final, total, etag = self._probe()
+                    if total != self.total or (self.etag and etag and etag != self.etag):
+                        raise HttpError("that file changed while it was being read")
+                    self.final, self.etag = final, etag or self.etag
+                    continue
+                if r.status != 206 or self._said(r) != (first, last, self.total):
+                    raise HttpError("that link won't be read a piece at a time (HTTP %d)" % r.status)
+                etag = r.headers.get("ETag")
+                if self.etag and etag and etag != self.etag:
+                    raise HttpError("that file changed while it was being read")
+                if (r.headers.get("Content-Encoding") or "identity").lower() != "identity":
+                    raise HttpError("that link answers compressed, so its pieces don't line up")
+                if r.content_length() not in (None, last - first + 1):
+                    raise HttpError("that link answered a piece of the wrong size")
+                data = r.read()
+                if len(data) != last - first + 1:
+                    raise HttpError("that link answered a piece of the wrong size")
+                self.fetched += len(data)
+                return data
+            finally:
+                r.close()
+
+    def _block(self, at):
+        if at not in self.blocks:
+            first = at * self.BLOCK
+            self.blocks[at] = self._fetch(first, min(first + self.BLOCK, self.total) - 1)
+        return self.blocks[at]
+
+    def read(self, size=-1):
+        if self.pos >= self.total:
+            return b""
+        if size is None or size < 0:
+            size = self.total - self.pos
+        size = min(size, self.total - self.pos)
+        out = []
+        while size > 0:
+            block = self._block(self.pos // self.BLOCK)
+            within = self.pos % self.BLOCK
+            piece = block[within:within + size]
+            out.append(piece)
+            self.pos += len(piece)
+            size -= len(piece)
+        return b"".join(out)
+
+    def seek(self, offset, whence=0):
+        self.pos = max(0, (0, self.pos, self.total)[whence] + offset)
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def close(self):
+        self.blocks = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 class WebSocket:

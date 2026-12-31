@@ -280,19 +280,56 @@ def _icon_names(info):
 
 
 def ipa_icon(path):
-    """The app's own icon PNG from the IPA at `path`, or None."""
+    """The app's own icon PNG from the IPA at `path` -- a path, or a
+    seekable file object reading one a piece at a time
+    (http.RangeFile) -- or None."""
+    return _ipa_icon(path)[0]
+
+
+def ipa_icon_and_version(path):
+    """(icon PNG or None, the version its Info.plist says or "") from
+    the IPA at `path`, in the one reading of it: a package of the
+    user's added by link shows the version read out of the package
+    itself, never one made up from the link's file name (Ann)."""
     return _ipa_icon(path)
+
+
+def _icon_width(name):
+    """How wide an icon file's name says it is ("AppIcon60x60@3x" 180,
+    "AppIcon@2x" 120), or None when it doesn't say."""
+    m = re.search(r"(\d+(?:\.\d+)?)x\d+(?:\.\d+)?(?:@(\d+(?:\.\d+)?)x)?", name)
+    if m:
+        return round(float(m[1]) * float(m[2] or 1))
+    m = re.search(r"@(\d+(?:\.\d+)?)x", name)
+    if m:
+        return round(60 * float(m[1]))
+    return 76 if "~ipad" in name else None
 
 
 def _ipa_icon(path):
     """The app's own icon PNG from the IPA at `path`, the smallest one at
     least 120px wide (My apps shows it at 28pt), else the biggest there is;
-    None when the IPA holds no loose PNG icon (an asset catalog's alone)."""
+    None when the IPA holds no loose PNG icon (an asset catalog's alone).
+    Candidates are tried in the order their names' sizes suggest, and
+    reading stops at the first that is big enough, so an IPA read a
+    piece at a time gives up its directory, its Info.plist and one
+    icon, not every icon it holds. The version that same Info.plist
+    says rides along: (icon, version)."""
     with bundle.archive(path) as z:
         names = z.namelist()
         plist_name = bundle.main_info_name(names)
+        if plist_name is None:
+            return None, ""
+        plist = z.getinfo(plist_name)
+        if plist.file_size >= 1 << 20:
+            return None, ""
         root = plist_name[:-len("Info.plist")]
-        info = plistlib.loads(z.read(plist_name))
+        info = plistlib.loads(z.read(plist))
+        if not isinstance(info, dict):
+            return None, ""
+        version = next((info[k].strip()[:40] for k in
+                        ("CFBundleShortVersionString", "CFBundleVersion")
+                        if isinstance(info.get(k), str) and info[k].strip()), "")
         files = {i.filename[len(root):]: i for i in z.infolist() if i.filename.startswith(root) and not i.is_dir()}
         own, listed = _icon_names(info)
         found = []
@@ -302,17 +339,28 @@ def _ipa_icon(path):
                 continue
             for name, i in files.items():
                 if "/" not in name and name.startswith(stem) and name.lower().endswith(".png") and \
-                        (loose or name[len(stem)] in "@~.") and i.file_size < 2 << 20 and i not in found:
-                    found.append(i)
+                        (loose or name[len(stem)] in "@~.") and i.file_size < 2 << 20 and \
+                        all(i is not seen for _, seen in found):
+                    found.append((name, i))
+        # Big enough first, smallest of those first; then the rest,
+        # biggest first; a name that says no size last of all.
+        def order(item):
+            width = _icon_width(item[0])
+            if width is None:
+                return (2, 0)
+            return (0, width) if width >= 120 else (1, -width)
         sized = []
-        for i in found:
+        for name, i in sorted(found, key=order):
             data = z.read(i)
             if data.startswith(PNG) and len(data) > 24:
-                sized.append((int.from_bytes(data[16:20], "big"), data))
+                width = int.from_bytes(data[16:20], "big")
+                sized.append((width, data))
+                if width >= 120 and _icon_width(name) is not None:
+                    return data, version
         if not sized:
-            return None
+            return None, version
         big_enough = [s for s in sized if s[0] >= 120]
-        return min(big_enough)[1] if big_enough else max(sized)[1]
+        return (min(big_enough)[1] if big_enough else max(sized)[1]), version
 
 
 def _icon_cache(bundle_id, ipa_path):
@@ -347,7 +395,7 @@ def installed_icon(bundle_id, ipa_path):
             data = f.read()
     except OSError:
         try:
-            data = _ipa_icon(ipa_path) or b""
+            data = _ipa_icon(ipa_path)[0] or b""
         except Exception:
             return ""
         try:

@@ -412,6 +412,7 @@ class App:
         self.listed = None          # `listing`'s last answer, and what it was made from
         self.crashes = []           # crash logs read from the iPhone (report.crash)
         self.mobile = mobiledata.Mode(self, Cancelled)
+        self._icon_fetching = set()     # user packages whose icon is being read a piece at a time
         self.pending_notes = []     # notes waiting for the task slot (note)
         self.pending_error_popups = []  # error popups waiting to be read
         self.developer = devportal.Developer(self)
@@ -1974,6 +1975,7 @@ class App:
             self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(entry["key"])
+        self.fetch_package_icons([entry["key"]])
         return "Added %s." % entry["name"]
 
     def edit_package(self, key, name, kind, address):
@@ -1990,6 +1992,7 @@ class App:
                 choice["channel"] = entry["channels"][0]
                 choice["version"] = None
         self._packages_changed()
+        self.fetch_package_icons([key])
         return "Saved %s." % entry["name"]
 
     def remove_package(self, key):
@@ -2337,13 +2340,85 @@ class App:
 
     def _package_icon(self, build, ipa):
         """A user package's icon, from its IPA once downloaded, kept for
-        the picker; none when the IPA holds no loose PNG icon."""
+        the picker; none when the IPA holds no loose PNG icon. A link
+        package's version is read out of the same IPA with it."""
         try:
-            data = customize.ipa_icon(ipa)
+            data, version = customize.ipa_icon_and_version(ipa)
             if data:
                 state.write_private(catalog.package_icon_path(build), data)
+            catalog.set_package_version(build, version)
         except Exception as e:
             log("install: no icon for %s (%s)" % (catalog.name_of(build), e))
+
+    def fetch_package_icons(self, keys=None):
+        """Icons for packages of the user's that have none yet, read out
+        of their IPA a piece at a time in the background (Ann): adding
+        one, editing one onto a new source, and each start for the ones
+        added before this existed. A link package's version rides along
+        in the same reading, so one with an icon but no version yet is
+        read too. The whole IPA is never downloaded for this; a failure
+        leaves the placeholder, and the icon a later download extracts
+        replaces whatever this found."""
+        if keys is None:
+            keys = [p["key"] for p in catalog.packages() if not p["builtin"]]
+        with self.lock:
+            todo = [k for k in keys if k not in self._icon_fetching
+                    and catalog.is_user(k) and self._package_needs_reading(k)]
+            self._icon_fetching.update(todo)
+        if not todo:
+            return
+
+        def fetch():
+            for key in todo:
+                try:
+                    self._fetch_package_icon(key)
+                finally:
+                    with self.lock:
+                        self._icon_fetching.discard(key)
+
+        threading.Thread(target=fetch, daemon=True, name="package-icons").start()
+
+    def _package_needs_reading(self, key):
+        entry = catalog.package(key)
+        return entry is not None and not entry["builtin"] and \
+            (not catalog.package_icon(key)
+             or (entry["kind"] == "link" and not entry.get("version")))
+
+    def _fetch_package_icon(self, key):
+        tried = None
+        while True:
+            entry = catalog.package(key)
+            if entry is None or not self._package_needs_reading(key):
+                return
+            source = (entry["kind"], entry["repo"], entry["url"],
+                      entry["asset"], entry["nightly_asset"])
+            if source == tried:
+                return          # this source already failed; no retrying it
+            tried = source
+            try:
+                release = catalog.latest(key, entry["channels"][0], self.this_ios()[0])
+                with http.RangeFile(release.url, catalog.client(20)) as remote:
+                    data, version = customize.ipa_icon_and_version(remote)
+            except Exception as e:
+                log("packages: no icon for %s (%s)" % (entry["name"], e))
+                continue
+            if not data and not version:
+                log("packages: no icon for %s (no loose PNG icon in its IPA)" % entry["name"])
+                continue
+            if not data:
+                log("packages: no icon for %s (no loose PNG icon in its IPA)" % entry["name"])
+            # Only while it's still the same package from the same
+            # source: an edit or a download that landed meanwhile wins
+            # (an icon already there is never overwritten here).
+            now = catalog.package(key)
+            if now is not None and \
+                    (now["kind"], now["repo"], now["url"], now["asset"], now["nightly_asset"]) == source:
+                if data and not catalog.package_icon(key):
+                    try:
+                        state.write_private(catalog.package_icon_path(key), data)
+                    except OSError as e:
+                        log("packages: no icon for %s (%s)" % (entry["name"], e))
+                catalog.set_package_version(key, version)
 
     def pauses_for_vpn(self):
         """Whether an install over Loopback waits for the user to switch VPNs

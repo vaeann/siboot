@@ -1,13 +1,19 @@
 """The install list the user edits: hide, restore, reorder, and packages
 of their own from a GitHub repository or an IPA link."""
 
+import io
 import json
 import os
+import plistlib
+import struct
+import threading
+import time
 import unittest
+import zipfile
 from unittest import mock
 
 import helpers  # noqa: F401  (scratch home first)
-from siboot import catalog, state
+from siboot import app as app_mod, catalog, customize, http, state
 
 
 class FakeResponse:
@@ -18,6 +24,9 @@ class FakeResponse:
 
     def read(self):
         return b""
+
+    def content_length(self):
+        return None
 
     def close(self):
         pass
@@ -32,6 +41,71 @@ class FakeClient:
 
     def get(self, url):
         return FakeResponse(self.status)
+
+
+def png(side, fill=b""):
+    return customize.PNG + b"\0\0\0\rIHDR" + struct.pack(">II", side, side) + b"\x08\x06\0\0\0" + fill
+
+
+def ipa_bytes():
+    """An IPA with a big file in it and two loose icons: 120 and 180."""
+    out = io.BytesIO()
+    info = {"CFBundleIdentifier": "com.example.foo", "CFBundleShortVersionString": "3.8.16",
+            "CFBundleIcons": {"CFBundlePrimaryIcon": {
+                "CFBundleIconFiles": ["AppIcon60x60"], "CFBundleIconName": "AppIcon"}}}
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("Payload/Foo.app/big.bin", b"\0" * 600000)
+        z.writestr("Payload/Foo.app/Info.plist", plistlib.dumps(info))
+        z.writestr("Payload/Foo.app/AppIcon60x60@2x.png", png(120, b"a" * 2000))
+        z.writestr("Payload/Foo.app/AppIcon60x60@3x.png", png(180, b"b" * 3000))
+    return out.getvalue()
+
+
+class RangeResponse:
+    def __init__(self, status, url, body=b"", headers=None):
+        self.status, self.url, self.body = status, url, body
+        self.ok = 200 <= status < 300
+        self.headers = http.Headers(headers or {})
+        self.body_read = False
+
+    def content_length(self):
+        try:
+            return int(self.headers.get("Content-Length"))
+        except (TypeError, ValueError):
+            return None
+
+    def read(self):
+        self.body_read = True
+        return self.body
+
+    def close(self):
+        pass
+
+
+class RangeClient:
+    """A server holding one file, answering HEAD and Range as told."""
+
+    def __init__(self, data, refuse=False, head_status=200):
+        self.data, self.refuse, self.head_status = data, refuse, head_status
+        self.fetched, self.ranges, self.whole = 0, [], None
+
+    def head(self, url):
+        return RangeResponse(self.head_status, url, headers={
+            "Content-Length": str(len(self.data)), "ETag": '"v1"'})
+
+    def get(self, url, headers=None):
+        asked = (headers or {}).get("Range", "")
+        first, last = (int(n) for n in asked.removeprefix("bytes=").split("-"))
+        self.ranges.append((first, last))
+        if self.refuse:
+            self.whole = RangeResponse(200, url, self.data,
+                                       {"Content-Length": str(len(self.data))})
+            return self.whole
+        body = self.data[first:last + 1]
+        self.fetched += len(body)
+        return RangeResponse(206, url, body, {
+            "Content-Length": str(len(body)), "ETag": '"v1"',
+            "Content-Range": "bytes %d-%d/%d" % (first, last, len(self.data))})
 
 
 def release(tag, names, prerelease=False, draft=False):
@@ -208,6 +282,65 @@ class Packages(unittest.TestCase):
             catalog.edit_package(key, "Foo 2", "link", "https://example.test/Other.ipa")
         self.assertFalse(os.path.exists(moved), "a new source drops the old package")
         self.assertEqual(catalog._kept_of(key), [])
+
+    def test_icon_read_a_piece_at_a_time(self):
+        data = ipa_bytes()
+        server = RangeClient(data)
+        with http.RangeFile("https://example.test/Foo.ipa", server) as remote:
+            icon, version = customize.ipa_icon_and_version(remote)
+        self.assertEqual(version, "3.8.16", "the version its Info.plist says, in the same reading")
+        self.assertEqual(icon, png(120, b"a" * 2000),
+                         "the smallest icon at least 120 wide, as from a downloaded IPA")
+        self.assertLess(server.fetched, len(data) // 4,
+                        "only pieces of the IPA were fetched, not the whole file")
+        # Where HEAD says nothing, the first byte asked for says it.
+        server = RangeClient(data, head_status=405)
+        with http.RangeFile("https://example.test/Foo.ipa", server) as remote:
+            self.assertEqual(customize.ipa_icon(remote), png(120, b"a" * 2000))
+        # A server that answers a range with the whole file is refused
+        # without the body being read: never a whole download.
+        server = RangeClient(data, refuse=True)
+        remote = http.RangeFile("https://example.test/Foo.ipa", server)
+        with self.assertRaises(http.HttpError):
+            remote.read(10)
+        self.assertFalse(server.whole.body_read)
+
+    def test_added_package_gets_its_icon_in_the_background(self):
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            entry = catalog.add_package("Foo", "link", "https://example.test/Foo.ipa")
+        key = entry["key"]
+        self.assertEqual(catalog.package_icon(key), "")
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            self.assertEqual(catalog.latest(key, catalog.STABLE, "27.0").version, "",
+                             "no version read yet: the link's file name is not shown as one")
+        app = object.__new__(app_mod.App)
+        app.lock, app._icon_fetching = threading.RLock(), set()
+        app.this_ios = lambda: ("27.0", False)
+        server = RangeClient(ipa_bytes())
+        found = catalog.Release("latest", "https://example.test/Foo.ipa", "v1")
+        with mock.patch.object(catalog, "latest", lambda *a: found), \
+                mock.patch.object(catalog, "client", lambda timeout: server):
+            app.fetch_package_icons([key])
+            for _ in range(100):
+                if catalog.package_icon(key):
+                    break
+                time.sleep(0.02)
+        self.assertTrue(catalog.package_icon(key), "the icon arrived without downloading the IPA")
+        with open(catalog.package_icon_path(key), "rb") as f:
+            self.assertEqual(f.read(), png(120, b"a" * 2000))
+        self.assertEqual(catalog.package(key)["version"], "3.8.16")
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            self.assertEqual(catalog.latest(key, catalog.STABLE, "27.0").version, "3.8.16",
+                             "the version read out of the package, not the file name")
+        # Renaming keeps it; pointing the package elsewhere drops it
+        # until the new package is read.
+        with mock.patch.object(catalog, "client", lambda timeout: FakeClient(200)):
+            catalog.edit_package(key, "Foo 2", "link", "https://example.test/Foo.ipa")
+            self.assertEqual(catalog.package(key)["version"], "3.8.16")
+            catalog.edit_package(key, "Foo 2", "link", "https://example.test/Other.ipa")
+            self.assertEqual(catalog.package(key)["version"], "")
+        catalog.remove_package(key)
+        self.assertEqual(catalog.package_icon(key), "")
 
     def test_registry_file_shape(self):
         catalog.remove_package(catalog.ALTSTORE)

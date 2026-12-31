@@ -307,8 +307,13 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    and a drag handle, as iOS lists edit. Custom .ipa is not listed here;
    it stays in the install picker.
    A row being held or dragged must not turn into selected text or a
-   callout -- that was the long press that highlighted and wouldn't move. */
-.row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+   callout -- that was the long press that highlighted and wouldn't move.
+   No transform transition either: dragging writes the transform on
+   every move, and the global .row transition made the row lag the
+   finger and lurch a whole slot on every swap, then slide back --
+   the jitter in Ann's video. These rows have no press scale. */
+.row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+           transition: background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s; }
 /* The 44px tap areas keep their size; negative margins eat the row's
    padding and gap around them, so the disc and handle sit close to
    the package instead of floating in empty space and squeezing its
@@ -3292,7 +3297,7 @@ function advanced() {
   const pickedVersion = S.choice.version;
   const latest = S.latest && S.latest.key === key ? S.latest.version : undefined;
   if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
-  const shown = pickedVersion ? pickedVersion.version : latest;
+  const shown = pickedVersion ? pickedVersion.version : (b.version || latest);
   const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';
   const said = shown ? (shown === 'nightly' ? label : raw(tr(label) + ' ' + shown))
     : !pickedVersion && latest === undefined ? 'Loading versions' : '';

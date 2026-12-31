@@ -128,10 +128,14 @@ def _clean_custom(item):
     channels = [c for c in (STABLE, NIGHTLY) if c in (item.get("channels") or [])]
     if not channels:
         channels = [STABLE]
+    version = item.get("version")
     return {"key": key, "name": name.strip()[:40], "kind": kind,
             "repo": repo if kind == "repo" else "", "url": url if kind == "link" else "",
             "asset": asset if isinstance(asset, str) else "",
             "nightly_asset": nightly_asset if isinstance(nightly_asset, str) else "",
+            # A link package's version, read out of its IPA (app.py);
+            # a repository's comes from its release tag instead.
+            "version": version.strip()[:40] if kind == "link" and isinstance(version, str) else "",
             "channels": channels}
 
 
@@ -198,7 +202,8 @@ def packages(madeira_stable_released=False):
             out.append({"key": key, "name": NAMES[key], "short": SHORT[key],
                         "channels": _builtin_channels(key, madeira_stable_released),
                         "builtin": True, "hidden": key in saved["hidden"],
-                        "kind": "builtin", "repo": REPOS.get(key, ""), "url": ""})
+                        "kind": "builtin", "repo": REPOS.get(key, ""), "url": "",
+                        "version": ""})
     return out
 
 
@@ -267,6 +272,19 @@ def package_icon(key):
         return "api/package-icon/%s.png?v=%d" % (key, os.stat(package_icon_path(key)).st_mtime_ns)
     except OSError:
         return ""
+
+
+def set_package_version(key, version):
+    """Remember a link package's version as read out of its IPA, for
+    the Version choice card; "" until it has been read."""
+    if not version:
+        return
+    saved = _saved_packages()
+    for e in saved["custom"]:
+        if e["key"] == key and e["kind"] == "link" and e.get("version") != version:
+            e["version"] = version.strip()[:40]
+            _write_packages(saved)
+            return
 
 
 def remove_package(key):
@@ -409,7 +427,7 @@ def check_package(name, kind, address):
             assets[channel] = asset["name"]
         return {"name": name, "kind": kind, "repo": repo, "url": "",
                 "asset": assets.get(STABLE, ""), "nightly_asset": assets.get(NIGHTLY, ""),
-                "channels": found}
+                "version": "", "channels": found}
     if not address.startswith(("https://", "http://")):
         raise CatalogError("Paste the IPA's full https:// link.")
     filename = urllib.parse.unquote(urllib.parse.urlsplit(address).path.rsplit("/", 1)[-1])
@@ -428,7 +446,7 @@ def check_package(name, kind, address):
     if "text/html" in kind_of and not filename.lower().endswith(".ipa"):
         raise CatalogError("That link isn't an IPA.")
     return {"name": name, "kind": kind, "repo": "", "url": address, "asset": "", "nightly_asset": "",
-            "channels": [STABLE]}
+            "version": "", "channels": [STABLE]}
 
 
 def add_package(name, kind, address):
@@ -478,6 +496,8 @@ def edit_package(key, name, kind, address):
                 (entry["kind"] == "link" and e["url"] == entry["url"]):
             raise CatalogError("You've already added that one as %s." % e["name"])
     source_changed = (old["kind"], old["repo"], old["url"]) != (entry["kind"], entry["repo"], entry["url"])
+    if not source_changed:
+        entry["version"] = old.get("version", "")
     kept = _kept_of(key)
     saved["custom"] = [entry if e["key"] == key else e for e in saved["custom"]]
     _write_packages(saved)
@@ -800,8 +820,9 @@ def _user_latest(entry, channel):
     ones are got, and by the API when the asset's name has changed."""
     if entry["kind"] == "link":
         url = entry["url"]
-        filename = urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1])
-        version = filename[:-4] if filename.lower().endswith(".ipa") else "latest"
+        # The version read out of the IPA itself, or none yet: the
+        # link's file name is not a version and is never shown as one.
+        version = entry.get("version") or ""
         try:
             r = client(20).head(url)
             r.read()
