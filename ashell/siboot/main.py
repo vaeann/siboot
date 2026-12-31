@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 
-from . import BETA_PUSH, BRANCH, VERSION, ashell, held, language, state
+from . import BETA_PUSH, BRANCH, VERSION, ashell, autostart, held, language, state
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
@@ -436,6 +436,19 @@ def main(argv, restarted=False, kept=None):
         folder = os.path.dirname(state.home())
     asked = leave_group_folder()
     argv = [] if restarted else argv
+    if argv == ["--opening"]:
+        # .profile's line (autostart.py): start only in the first window
+        # of an a-Shell run, never in one a Shortcut or link opened, and
+        # never over a siboot that's already running.
+        context = ashell.context()
+        if asked or context == ashell.EXTENSION or context.startswith(ashell.LONG_COMMAND):
+            return 0
+        if not autostart.claim():
+            return 0
+        running = Running.load()
+        if running and running.answers():
+            return 0
+        argv = []
     if argv and (argv[0] in ("refresh", "openjit") or argv[0] in commands.KNOWN):
         shortcut = Shortcut(asked, ashell.context())
         try:

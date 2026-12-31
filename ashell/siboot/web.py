@@ -43,7 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 
 from . import app as app_mod
-from . import ashell, awake, bridge as bridge_mod, catalog, devicekind, devportal, language, location, maps, notes, owncert, routes
+from . import ashell, autostart, awake, bridge as bridge_mod, catalog, devicekind, devportal, language, location, maps, notes, owncert, routes
 from . import notify, photos, state, update
 from .apple import anisette
 from .device import wireguard
@@ -166,18 +166,19 @@ def page(accept=""):
     # palette before state lands: a fixed scheme is known here, following
     # the system is settled by the page's first script (web.html) from
     # prefers-color-scheme before its style is read.
-    pages = {"original": {"light": "#eef4ff", "dark": "#050b18"},
-             "mist": {"light": "#f7eef1", "dark": "#2b1c24"}}
     scheme = s["appearance"] if s["appearance"] in ("light", "dark") else "light"
     # Following the system, the declaration names both schemes: a single
     # value pins the page (and prefers-color-scheme with it) to that one.
     declared = scheme if s["appearance"] in ("light", "dark") else "light dark"
-    colour = pages.get(s["theme"], pages["mist"])[scheme]
+    grounds = {name: "#%02x%02x%02x" % state.page_colour(s, name) for name in ("light", "dark")}
+    colour = grounds[scheme]
     return pkgutil.get_data(__package__, "web.html").replace(
         b'<html lang="en">',
-        ('<html lang="%s" data-theme="%s" data-appearance="%s" data-scheme="%s" data-colors="%s,%s">'
+        ('<html lang="%s" data-theme="%s" data-appearance="%s" data-scheme="%s" data-colors="%s,%s"'
+         ' data-page="%s,%s">'
          % (lang, s["theme"], s["appearance"], scheme,
-            s["main_color"], s["secondary_color"])).encode(), 1).replace(
+            s["main_color"], s["secondary_color"],
+            grounds["light"], grounds["dark"])).encode(), 1).replace(
         b'<meta name="color-scheme" content="light">',
         ('<meta name="color-scheme" content="%s">' % declared).encode(), 1).replace(
         b'<meta name="theme-color" content="#f7eef1">',
@@ -951,6 +952,11 @@ def action(app, r, web):
         if a == "notify_set":           # Settings › Refresh reminders' switch
             ok, message = app.notify_set(r.get("on") is True)
             return {"ok": ok, "message": message}
+        if a == "auto_start":        # Desktop start's switch: the .profile line itself
+            on = r.get("on") is True
+            if autostart.set_enabled(on):
+                return {"ok": True, "auto_start": autostart.enabled()}
+            return {"ok": False, "message": "Couldn't save that. Try again."}
         if a == "notify_test":
             ok, message = notify.test()
             return {"ok": ok, "message": message}

@@ -677,9 +677,11 @@ class Colors(Case):
         self.assertEqual(state.settings()["secondary_color"], "118A41")
 
     def test_the_page_starts_in_them(self):
-        self.assertIn(b'<html lang="en" data-theme="mist" data-colors=",">', web.page())
-        self.act("settings", settings={"main_color": "DB2B33"})
-        self.assertIn(b'<html lang="en" data-theme="mist" data-colors="DB2B33,">', web.page())
+        self.assertIn(b'data-theme="mist" data-appearance="system" data-scheme="light" '
+                      b'data-colors="," data-page="#f7eef1,#2b1c24">', web.page())
+        self.act("settings", settings={"main_color": "DB2B33", "secondary_color": "0B8589"})
+        self.assertIn(b'data-colors="DB2B33,0B8589" data-page="#e7f3f3,#162222">', web.page(),
+                      "the ground drawn from the picked secondary, not the built-in pink")
 
 
 if __name__ == "__main__":

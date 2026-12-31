@@ -15,7 +15,7 @@ import time
 import traceback
 
 from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
-               loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
+               autostart, loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
 from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -587,7 +587,7 @@ class App:
                                    if i["anisette_probe"] else None),
                 "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
-                "notify": dict(i["notify"]),
+                "notify": dict(i["notify"]), "auto_start": autostart.enabled(),
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
                 "crashes": i["crashes"], "location": self.location.shown(), "side": self.side.shown(),
             }
@@ -2993,11 +2993,11 @@ class App:
                 customize.of_installed(bundle_id).forget()
                 customize.forget_installed_icon(bundle_id)
             entries = [e for e in entries if e.bundle_id not in gone]
-        done, failed = [], []
+        done, failed, resigned = [], [], []
         groups = self.signers(entries)
         for account, group in groups:
             try:
-                if not self._refresh(account, group, done, failed):
+                if not self._refresh(account, group, done, failed, resigned):
                     break           # no connection to Apple, which the others need too
             except Cancelled:
                 raise
@@ -3015,7 +3015,10 @@ class App:
                 with self.lock:
                     self.i["apps"] = None
         if not failed:
-            return "Refreshed %s." % (", ".join(done) if done else "nothing")
+            if not done:
+                return "Refreshed nothing."
+            # Ann: say only which way it went, no names or reasons.
+            return "Full refresh done." if resigned else "Quick refresh done."
         raise Failure("Refreshed %d of %d. %s" % (len(done), len(entries), " ".join(failed)))
 
     def signers(self, entries):
@@ -3033,10 +3036,11 @@ class App:
             groups.setdefault((not e.signed_by, a.home if a else ""), (a, []))[1].append(e)
         return [groups[k] for k in sorted(groups)]
 
-    def _refresh(self, account, entries, done, failed):
+    def _refresh(self, account, entries, done, failed, resigned):
         """Refreshes `entries`, which one Apple ID signed (or imported
-        certificates did): the names of those that worked into `done`, what
-        became of the others into `failed`. False when Apple can't be reached
+        certificates did): the names of those that worked into `done`, those
+        signed again (not just a new profile) into `resigned`, what became
+        of the others into `failed`. False when Apple can't be reached
         any more."""
         ctx, sh = self.context(None, None), None
         if not entries[0].signed_by:
@@ -3072,6 +3076,7 @@ class App:
                         install.discard_signed()
                     entry.cert_serial, entry.signed_by = prepared.cert_serial, own.id if own else ""
                     expires = prepared.expires
+                    resigned.append(entry.name)
                 entry.expires = expires
                 done.append(entry.name)
                 install.remember(entry)

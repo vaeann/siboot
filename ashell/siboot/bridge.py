@@ -19,7 +19,7 @@ import ctypes
 import threading
 import time
 
-from . import ashell
+from . import ashell, state
 from .log import line as log
 from .objc import ID, ObjC
 
@@ -30,10 +30,8 @@ DARK = 2                        # UIUserInterfaceStyleDark: the status bar's tex
 LIGHT = 1                       # UIUserInterfaceStyleLight: dark text
 UNSPECIFIED = 0                 # UIUserInterfaceStyleUnspecified: follow the system
 IN_FRONT = 0                    # UISceneActivationStateForegroundActive
-# The page themes' own colours (web.html's --page), behind the page until it
-# paints and under it: each theme in its light and dark palette.
-THEMES = {"original": {"light": (238, 244, 255), "dark": (5, 11, 24)},
-          "mist": {"light": (247, 238, 241), "dark": (43, 28, 36)}}
+# The page ground in effect (state.page_colour: the saved theme, picked
+# colours included), behind the page until it paints and under it.
 LOOKS, APART = 20, .15          # how often, and how many s apart, it's looked whether the window is free
 
 
@@ -279,18 +277,15 @@ class Bridge:
         """(override style, page colour) for the saved theme and appearance.
         Following the system: no override, and the ground in the scheme the
         page reports or the window already sees."""
-        from . import state
         saved = state.settings()
-        theme = THEMES.get(saved["theme"], THEMES["mist"])
         appearance = saved["appearance"]
         if appearance in ("light", "dark"):
-            return (LIGHT if appearance == "light" else DARK), theme[appearance]
+            return (LIGHT if appearance == "light" else DARK), state.page_colour(saved, appearance)
         shown = scheme if scheme in ("light", "dark") else self._system_scheme(window)
-        return UNSPECIFIED, theme[shown]
+        return UNSPECIFIED, state.page_colour(saved, shown)
 
     def _restyle(self, own, scheme=None):
         o, call = self.o, self.o.call
-        from . import state
         saved = state.settings()
         appearance = saved["appearance"]
         style = LIGHT if appearance == "light" else DARK if appearance == "dark" else UNSPECIFIED
@@ -301,7 +296,7 @@ class Bridge:
         window = call(ID, view, "window") if view and o.responds(view, "window") else None
         shown = appearance if appearance in ("light", "dark") else \
             scheme if scheme in ("light", "dark") else self._system_scheme(window or view)
-        page = THEMES.get(saved["theme"], THEMES["mist"])[shown]
+        page = state.page_colour(saved, shown)
         colour = call(ID, o.cls("UIColor"), "colorWithRed:green:blue:alpha:",
                       *((DOUBLE, c / 255) for c in page), (DOUBLE, 1.0))
         call(None, view, "setBackgroundColor:", (ID, colour))

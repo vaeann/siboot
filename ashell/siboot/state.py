@@ -6,6 +6,7 @@ folder can (the terminal starts there). Everything lives in
 see (exports) goes to ~/Documents/siboot."""
 
 import json
+import math
 import os
 import re
 import threading
@@ -101,6 +102,42 @@ DEFAULTS = {"jit_scripts": {}, "theme": "mist", "appearance": "system", "keepali
             "notify_expiry": False, "notify_leads": [24, 6]}
 
 _settings_lock = threading.Lock()
+
+# The built-in themes' page colours (web.html's --page), light and dark.
+PAGE_COLOURS = {"original": {"light": (238, 244, 255), "dark": (5, 11, 24)},
+                "mist": {"light": (247, 238, 241), "dark": (43, 28, 36)}}
+
+
+def _luminance(c):
+    return sum(w * ((v / 255) / 12.92 if v / 255 <= .04045 else ((v / 255 + .055) / 1.055) ** 2.4)
+               for w, v in zip((.2126, .7152, .0722), c))
+
+
+def _toned(c, like):
+    """`c`'s hue as bright and strong as `like` (web.html's toned)."""
+    low, span = min(c), max(c) - min(c)
+    saturation = span / max(c) if max(c) else 0
+    strength = (max(like) - min(like)) / max(like) * min(saturation / .6, 1) if max(like) else 0
+    for value in range(255, -1, -1):
+        t = tuple(math.floor(value * (1 - strength * (1 - (v - low) / span if span else 1)) + .5) for v in c)
+        if _luminance(t) <= _luminance(like):
+            return t
+    return (0, 0, 0)
+
+
+def page_colour(saved, scheme):
+    """The page ground in effect: the built-in theme's, or drawn from the
+    picked secondary colour as web.html's shadesOf draws it, so the view
+    behind the page (bridge.py) and the first paint match the saved theme
+    instead of flashing the built-in pink."""
+    base = PAGE_COLOURS.get(saved.get("theme"), PAGE_COLOURS["mist"])[scheme]
+    secondary = saved.get("secondary_color") or ""
+    if not re.fullmatch("[0-9A-Fa-f]{6}", secondary):
+        return base
+    sec = tuple(int(secondary[i:i + 2], 16) for i in (0, 2, 4))
+    if scheme == "dark":
+        return _toned(sec, base)
+    return tuple(math.floor(c + (255 - c) * .9 + .5) for c in sec)
 
 
 def _merge(into, patch):

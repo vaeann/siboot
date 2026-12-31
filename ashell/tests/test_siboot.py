@@ -926,7 +926,7 @@ class Page(unittest.TestCase):
         self.assertIn("card(sectionTitle('power', raw('siboot V ' + S.version)", page)
         self.assertNotIn("aboutOpen", page)
         self.assertIn("secondary('Check for updates', () => act('update'), {disabled: busy()}),\n"
-                      "        secondary('Add to Home Screen'", page)
+                      "        secondary('Desktop start', desktopStartPopup),", page)
         self.assertIn("secondary('Quit siboot V', quitPopup", page)
 
     def test_version_choice_shows_the_current_channel_version(self):
@@ -2893,7 +2893,7 @@ class Tools(unittest.TestCase):
     def test_refresh_all(self):
         siboot = app_mod.App()
         t = self.task(siboot, "apps", lambda a: a.refresh())
-        self.assertEqual((t["error"], t["result"]), ("", "Refreshed Quick, Slow."))
+        self.assertEqual((t["error"], t["result"]), ("", "Full refresh done."))
         self.assertEqual(len(self.profiles), 1, "the quick refresh: a new profile, nothing signed")
         self.assertEqual(len(self.signed), 1, "the other one signed again from its IPA")
         kept = {e.bundle_id: e for e in install.installed()}
@@ -2989,8 +2989,8 @@ class Tools(unittest.TestCase):
             os.remove(state.path("running"))
         except OSError:
             pass
-        self.assertEqual(self.command("refresh"), (0, "Refreshed Quick, Slow.\n"))
-        self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
+        self.assertEqual(self.command("refresh"), (0, "Full refresh done.\n"))
+        self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Quick refresh done.\n"))
         self.assertEqual(self.command("refresh", "com.not.mine")[0], 1)
         self.assertEqual(self.command("refresh", "a", "b")[0], 2)
 
@@ -3021,13 +3021,13 @@ class Tools(unittest.TestCase):
         server.start()
         try:
             main.Running(port, key).save()
-            self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
-            self.assertEqual(siboot.snapshot()["task"]["result"], "Refreshed Quick.")
+            self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Quick refresh done.\n"))
+            self.assertEqual(siboot.snapshot()["task"]["result"], "Quick refresh done.")
             # Typed in siboot's own window: the same refresh, answered there too.
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertTrue(main.typed(main.Running(port, key), "siboot refresh"))
-            self.assertIn(out.getvalue(), ("Refreshed Quick, Slow.\n", "Refreshed Slow, Quick.\n"))
+            self.assertEqual(out.getvalue(), "Full refresh done.\n")
         finally:
             server.stop()
             os.remove(state.path("running"))

@@ -206,6 +206,18 @@ class FullScreen(unittest.TestCase):
         self.assertEqual(ui.sent("setOverrideUserInterfaceStyle:")[-1][2:], (0,))
         self.assertEqual(ui.sent("colorWithRed:green:blue:alpha:")[-1][2:],
                          (5 / 255, 11 / 255, 24 / 255, 1.0))
+        # Picked colours: the ground follows the secondary colour as the
+        # page draws it, not the built-in theme's pink (Ann's lake theme
+        # flashed pink at startup).
+        state.save_settings({"theme": "mist", "appearance": "light", "secondary_color": "0B8589"})
+        self.bridge.restyle()
+        self.assertEqual(ui.sent("colorWithRed:green:blue:alpha:")[-1][2:],
+                         (231 / 255, 243 / 255, 243 / 255, 1.0))
+        state.save_settings({"appearance": "dark"})
+        self.bridge.restyle()
+        self.assertEqual(ui.sent("colorWithRed:green:blue:alpha:")[-1][2:],
+                         (22 / 255, 34 / 255, 34 / 255, 1.0))
+        state.save_settings({"appearance": "system", "secondary_color": ""})
         # Asked what the window sees (the page's change event never
         # came): the override is dropped first, then the trait answers.
         view = ui.made[1].answers["view"]
