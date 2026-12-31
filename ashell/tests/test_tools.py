@@ -95,7 +95,7 @@ class Apple(Case):
         self.patch(app_mod.App, "portal", lambda a, apple: Portal())
         self.resumes = []
 
-        def resume(keep=None, home=""):
+        def resume(keep=None, home="", **_kw):
             self.resumes.append(1)
             return None, gsa.Account.load(home)
 
@@ -132,7 +132,7 @@ class QuietLoads(Apple):
         self.assertEqual((q["kind"], q["email"]), ("signin", "old@example.com"))
         self.siboot.cancel_task()
         self.ended()
-        self.patch(gsa, "resume", lambda keep=None, home="": (None, gsa.Account.load(home)))
+        self.patch(gsa, "resume", lambda keep=None, home="", **_kw: (None, gsa.Account.load(home)))
         self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(teams=lambda: [
             TEAM, portal.Team("OTHER", "Work", "", False)]))
         self.act("app_ids", auto=True)
@@ -177,7 +177,7 @@ class SignOut(Apple):
             go.wait(5)
             return value
 
-        def resume(keep, home=""):
+        def resume(keep, home="", **_kw):
             account = wait(gsa.Account.load())
             keep(account)               # renewed: saved again
             return None, account
@@ -188,7 +188,7 @@ class SignOut(Apple):
             gsa.Account("old@example.com", xcode_token="t").save()
             self.siboot = app_mod.App()
             with mock.patch.object(gsa, "resume", resume if slow == "resume" else
-                                   lambda keep=None, home="": (None, gsa.Account.load(home))), \
+                                   lambda keep=None, home="", **_kw: (None, gsa.Account.load(home))), \
                     mock.patch.object(app_mod.App, "portal", lambda a, apple: mock.Mock(
                         teams=lambda: [TEAM], certificate_list=lambda team: wait(self.listed),
                         app_ids_and_room=lambda team: wait(([portal.AppId("A1", "a", "A", {}, 0)], None)))):

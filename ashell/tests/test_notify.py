@@ -59,6 +59,28 @@ class Plan(unittest.TestCase):
         items = notify.plan([(at(2, 5), "LiveContainer")], [6], now=NOW)
         self.assertEqual(items[0]["at"], at(1, 23))
 
+    def test_a_night_move_never_rings_twice_or_says_the_wrong_hours(self):
+        # Expiry 14:00, leads 12+6: the 12-hour reminder moves from
+        # 02:00 to 08:00, where the 6-hour one already rings. One
+        # reminder, saying the 6 hours actually left.
+        items = notify.plan([(at(3, 14), "LiveContainer")], [12, 6], now=NOW)
+        self.assertEqual([(i["at"], i["hours"]) for i in items],
+                         [(at(3, 8), 6)])
+        # Expiry 13:00: the 6-hour rings at 07:00 saying 6, the moved
+        # 12-hour at 08:00 saying the 5 actually left -- in order, each
+        # saying fewer than the one before, never 12 after 6.
+        items = notify.plan([(at(3, 13), "LiveContainer")], [12, 6], now=NOW)
+        self.assertEqual([(i["at"], i["hours"]) for i in items],
+                         [(at(3, 7), 6), (at(3, 8), 5)])
+        # The default 24+6 at a morning expiry: the 24-hour moves to
+        # 08:00 the day before and says the hours then left, not 24.
+        items = notify.plan([(at(3, 7), "LiveContainer")], [24, 6], now=NOW)
+        self.assertEqual(items[0]["at"], at(2, 8))
+        self.assertEqual(items[0]["hours"], 23)
+        self.assertEqual([i["hours"] for i in items],
+                         sorted((i["hours"] for i in items), reverse=True))
+        self.assertEqual(len({i["id"] for i in items}), len(items))
+
     def test_first_enable_inside_a_day_catches_up_once(self):
         items = notify.plan([(at(2, 6), "LiveContainer")], [24, 6],
                             now=NOW, first_enable=True)
@@ -100,6 +122,15 @@ class Words(unittest.TestCase):
             self.assertEqual(
                 notify.body(self.item(["LiveContainer", "SideStore"], 2, lead=lead)),
                 "LiveContainer、SideStore %d小时后到期，打开 siboot V 续签。" % lead)
+        # A night-moved reminder says the hours actually left (plan's
+        # `hours`), not the lead it came from.
+        moved = dict(self.item(["LiveContainer"], 1, lead=12), hours=5)
+        self.assertEqual(notify.body(moved),
+                         "LiveContainer 5小时后到期，打开 siboot V 续签。")
+        moved = dict(self.item(["LiveContainer", "SideStore"], 5, lead=24),
+                     hours=15)
+        self.assertEqual(notify.body(moved),
+                         "LiveContainer、SideStore 等 5 个应用15小时后到期，打开 siboot V 续签。")
 
     def test_names_together_stay_within_the_banner(self):
         # Two long names together pass ~30 half-width units once each is
@@ -150,6 +181,33 @@ class PicksAndPermission(unittest.TestCase):
             notify.request, notify.sync, app_mod.ashell.is_ashell = old
         self.assertFalse(ok)
         self.assertFalse(state.settings()["notify_expiry"])
+
+    def test_sync_takes_back_the_old_ids_before_queueing(self):
+        # A replan after the night-move fix: the old plan's ids (a
+        # dropped duplicate among them) are removed pending and
+        # delivered before the new plan is queued, so nothing rings
+        # twice; the saved plan is the new one.
+        old = [{"id": "siboot-v-expiry-100-12h", "at": NOW + 3600},
+               {"id": "siboot-v-expiry-100-6h", "at": NOW + 3600}]
+        notify._save_scheduled(old)
+        cleared, queued = [], []
+        saved = (notify._with_center, notify._clear, notify._queue)
+        notify._with_center = lambda work: work(None, None)
+        notify._clear = lambda o, center, ids: cleared.extend(ids)
+        notify._queue = lambda o, center, ident, title, text, after: \
+            queued.append(ident) or ""
+        try:
+            items = notify.plan([(at(3, 14), "LiveContainer")], [12, 6],
+                                now=NOW)
+            done = notify.sync(items)
+        finally:
+            notify._with_center, notify._clear, notify._queue = saved
+        self.assertEqual([i["id"] for i in old],
+                         [i for i in cleared if i in
+                          ("siboot-v-expiry-100-12h", "siboot-v-expiry-100-6h")])
+        self.assertEqual(queued, [i["id"] for i in items])
+        self.assertEqual([i["id"] for i in done], queued)
+        self.assertEqual([i["id"] for i in notify.scheduled()], queued)
 
     def test_a_replan_takes_back_the_old_plan(self):
         # sync() is what removes the old identifiers; the app hands it

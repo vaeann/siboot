@@ -39,6 +39,7 @@ import threading
 import time
 
 from . import BETA_PUSH, BRANCH, VERSION, ashell, autostart, held, language, state
+from . import log as log_mod
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
@@ -479,7 +480,7 @@ def run(argv, restarted, folder):
         say(usage(), as_is=True)
         return 0 if command in ("-h", "--help", "help") else 2
     if command == "log":
-        text = state.read_text("siboot.log").rstrip()
+        text = log_mod.read().rstrip()
         say(text or language.translate("siboot V hasn't run yet.", state.spoken_language()))
         return 0
     running = Running.load()
@@ -1018,7 +1019,7 @@ def serving(running, events, kept):
             if word in ("q", "quit", "exit"):
                 return "quit"
             if word in ("log", "siboot log"):
-                say(state.read_text("siboot.log").rstrip(), as_is=True)
+                say(log_mod.read().rstrip(), as_is=True)
             else:
                 threading.Thread(target=done_here, args=(running, word), daemon=True, name="typed").start()
     except KeyboardInterrupt:

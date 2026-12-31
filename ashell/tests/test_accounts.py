@@ -92,7 +92,7 @@ class SignedIn(Case):
             return None, gsa.Account(email, xcode_token="t", xcode_expiry_ms=FRESH, home=home)
 
         self.patch(gsa, "login", login)
-        self.patch(gsa, "resume", lambda keep=None, home="": (None, gsa.Account.load(home)))
+        self.patch(gsa, "resume", lambda keep=None, home="", **_kw: (None, gsa.Account.load(home)))
         self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(
             teams=lambda: [ANN if apple[1].email.startswith("ann") else BOB]))
 
@@ -258,7 +258,7 @@ class Refresh(SignedIn):
         self.assertEqual(self.shown()[0], "ann@example.com")
 
     def test_one_that_cant_sign_in_doesnt_stop_the_others(self):
-        def resume(keep=None, home=""):
+        def resume(keep=None, home="", **_kw):
             if home:
                 raise gsa.Unreachable("no answer")
             return None, gsa.Account.load(home)

@@ -442,7 +442,7 @@ class App:
         self.i = {
             "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
-            "account": {"email": "", "team": "", "team_name": "", "free": None},
+            "account": {"email": "", "team": "", "team_name": "", "free": None, "local": False},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None, "error_popup": None,
             "anisette_probe": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "latest": None, "madeira_stable": None,
@@ -607,7 +607,7 @@ class App:
                                    if i["anisette_probe"] else None),
                 "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
-                "notify": dict(i["notify"]), "auto_start": autostart.enabled(),
+                "notify": dict(i["notify"]), "auto_start": autostart.status(),
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
                 "crashes": i["crashes"], "location": self.location.shown(), "side": self.side.shown(),
             }
@@ -898,11 +898,15 @@ class App:
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
                     if error is None:
-                        log("task: done: %s" % (result or ""))
                         if isinstance(result, dict) and result.get("file"):
+                            # An exported file (certificate, profile) goes
+                            # to the page alone: the log keeps its name,
+                            # never its contents, which a problem report
+                            # would otherwise carry out whole.
                             t["file"] = result["file"]
-                            result = result.get("result") or ""
-                        t["result"] = result or ""
+                            result = result.get("result") or result["file"].get("name") or ""
+                        log("task: done: %s" % (result or ""))
+                        t["result"] = result if isinstance(result, str) else ""
                     else:
                         log("task: failed: %s" % error)
                         if error_title:
@@ -939,7 +943,14 @@ class App:
         failed" or the task's own title; cancelling one of those is
         silent, no popup and no box left behind."""
         try:
-            return job(self), None, "", False
+            try:
+                return job(self), None, "", False
+            except gsa.LocalFailed as e:
+                if getattr(self.local, "tool", "") != "apps":
+                    raise
+                if not self._server_after_local(e):
+                    raise Cancelled("Refresh cancelled.") from e
+                return job(self), None, "", False
         except Cancelled as e:
             return None, words(e), "", getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps")
         except Exception as e:
@@ -1731,7 +1742,12 @@ class App:
         used, listed = accounts.in_use(), []
         for a in accounts.saved():
             team = saved_team(a.home) or ("", "", None)
-            listed.append({"email": a.email, "team": team[0], "team_name": team[1], "free": team[2]})
+            route = gsa.saved_route(a.home)
+            listed.append({"email": a.email, "team": team[0], "team_name": team[1], "free": team[2],
+                           # The switch list's badge (Ann): local only when the
+                           # saved route says so; no route (an old account)
+                           # reads remote, as resume treats it.
+                           "local": bool(route and route[0] == "local")})
         self.i["accounts"] = listed
         self.i["account"] = next((dict(a) for a in listed if used and a["email"] == used.email),
                                  {"email": "", "team": "", "team_name": "", "free": None})
@@ -1749,14 +1765,25 @@ class App:
             if saved is not None:
                 self.status("Signing in with the saved sign-in")
                 try:
-                    return self._signed_in(gsa.resume(self._save_account, saved.home))
+                    return self._signed_in(gsa.resume(
+                        self._save_account, saved.home,
+                        progress=lambda stage: self.local_progress(stage) if stage
+                        else self.status("Signing in with the saved sign-in"),
+                        cancel=getattr(self.local, "cancel", None)))
                 except (gsa.Offline, gsa.Unreachable, Cancelled):
                     raise           # a password wouldn't get there either
+                except gsa.LocalFailed as e:
+                    # A locally signed-in account resumes locally; when
+                    # that fails the user picks a server, never a silent
+                    # switch (the sign-in then asks for the password).
+                    if not self._retry_with_server(e):
+                        raise Cancelled("Sign-in cancelled.") from e
+                    return self._sign_in(saved.email, account is not None, local=False)
                 except Exception as e:
                     log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
             return self._sign_in(saved.email if saved else "", account is not None)
 
-    def _sign_in(self, email, only=False):
+    def _sign_in(self, email, only=False, local=None):
         """Asks for a password and signs in: as `email` alone with `only`,
         else as whichever Apple ID is typed, which is the one in use from
         then on. With `apple_lock`."""
@@ -1770,7 +1797,7 @@ class App:
         if not email or not password:
             raise Cancelled("Sign-in cancelled.")
 
-        gs, account = self.login(email, password, accounts.home_for(email))
+        gs, account = self.login(email, password, accounts.home_for(email), local=local)
         try:
             self._save_account(account)
             if not only:
@@ -1836,7 +1863,7 @@ class App:
         elif getattr(self.local, "signing_in", False):
             self.show("Signing in to Apple")
 
-    def login(self, email, password, home):
+    def login(self, email, password, home, local=None):
         """(GrandSlam, Account): signs in with Apple, from the folder `home`,
         asking for a verification code when Apple does. Nothing of it is
         saved here. The stage is on the task's status line from the
@@ -1849,7 +1876,7 @@ class App:
         self.local.signin_error = None
         self.show("Signing in to Apple")
         try:
-            return self._login(email, password, home)
+            return self._login(email, password, home, local=local)
         except Cancelled:
             raise
         except Exception as e:
@@ -1858,24 +1885,40 @@ class App:
         finally:
             self.local.signing_in = False
 
-    def _login(self, email, password, home):
+    def _retry_with_server(self, e):
+        """The local route failed: ask, never fall back silently. The
+        popup says where it stopped in plain words; detail in the log."""
+        log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
+        where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
+                 "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
+                 "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
+                     e.stage, "It stopped before Apple was asked.")
+        return self.choose("Generating anisette on this iPhone failed",
+                           where, ["Retry with a server"]) == "Retry with a server"
+
+    def _server_after_local(self, e):
+        """Local generation failed mid-work -- a fresh token let the
+        account in, and installing or refreshing was the first to need
+        anisette data. Ask (never switch silently); on yes, sign that
+        account in through a server, so the caller can run its work
+        again. False when the user says no."""
+        if not self._retry_with_server(e):
+            return False
+        with self.apple_lock:
+            pair, used = self.apple_pair, accounts.in_use()
+            email = pair[1].email if pair else (used.email if used else "")
+            self.apple_pair = None
+            self._sign_in(email, only=True, local=False)
+        return True
+
+    def _login(self, email, password, home, local=None):
         try:
             return gsa.login(email, password, self.ask_code, self.status,
-                             sources.client(), home,
+                             sources.client(), home, local=local,
                              progress=self.local_progress,
                              cancel=getattr(self.local, "cancel", None))
         except gsa.LocalFailed as e:
-            # Never fall back silently: the user picks. The popup says
-            # where it stopped in plain words; the detail is in the log.
-            log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
-            where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
-                     "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
-                     "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
-                         e.stage, "It stopped before Apple was asked.")
-            pick = self.choose("Generating anisette on this iPhone failed",
-                               where,
-                               ["Retry with a server"])
-            if pick != "Retry with a server":
+            if not self._retry_with_server(e):
                 raise Cancelled("Sign-in cancelled.") from e
             self.show("Signing in to Apple")
             return gsa.login(email, password, self.ask_code, self.status,
@@ -2376,7 +2419,12 @@ class App:
             mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
             try:
                 try:
-                    done, error, guide = self.install_run(c, custom), None, None
+                    try:
+                        done, error, guide = self.install_run(c, custom), None, None
+                    except gsa.LocalFailed as e:
+                        if not self._server_after_local(e):
+                            raise Cancelled("Install cancelled.") from e
+                        done, error, guide = self.install_run(c, custom), None, None
                 except Failure as e:
                     done, error, guide = None, str(e), e.guide
                 except Exception as e:
@@ -3025,6 +3073,8 @@ class App:
                     break           # no connection to Apple, which the others need too
             except Cancelled:
                 raise
+            except gsa.LocalFailed:
+                raise
             except Exception as why:
                 if len(groups) == 1:
                     raise
@@ -3106,6 +3156,8 @@ class App:
                 install.remember(entry)
             except Cancelled:
                 raise
+            except gsa.LocalFailed:
+                raise           # the caller's popup asks about a server
             except portal_mod.Lost as e:
                 failed.append(e.words(" while refreshing %s" % entry.name))
                 return False

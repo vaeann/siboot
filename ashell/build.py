@@ -89,10 +89,21 @@ def replaced(what, pattern, new, text, times=1):
     return text
 
 
-def stamped(sha, v):
-    """install.sh, for the build with this SHA-256 and version."""
+def stamped(sha, v, push=0):
+    """install.sh, for the build with this SHA-256, version and beta push
+    (0 off the beta channel). The push rides in install.sh so an update
+    can tell a newer beta from a stale mirror's older one at the same
+    version (update._offered); a script from before it was carried gets
+    the line after BRANCH."""
     text = replaced("install.sh", r"^SHA256=[0-9a-f]{64}$", "SHA256=" + sha, read(INSTALL))
-    return replaced("install.sh", r'^VERSION="[^"]+"$', 'VERSION="%s"' % v, text)
+    text = replaced("install.sh", r'^VERSION="[^"]+"$', 'VERSION="%s"' % v, text)
+    if re.search(r"^BETA_PUSH=\d+$", text, re.M):
+        return replaced("install.sh", r"^BETA_PUSH=\d+$", "BETA_PUSH=%d" % push, text)
+    text, n = re.subn(r"^(BRANCH=\S+)$",
+                      lambda m: m.group(1) + "\nBETA_PUSH=%d" % push, text, flags=re.M)
+    if n != 1:
+        sys.exit("install.sh: %d BRANCH lines, not 1" % n)
+    return text
 
 
 def stamp(sha, v):
@@ -141,7 +152,8 @@ def channel(branch, folder, push=None):
                     "BETA_PUSH = %d" % (push if branch == "beta" else 0), init)
     out = os.path.join(folder, "ashell", "bin", "siboot.zip")
     sha, size = build(out, {"siboot/__init__.py": init.encode()})
-    script = replaced("install.sh", r"^BRANCH=\S+$", "BRANCH=" + branch, stamped(sha, v))
+    script = replaced("install.sh", r"^BRANCH=\S+$", "BRANCH=" + branch,
+                      stamped(sha, v, push if branch == "beta" else 0))
     script = re.sub(LINE, "https://raw.githubusercontent.com/vaeann/siboot/%s/ashell/install.sh" % branch, script)
     for name, text in (("ashell/install.sh", script),
                        ("ashell/siboot/__init__.py", init),

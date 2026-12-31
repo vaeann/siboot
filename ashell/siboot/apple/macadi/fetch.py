@@ -43,6 +43,16 @@ class NotPinned(FetchError):
     """No source has its pins filled in yet (see the TODO above)."""
 
 
+class Cancelled(Exception):
+    """The caller cancelled while fetching. Not a FetchError: no other
+    source is tried, and nothing half-fetched is left behind."""
+
+
+def _check(cancel):
+    if cancel is not None and cancel.is_set():
+        raise Cancelled("fetching Apple's program was cancelled")
+
+
 @dataclass(frozen=True)
 class Source:
     """One pinned place to fetch the program from.
@@ -198,14 +208,20 @@ def _pieces(response):
         yield piece
 
 
-def _download(source, target, opener):
+def _download(source, target, opener, cancel=None):
     """Streams the pinned range to `target`, counting as it goes: one byte
     past the pinned length and the answer is cut off, not read to the end.
-    The file is verified (length, SHA-256) before this returns."""
+    The file is verified (length, SHA-256) before this returns. With
+    `cancel` (a threading.Event) the download is stoppable, so the page's
+    cancel hangs it up at once (http.hang_up, as catalog downloads do),
+    and a cancelled download raises Cancelled, never a FetchError the
+    next source would be tried for."""
+    _check(cancel)
     headers = {"Range": "bytes=%d-%d" % (source.range_start, source.range_end)}
     try:
         response = opener(source.url, headers)
     except Exception as e:
+        _check(cancel)
         raise FetchError("%s: %s" % (source.name, http.cause(e))) from e
     try:
         if getattr(response, "status", None) != 206:
@@ -224,10 +240,22 @@ def _download(source, target, opener):
         if length is not None and str(length).strip() != str(source.download_size):
             raise FetchError("%s: Content-Length %s is not the pinned %d"
                              % (source.name, length, source.download_size))
+        _check(cancel)
+        if cancel is not None:
+            # In this order, as catalog._fetch: a cancel from here on
+            # finds the download to end, and a quiet server holds the
+            # read 30 s at most, not the opener's 120.
+            stoppable = getattr(response, "stoppable", None)
+            if stoppable is not None:
+                stoppable()
+            patience = getattr(response, "patience", None)
+            if patience is not None:
+                patience(30)
         h, seen = hashlib.sha256(), 0
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:
             for piece in _pieces(response):
+                _check(cancel)
                 seen += len(piece)
                 if seen > source.download_size:
                     raise FetchError("%s: sent more than the pinned %d bytes; cut off"
@@ -236,9 +264,13 @@ def _download(source, target, opener):
                 f.write(piece)
             f.flush()
             os.fsync(f.fileno())
+    except Cancelled:
+        raise
     except FetchError:
+        _check(cancel)      # a hang-up can look like a short answer
         raise
     except Exception as e:
+        _check(cancel)      # the hang-up itself, read as a broken answer
         raise FetchError("%s: %s" % (source.name, http.cause(e))) from e
     finally:
         close = getattr(response, "close", None)
@@ -247,6 +279,7 @@ def _download(source, target, opener):
                 close()
             except Exception:
                 pass
+    _check(cancel)
     if seen != source.download_size:
         raise FetchError("%s: sent %d bytes, not the pinned %d"
                          % (source.name, seen, source.download_size))
@@ -267,10 +300,11 @@ def _inflater(compression):
     return bz2.BZ2Decompressor()
 
 
-def _extract(source, downloaded, target):
+def _extract(source, downloaded, target, cancel=None):
     """Inflates `downloaded` (bounded by the pinned inflated length: one
     byte past it and it is refused) and writes only the extract window to
-    `target`, verified against the pinned length and SHA-256."""
+    `target`, verified against the pinned length and SHA-256. Cancelled
+    between pieces, as the download is."""
     window = (source.extract_offset, source.extract_offset + source.extract_size)
     h, inflated, written = hashlib.sha256(), 0, 0
     try:
@@ -319,6 +353,7 @@ def _extract(source, downloaded, target):
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as out, open(downloaded, "rb") as f:
             while True:
+                _check(cancel)
                 piece = f.read(CHUNK)
                 if not piece:
                     break
@@ -335,10 +370,13 @@ def _extract(source, downloaded, target):
                                      % (source.name, source.compression))
             out.flush()
             os.fsync(out.fileno())
+    except Cancelled:
+        raise
     except FetchError:
         raise
     except Exception as e:
         raise FetchError("%s: cannot inflate the download (%s)" % (source.name, e)) from e
+    _check(cancel)
     if inflated != source.inflated_size:
         raise FetchError("%s: inflates to %d bytes, not the pinned %d"
                          % (source.name, inflated, source.inflated_size))
@@ -353,16 +391,19 @@ def _remove(path):
         pass
 
 
-def ensure(sources=SOURCES, cache_dir=None, opener=None, free_space=None):
+def ensure(sources=SOURCES, cache_dir=None, opener=None, free_space=None,
+           cancel=None):
     """The verified program's path, from the cache when it already matches
     a pin, else downloaded from the first pinned source that answers
     correctly. `opener(url, headers)` and `free_space(dir)` are injectable
     for tests; the defaults are siboot's HTTP client and the real disk.
 
     Raises NotPinned when no source is pinned yet, FetchError when every
-    pinned source failed or there is not room. A failed run leaves no
-    cache behind: the temporary files are removed and an unverified cache
-    is deleted up front, so nothing half-made is ever picked up later."""
+    pinned source failed or there is not room, Cancelled when `cancel`
+    is set while fetching (no other source is tried then). A failed or
+    cancelled run leaves no cache behind: the temporary files are removed
+    and an unverified cache is deleted up front, so nothing half-made is
+    ever picked up later, and a later run simply fetches again."""
     pinned = [s for s in sources if s.pinned]
     if not pinned:
         problems = [p for s in sources for p in s.problems()]
@@ -386,13 +427,23 @@ def ensure(sources=SOURCES, cache_dir=None, opener=None, free_space=None):
     errors = []
     for source in pinned:
         try:
-            _download(source, download_tmp, opener)
-            _extract(source, download_tmp, extract_tmp)
+            _download(source, download_tmp, opener, cancel)
+            _extract(source, download_tmp, extract_tmp, cancel)
+        except Cancelled:
+            _remove(download_tmp)
+            _remove(extract_tmp)
+            raise
         except FetchError as e:
             errors.append(str(e))
             _remove(download_tmp)
             _remove(extract_tmp)
             continue
+        try:
+            _check(cancel)
+        except Cancelled:
+            _remove(download_tmp)
+            _remove(extract_tmp)
+            raise
         # Verified whole: only now does it become the cache.
         os.replace(extract_tmp, path)
         _remove(download_tmp)

@@ -32,13 +32,16 @@ class Client:
 
 
 class Updates(Case):
-    def look(self, answers, running="aa" * 32):
-        """What `update.newer` says with install.sh as `answers` has it."""
+    def look(self, answers, running="aa" * 32, push=0, branch="main"):
+        """What `update.newer` says with install.sh as `answers` has it,
+        running a build of `branch` at beta push `push`."""
         client = Client({base + "/ashell/install.sh": a for base, a in answers.items()})
         self.patch(update, "installed", lambda: True)
         self.patch(update, "current", lambda: "siboot.zip")
         self.patch(update, "sha256_of", lambda path: running)
         self.patch(update, "bases", lambda: ["https://one", "https://two"])
+        self.patch(update, "BETA_PUSH", push)
+        self.patch(update, "BRANCH", branch)
         self.patch(update.catalog, "client", lambda timeout: client)
         return update.newer()
 
@@ -53,6 +56,46 @@ class Updates(Case):
         # The first place that answers decides; nothing said when none does.
         self.assertEqual(self.look({"https://one": http.HttpError("blocked"), "https://two": line("bb", "99.0.0")}), "99.0.0")
         self.assertIsNone(self.look({"https://one": "<html>", "https://two": http.HttpError("blocked")}))
+
+    def test_a_stale_mirror_never_downgrades_a_beta(self):
+        # Running beta push 29 at this version; a mirror still serving
+        # push 28 (or a copy from before install.sh carried the push)
+        # at the same version is not an update, and doesn't hide a
+        # newer push at the next place either.
+        beta = lambda sha, push=None, branch="beta", version=VERSION: (
+            "SHA256=%s\nVERSION=\"%s\"\nBRANCH=%s\n" % (sha * 32, version, branch)
+            + ("" if push is None else "BETA_PUSH=%d\n" % push))
+        running = dict(push=29, branch="beta")
+        self.assertIsNone(self.look({"https://one": beta("bb", 28)}, **running))
+        self.assertIsNone(self.look({"https://one": beta("bb")}, **running),
+                          "no push carried: older than any push that is")
+        self.assertEqual(self.look({"https://one": beta("bb", 28),
+                                    "https://two": beta("cc", 30)}, **running),
+                         VERSION, "the stale copy doesn't decide")
+        self.assertEqual(self.look({"https://one": beta("bb", 29)}, **running),
+                         VERSION, "the same push rebuilt is a repair")
+        self.assertIsNone(self.look({"https://one": beta("aa", 30)}, **running),
+                          "this very build")
+        # Leaving the beta for the release at the same version is judged
+        # by version alone: the push count never blocks it.
+        self.assertEqual(self.look({"https://one": beta("bb", 0, branch="main")},
+                                   **running), VERSION)
+        self.assertIsNone(self.look(
+            {"https://one": beta("bb", 0, branch="main", version="1.0.0")},
+            **running), "an older release is still older")
+        # And `sibootv update` itself downloads nothing from the stale
+        # mirror: answered, nothing newer, no error.
+        client = Client({"https://one/ashell/install.sh": beta("bb", 28)})
+        self.patch(update, "installed", lambda: True)
+        self.patch(update, "current", lambda: "siboot.zip")
+        self.patch(update, "sha256_of", lambda path: "aa" * 32)
+        self.patch(update, "bases", lambda: ["https://one"])
+        self.patch(update, "BETA_PUSH", 29)
+        self.patch(update, "BRANCH", "beta")
+        self.patch(update.catalog, "client", lambda timeout: client)
+        self.patch(update.catalog, "fetch",
+                   lambda *a: self.fail("a stale build was downloaded"))
+        self.assertIsNone(update.run(lambda said: None))
 
     def test_the_banner(self):
         self.patch(update, "newer", lambda: "99.0.0")

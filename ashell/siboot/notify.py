@@ -120,15 +120,32 @@ def plan(entries, leads, now=None, first_enable=False, keep=()):
     items = []
     for expires, names in batches:
         shown = _shown(names)
+        planned = []
         for lead in leads:
             at = expires - lead * 3600
             if lead >= 12:
                 at = _night(at, expires)
             if at <= now or at >= expires:
                 continue
-            items.append({"id": "siboot-v-expiry-%d-%dh" % (expires, lead),
-                          "at": int(at), "count": len(names), "names": shown,
-                          "lead": lead, "expires": int(expires)})
+            planned.append({"id": "siboot-v-expiry-%d-%dh" % (expires, lead),
+                            "at": int(at), "count": len(names), "names": shown,
+                            "lead": lead, "expires": int(expires),
+                            # What the words say: the hours actually left
+                            # when it rings, which a night move changes.
+                            "hours": max(1, int((expires - at + 1800) // 3600))})
+        # One batch's reminders, in ringing order, each saying fewer
+        # hours than the one before: a night move can land two on the
+        # same morning, or make the 12-hour one ring after the 6-hour
+        # one saying the same -- the later duplicate is dropped, never
+        # queued twice. The id of the one kept is the lead it came
+        # from, as before, so a replan takes the old plan back by the
+        # same names (sync).
+        planned.sort(key=lambda i: (i["at"], i["lead"]))
+        for item in planned:
+            if items and items[-1]["expires"] == expires \
+                    and item["hours"] >= items[-1]["hours"]:
+                continue
+            items.append(item)
     catch = next((dict(i) for i in keep if i.get("lead") == 0
                   and i.get("at", 0) > now
                   and any(i.get("expires") == e and e - now > 2 * 3600
@@ -140,21 +157,19 @@ def plan(entries, leads, now=None, first_enable=False, keep=()):
                      "at": now + 1800, "count": len(names),
                      "names": _shown(names),
                      "lead": 0, "expires": int(expires)}
-    if catch is not None:
+    if catch is not None and not any(i["expires"] == catch["expires"]
+                                     and i["at"] == catch["at"] for i in items):
         items.append(catch)
     return sorted(items, key=lambda i: i["at"])
 
 
+# The words by form (one app, the names, the names and the count): the
+# hours are the ones actually left when it rings (plan's `hours`), so
+# one template per form, not one per lead time a night move can falsify.
 WORDS = {
-    24: ("%@ expires in 24 hours. Open siboot V to refresh it.",
-         "%@ expire in 24 hours. Open siboot V to refresh them.",
-         "%@ and %@ apps in all expire in 24 hours. Open siboot V to refresh them."),
-    12: ("%@ expires in 12 hours. Open siboot V to refresh it.",
-         "%@ expire in 12 hours. Open siboot V to refresh them.",
-         "%@ and %@ apps in all expire in 12 hours. Open siboot V to refresh them."),
-    6: ("%@ expires in 6 hours. Open siboot V to refresh it.",
-        "%@ expire in 6 hours. Open siboot V to refresh them.",
-        "%@ and %@ apps in all expire in 6 hours. Open siboot V to refresh them."),
+    "hours": ("%@ expires in %@ hours. Open siboot V to refresh it.",
+              "%@ expire in %@ hours. Open siboot V to refresh them.",
+              "%@ and %@ apps in all expire in %@ hours. Open siboot V to refresh them."),
     1: ("%@ expires in 1 hour. Open siboot V to refresh it.",
         "%@ expire in 1 hour. Open siboot V to refresh them.",
         "%@ and %@ apps in all expire in 1 hour. Open siboot V to refresh them."),
@@ -172,9 +187,14 @@ def body(item):
     names = item.get("names") or []
     joined = ("、" if lang in ("zh-Hans", "ja") else ", ").join(names)
     form = 0 if item["count"] == 1 else 1 if len(names) >= item["count"] else 2
-    words = WORDS[item["lead"]][form]
-    said = language.translate(words, lang).replace("%@", joined, 1)
-    return said.replace("%@", str(item["count"]), 1) if form == 2 else said
+    hours = item.get("hours") or item.get("lead") or 0
+    key = 0 if not item.get("lead") else 1 if hours == 1 else "hours"
+    words = language.translate(WORDS[key][form], lang)
+    values = [joined] + ([str(item["count"])] if form == 2 else []) \
+        + ([str(hours)] if key == "hours" else [])
+    parts = words.split("%@")
+    return "".join(part + (values[i] if i < len(values) else "")
+                   for i, part in enumerate(parts))
 
 
 def scheduled():

@@ -14,7 +14,7 @@ import re
 import sys
 import zipfile
 
-from . import BETA, BRANCH, REPOSITORY, VERSION, catalog, http, state
+from . import BETA, BETA_PUSH, BRANCH, REPOSITORY, VERSION, catalog, http, state
 from .log import line as log
 
 
@@ -52,8 +52,9 @@ def published_sha256(install_sh):
 
 
 def published(client, base):
-    """(SHA-256, version) of the build published at `base`; why not, as a
-    RuntimeError."""
+    """(SHA-256, version, beta push, branch) of the build published at
+    `base`; why not, as a RuntimeError. The push is None when install.sh
+    carries none (a copy from before it was written there)."""
     try:
         r = client.get(base + "/ashell/install.sh")
         script = r.text()
@@ -63,9 +64,46 @@ def published(client, base):
         raise RuntimeError("%s answered HTTP %d" % (catalog.host_of(base), r.status))
     sha256 = published_sha256(script)
     version = re.search(r'^VERSION="?([^"\s]+)"?$', script, re.M)     # quoted when it holds parentheses
+    push = re.search(r"^BETA_PUSH=(\d+)\s*$", script, re.M)
+    branch = re.search(r"^BRANCH=(\S+)\s*$", script, re.M)
     if not sha256:
         raise RuntimeError("install.sh carries no SHA-256")
-    return sha256, version[1] if version else ""
+    return (sha256, version[1] if version else "",
+            int(push[1]) if push else None, branch[1] if branch else "")
+
+
+def _offered(sha256, version, push, branch):
+    """Whether the published build may replace this one: another build
+    (a different SHA-256 -- the same push rebuilt is a repair, and is
+    offered), of no older version, and on this branch no older beta
+    push. A mirror still serving an older push, or a copy from before
+    the push was written into install.sh, is never offered over a newer
+    beta: that is the downgrade a stale mirror used to cause. Another
+    branch's build (the release, leaving the beta) is judged by version
+    alone, so going back to it is never blocked by the push count."""
+    if sha256 == sha256_of(current()):
+        return False
+    if catalog.version_numbers(version) < catalog.version_numbers(VERSION):
+        return False
+    if branch and branch != BRANCH:
+        return True
+    if BETA_PUSH and (push is None or push < BETA_PUSH):
+        return False
+    return True
+
+
+def _conclusive(version, push, branch):
+    """Whether a copy that isn't offered settles it: this branch, no
+    older version, and a push at least this build's (any push, off the
+    beta). A stale copy -- older push, older version, no push carried
+    on the beta -- settles nothing: the next place may be new, and is
+    asked. A conclusive copy is this build or its rebuild, and mirrors
+    copy the same branch, so asking the rest would only repeat it."""
+    if branch and branch != BRANCH:
+        return False
+    if catalog.version_numbers(version) < catalog.version_numbers(VERSION):
+        return False
+    return not BETA_PUSH or (push is not None and push >= BETA_PUSH)
 
 
 def installed():
@@ -75,22 +113,24 @@ def installed():
 
 
 def newer():
-    """The published version when it's another build than this one, and not of
-    an older version (a copy of install.sh that's not updated yet), else
-    None. That it can't be told is only logged (SideInstaller's
-    UpdateChecker)."""
+    """The published version when a build that may replace this one
+    (`_offered`) is published somewhere, else None. Every place is
+    asked: a stale copy at one (this build, or an older push) says
+    nothing about the next. That it can't be told is only logged
+    (SideInstaller's UpdateChecker)."""
     if not installed():
         return None
     c = catalog.client(20)
     for base in bases():
         try:
-            sha256, version = published(c, base)
+            sha256, version, push, branch = published(c, base)
         except RuntimeError as e:
             log("update: not looked for at %s (%s)" % (catalog.host_of(base), e))
             continue
-        if sha256 == sha256_of(current()) or catalog.version_numbers(version) < catalog.version_numbers(VERSION):
+        if _offered(sha256, version, push, branch):
+            return version
+        if _conclusive(version, push, branch):
             return None
-        return version
     return None
 
 
@@ -164,21 +204,33 @@ def place(zip_path, sha256):
 
 def run(progress):
     """The published build in place of this one: its version, or None when
-    this one is it."""
+    nothing published may replace this one (it is the newest, or ahead
+    of every copy that answered)."""
     if not installed():
         raise RuntimeError("siboot V runs from %s, not from its install: run the install line instead."
                            % os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     c = catalog.client(600)
     last = "nothing answered"
+    answered = tried = False
     for base in bases():
         progress("Checking %s" % catalog.host_of(base))
         try:
-            want, _ = published(c, base)
+            want, version, push, branch = published(c, base)
         except RuntimeError as e:
             last = str(e)
             continue
-        if sha256_of(current()) == want:
-            return None
+        answered = True
+        if not _offered(want, version, push, branch):
+            # This build, or an older one a stale mirror still serves:
+            # never installed over this one. A stale copy settles
+            # nothing -- the next place may be new; a conclusive one
+            # is this build, and the rest would only repeat it.
+            log("update: %s publishes %s, not newer than this build"
+                % (catalog.host_of(base), version or "another build"))
+            if _conclusive(version, push, branch):
+                return None
+            continue
+        tried = True
         progress("Downloading siboot V")
         part = os.path.join(app_dir(), "download.part")
         try:
@@ -199,4 +251,6 @@ def run(progress):
                 pass
         log("update: %s (%d KB) in place of %s" % (version, size // 1000, VERSION))
         return version
+    if answered and not tried:
+        return None
     raise RuntimeError("Couldn't update siboot V (%s). Try again in a few minutes." % last)

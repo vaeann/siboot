@@ -305,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._send(404)
         if route == "/api/log":
-            text = state.read_text("siboot.log")
+            text = log_mod.read()
             return self._send(200, "".join(l + "\n" for l in text.splitlines()[-400:]), "text/plain; charset=utf-8")
         self._send(404)
 
@@ -942,9 +942,16 @@ def action(app, r, web):
             return {"ok": ok, "message": message}
         if a == "auto_start":        # Desktop start's switch: the .profile line itself
             on = r.get("on") is True
-            if autostart.set_enabled(on):
-                return {"ok": True, "auto_start": autostart.enabled()}
-            return {"ok": False, "message": "Couldn't save that. Try again."}
+            try:
+                saved = autostart.set_enabled(on)
+            except autostart.Unreadable:
+                return {"ok": False, "auto_start": autostart.status(),
+                        "message": "Couldn't read ~/Documents/.profile, so it was left as it is. "
+                                   "Check the file, then try again."}
+            if saved:
+                return {"ok": True, "auto_start": autostart.status()}
+            return {"ok": False, "auto_start": autostart.status(),
+                    "message": "Couldn't save that. Try again."}
         if a == "notify_test":
             ok, message = notify.test()
             return {"ok": ok, "message": message}

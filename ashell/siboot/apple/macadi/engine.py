@@ -66,10 +66,15 @@ _session_cache = {}     # (home, keychain_id, host_uuid) -> _Session
 _session_lock = threading.Lock()
 
 
-def _program(progress=None):
+def _program(progress=None, cancel=None):
     if progress:
         progress("Downloading Apple's program")
-    path = fetch.ensure()
+    try:
+        path = fetch.ensure(cancel=cancel)
+    except fetch.Cancelled as e:
+        # One cancelled shape for the caller, download or VM alike.
+        raise EngineError("cancelled while downloading Apple's program",
+                          code="cancelled") from e
     st = os.stat(path)
     key = (path, st.st_size, st.st_mtime_ns)
     with _program_lock:
@@ -276,7 +281,7 @@ def provision(home, keychain_id, serial, client_info, apple, progress=None,
     owns talking to Apple, so retries/serial counting stay in
     anisette.py. Nothing is saved here: an unfinished round leaves no
     identity behind."""
-    image = _program(progress)
+    image = _program(progress, cancel)
     if progress:
         progress("Provisioning on this iPhone")
     host_uuid = os.urandom(16)
@@ -321,7 +326,7 @@ def generate(home, ident, sim=None, progress=None, cancel=None):
     sign-in, and saving here would overwrite the kept identity early."""
     session = _reuse_session(home, ident, cancel)
     if session is None:
-        image = _program(progress)
+        image = _program(progress, cancel)
         session = _Session(image, ident.store, ident.host_uuid, cancel)
     if progress:
         progress("Generating sign-in data")

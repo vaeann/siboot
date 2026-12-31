@@ -68,6 +68,9 @@ RULES = (
     # A personal team and a certificate are named after their owner. The team ID stays: bundle identifiers carry it.
     (re.compile(r"\b(team:? )[^\n]+ (\([A-Z0-9]{10}\))"), lambda m: m[1] + "‹name› " + m[2]),
     (re.compile(r"\b((?:Apple|iPhone|Mac) (?:Develop\w+|Distribution): )[^\n(]+( \()"), lambda m: m[1] + "‹name›" + m[2]),
+    # A whole file in base64 (an export once reached the log entire): no
+    # debugging needs a run this long, and a shared log mustn't carry it.
+    (re.compile(r"[A-Za-z0-9+/]{200,}={0,2}"), lambda m: "‹removed›"),
 )
 
 

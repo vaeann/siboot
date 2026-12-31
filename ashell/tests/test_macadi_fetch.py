@@ -9,6 +9,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 
@@ -178,6 +179,45 @@ class Download(Case):
         with self.assertRaises(fetch.FetchError):
             self.ensure([source()], opener, free_space=lambda d: 10)
         self.assertEqual(opener.calls, [])
+
+    def test_cancelling_the_download_leaves_nothing_and_asks_no_other_source(self):
+        cancel = threading.Event()
+
+        class Cancelling(Answer):
+            def read(self, size):
+                piece = super().read(size)
+                cancel.set()            # the page's cancel, mid-download
+                return piece
+
+            def stoppable(self):
+                self.stopped = True
+
+            def patience(self, seconds):
+                self.waited = seconds
+
+        answer = Cancelling(COMPRESSED)
+        opener = Opener(answer, COMPRESSED)
+        with self.assertRaises(fetch.Cancelled):
+            self.ensure([source(), source("apple-official-2")], opener,
+                        cancel=cancel)
+        self.assertEqual(len(opener.calls), 1, "no second source after a cancel")
+        self.assertTrue(answer.closed and answer.stopped)
+        self.assertEqual(answer.waited, 30)
+        self.assertEqual(os.listdir(self.dir), [], "no cache, no temporaries")
+        # State rolled back: a later run fetches the whole program.
+        path = self.ensure([source()], Opener(COMPRESSED),
+                           cancel=threading.Event())
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), PROGRAM)
+
+    def test_cancelled_before_it_starts_asks_nothing(self):
+        cancel = threading.Event()
+        cancel.set()
+        opener = Opener(COMPRESSED)
+        with self.assertRaises(fetch.Cancelled):
+            self.ensure([source()], opener, cancel=cancel)
+        self.assertEqual(opener.calls, [])
+        self.assertEqual(os.listdir(self.dir), [])
 
 
 STORE = {"/Users/Shared/adi/adi-501.pb": b"per-user-store",

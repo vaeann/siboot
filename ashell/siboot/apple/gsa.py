@@ -266,6 +266,15 @@ class GrandSlam:
                                % text[:200].decode("utf-8", "replace"))
         return d["Response"] if isinstance(d.get("Response"), dict) else d
 
+    def _local_cancelled(self):
+        """Whether this sign-in's local generation was cancelled: the one
+        cancel shape every caller above here already handles, whatever
+        the download or the VM called it below."""
+        a = self.anisette
+        cancel = getattr(a, "cancel", None)
+        return (isinstance(a, anisette.LocalAnisette)
+                and cancel is not None and cancel.is_set())
+
     def headers(self):
         """Fresh anisette headers, kept as `recent` for `headers_cached`.
         A slow server is asked once more in place (the same server, the same
@@ -277,11 +286,20 @@ class GrandSlam:
             try:
                 h = self.anisette.headers(self.http, self)
             except anisette.AnisetteError as e:
+                if self._local_cancelled():
+                    raise Cancelled() from e
                 if isinstance(self.anisette, anisette.LocalAnisette):
-                    raise       # a minute's work: never silently redo it
+                    # A minute's work: never silently redo it, and never
+                    # let it pass as a plain failure either -- the caller
+                    # asks about a server (LocalFailed).
+                    raise LocalFailed(str(e), getattr(self.anisette, "stage", "")) from e
                 log("gsa: anisette headers failed (%s); asking the same server again" % e)
                 time.sleep(1)
                 h = self.anisette.headers(self.http, self)
+            except Exception as e:
+                if self._local_cancelled():
+                    raise Cancelled() from e
+                raise
             self.recent = (time.monotonic(), h)
             return h
 
@@ -310,7 +328,15 @@ class GrandSlam:
 
     def resync(self, sim):
         with self.anisette_lock:
-            h = self.anisette.headers(self.http, self, sim)
+            try:
+                h = self.anisette.headers(self.http, self, sim)
+            except Exception as e:
+                if self._local_cancelled():
+                    raise Cancelled() from e
+                if isinstance(self.anisette, anisette.LocalAnisette) \
+                        and isinstance(e, anisette.AnisetteError):
+                    raise LocalFailed(str(e), getattr(self.anisette, "stage", "")) from e
+                raise
             self.recent = (time.monotonic(), h)
             return h
 
@@ -905,7 +931,9 @@ def candidate_servers(client, home=""):
     if c:
         return [c]
     route = saved_route(home)
-    out = [route[0]] if route else []
+    # "local" is a route, not a server to ask: a sign-in that falls back
+    # to servers (the user picked it) starts from the server list.
+    out = [route[0]] if route and route[0] != "local" else []
     out += [s for s in anisette.SERVERS if s not in out]
     for a in _listed_servers(client):
         if a not in out:
@@ -998,6 +1026,7 @@ def login(email, password, ask, status, store_client, home="", local=None, progr
             attempts += 1
             status("Signing in to Apple" if attempts == 1
                    else "Signing in to Apple (attempt %d)" % attempts)
+        gs = None
         try:
             gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home, progress, cancel)
             account = login_through(gs, email.strip().lower(), password, ask,
@@ -1007,8 +1036,13 @@ def login(email, password, ask, status, store_client, home="", local=None, progr
         except LoginError as e:
             if flow.get("code_sent"):
                 raise
-            raise LocalFailed(str(e), getattr(gs.anisette, "stage", "")) from e
+            stage = getattr(gs.anisette, "stage", "") if gs is not None else ""
+            raise LocalFailed(str(e), stage) from e
         account.home = home
+        # The route is saved like a server's: the saved sign-in is
+        # resumed through this iPhone's own identity after a restart,
+        # whatever the switch says then (it governs new sign-ins).
+        _save_route("local", anisette.CURRENT_MAC, home)
         with gs.anisette_lock:
             gs.anisette.signed_in()
         return gs, account
@@ -1147,27 +1181,49 @@ def host_of(server):
     return server.split("://", 1)[-1].rstrip("/")
 
 
-def resume(keep=None, home=""):
+def resume(keep=None, home="", progress=None, cancel=None):
     """Reuses the session saved in `home`: refreshes the Xcode token without a
-    password, through the server and claim that signed in (the token belongs
-    to that anisette identity). Offline or Unreachable when no password would
-    help either. `keep(account)` saves what was renewed (Account.save)."""
+    password, through the route that signed in (the token belongs to that
+    anisette identity): a server and claim, or this iPhone itself when the
+    sign-in was local -- the switch governs new sign-ins only, so a local
+    account resumes locally even with it off, and an account with no saved
+    route (signed in before routes were kept) resumes through a server.
+    Offline or Unreachable when no password would help either; LocalFailed
+    when the local route fails, so the caller can ask about a server
+    instead of switching silently. `keep(account)` saves what was renewed
+    (Account.save)."""
     account = saved_session(home)
     if account is None:
         raise RuntimeError("not signed in")
     route = saved_route(home) or (anisette.chosen() or anisette.SERVERS[0], anisette.ADVERTISED)
-    try:
-        adv = anisette.advertised(http_client(), route[0])
-    except anisette.AnisetteError as e:
-        if not e.reached:
-            check_online()
-        raise
-    gs = GrandSlam(route[0], adv, route[1], home)
-    if not account.token_fresh():
+    stale = not account.token_fresh()
+    if route[0] == "local":
+        gs = None
         try:
-            app_token(gs, account)
-        except LoginError as e:
-            raise RuntimeError(str(e)) from e
+            gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home, progress, cancel)
+            if stale:
+                app_token(gs, account)
+        except (Offline, Unreachable, Cancelled):
+            raise
+        except (LoginError, anisette.AnisetteError, RuntimeError) as e:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled() from e
+            stage = getattr(gs.anisette, "stage", "") if gs is not None else ""
+            raise LocalFailed(str(e), stage) from e
+    else:
+        try:
+            adv = anisette.advertised(http_client(), route[0])
+        except anisette.AnisetteError as e:
+            if not e.reached:
+                check_online()
+            raise
+        gs = GrandSlam(route[0], adv, route[1], home)
+        if stale:
+            try:
+                app_token(gs, account)
+            except LoginError as e:
+                raise RuntimeError(str(e)) from e
+    if stale:
         try:
             (keep or Account.save)(account)
         except OSError:

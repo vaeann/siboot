@@ -4,6 +4,7 @@ page and `siboot log`."""
 
 import collections
 import os
+import re
 import sys
 import threading
 import time
@@ -19,6 +20,42 @@ _lock = threading.Lock()
 _recent = collections.deque(maxlen=KEEP)
 _file = None
 _written = 0
+_scrubbed = False
+
+# A whole file in base64, as an export once wrote into the log entire
+# (redact.py keeps new lines clean; this cleans the old ones on disk).
+_FILE_RUN = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
+
+
+def _scrub():
+    """Takes old whole-file lines out of the log on disk, in place.
+    With the lock; the append handle is closed first, as the file is
+    replaced under it."""
+    global _file, _scrubbed
+    _scrubbed = True
+    if _file is not None:
+        _file.close()
+        _file = None
+    path = state.path("siboot.log")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return
+    cleaned = _FILE_RUN.sub("‹removed›", text)
+    if cleaned != text:
+        try:
+            state.write_private(path, cleaned)
+        except OSError:
+            pass
+
+
+def read():
+    """The log on disk, old whole-file lines taken out first: what
+    `siboot log` and the page's log show and copy."""
+    with _lock:
+        _scrub()
+    return state.read_text("siboot.log")
 
 
 def trim(path):
@@ -53,6 +90,8 @@ def line(text):
     if os.environ.get("SIBOOT_ECHO"):
         print(entry, file=sys.stderr, flush=True)
     with _lock:
+        if not _scrubbed:
+            _scrub()
         path = state.path("siboot.log")
         if _written % 1000 == 0:
             if _file is not None:
@@ -78,8 +117,9 @@ def recent():
 
 def clear():
     """日志删除（Ann 的）：内存与文件一起清。"""
-    global _file, _written
+    global _file, _written, _scrubbed
     with _lock:
+        _scrubbed = True
         _recent.clear()
         if _file is not None:
             _file.close(); _file = None

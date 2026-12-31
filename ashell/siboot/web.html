@@ -501,6 +501,14 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .acct-check { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--blue);
               color: rgb(var(--onFill-c)); display: grid; place-items: center; }
 .acct-check .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+/* Ann: the route badge beside the email in the switch list -- local
+   pale green, remote pale grey, a capsule that never squeezes. */
+.acct-email { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.acct-email .ellipsis { min-width: 0; }
+.route-badge { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+               font-weight: 600; line-height: 1.35; }
+.route-badge.local { color: var(--positive); background: rgb(var(--positive-rgb) / .14); }
+.route-badge.remote { color: var(--secondary); background: var(--seg); }
 .row.choice.account.add { padding: 10px 14px; background: none; border: 1px solid var(--hairline);
                           border-radius: var(--r-control); color: var(--accent); font-weight: 600; }
 /* Ann: signed out, the card is as tall as signed in -- three features
@@ -3282,8 +3290,8 @@ function requirement() {
     // statusNote falls through to the expiry card.
     if (ui.noteDismissed === 'Loopback not connected') return null;
     return note('wifi', 'warning', 'Join Wi-Fi',
-      'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, ' +
-      'and Loopback is off. Join Wi-Fi and turn on Loopback, or tap “Set up direct connection” to import ' +
+      'siboot V cannot connect to this iPhone yet: there is no direct-connection record. ' +
+      'Join Wi-Fi with Loopback on, or tap “Set up direct connection” to import ' +
       'a record, then turn on Personal Hotspot to connect.',
       [primary('Set up direct connection', directLocal, {small: true, icon: 'bolt'}),
        secondary('I understand', () => { ui.noteDismissed = 'Loopback not connected'; render(); }, {small: true})]);
@@ -5283,9 +5291,9 @@ const LANGUAGES = [['en', 'English'], ['es', 'Español'], ['it', 'Italiano'], ['
 const pickLanguage = async language => { if ((await act('settings', {settings: {language}})).ok) location.reload(); };
 
 /** Ann's switch: a button with a knob, as the keep-alive and hotspot rows have it. */
-const knobSwitch = (label, on, change) => h('button',
+const knobSwitch = (label, on, change, disabled) => h('button',
   {class: 'switch' + (on ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(!!on),
-   'aria-label': label, onclick: () => change(!on)}, h('span', {class: 'knob'}));
+   'aria-label': label, disabled: !!disabled, onclick: () => change(!on)}, h('span', {class: 'knob'}));
 const switchNoteRow = (label, note, key) => h('div', {class: 'row', 'data-k': key},
   h('div', {class: 'grow text'}, h('div', null, label), note && h('div', {class: 'meta'}, note)),
   knobSwitch(label, !!(S.settings || {})[key], on => saveSetting({[key]: on})));
@@ -5348,13 +5356,14 @@ function desktopStartPopup() {
       h('div', {class: 'home-auto', 'data-k': 'auto_start'},
         h('div', {class: 'grow text'},
           h('div', null, 'Start automatically when a-Shell opens'),
-          h('div', {class: 'meta'},
-            'Only for people who use a-Shell just for siboot V: it starts every time a-Shell opens.')),
+          h('div', {class: 'meta'}, S.auto_start == null
+            ? "Couldn't read ~/Documents/.profile, so it was left as it is. Check the file, then try again."
+            : 'Only for people who use a-Shell just for siboot V: it starts every time a-Shell opens.')),
         knobSwitch('Start automatically when a-Shell opens', !!S.auto_start, async v => {
           S.auto_start = v; render();
           const j = await act('auto_start', {on: v});
-          if (!j.ok) { S.auto_start = !v; render(); }
-        }))],
+          if (!j.ok) { S.auto_start = 'auto_start' in j ? j.auto_start : !v; render(); }
+        }, S.auto_start == null))],
     actions: null})});
 }
 /** Settings › Refresh reminders (Ann, option A): folded by default like
@@ -5640,7 +5649,9 @@ function accountCard() {
                           'aria-pressed': String(on), disabled: busy(),
                           onclick: () => { ui.acctList = false;
                             if (!on || !x.team) act('account_use', {email: x.email}); else render(); }},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, emailValue(x.email)),
+        h('div', {class: 'grow text'}, h('div', {class: 'acct-email'},
+            h('span', {class: 'strong ellipsis'}, emailValue(x.email)),
+            h('span', {class: 'route-badge ' + (x.local ? 'local' : 'remote')}, x.local ? 'Local' : 'Remote')),
           h('div', {class: 'meta ellipsis'}, signs(x))),
         on && h('span', {class: 'acct-check'}, icon('check')));
     }),
@@ -6183,8 +6194,13 @@ function drawOverlay() {
     build = connectingPopup;
   } else if (ui.local) {
     // A built popup (an entry's) follows busy, so its buttons disable
-    // and enable with the task; a typed-in one never redraws.
-    sig = shape = 'local' + ui.local.id + (ui.local.build ? ':' + busy() + ':' + !!S.auto_start + ':' + !!ui.iconSaving : '');
+    // and enable with the task; a typed-in one never redraws. The shape
+    // is the popup itself, the signature its state: a state change
+    // (busy, the auto-start switch, saving the icon) patches the popup
+    // where it stands -- same element, same scroll -- and only another
+    // popup crosses over it.
+    shape = 'local' + ui.local.id;
+    sig = shape + (ui.local.build ? ':' + busy() + ':' + S.auto_start + ':' + !!ui.iconSaving : '');
     build = () => localBuild(ui.local);
   } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
     sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);
