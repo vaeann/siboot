@@ -96,7 +96,7 @@ def _shown(names):
 
 
 def plan(entries, leads, now=None, first_enable=False, keep=()):
-    """The reminders to queue: [{id, at, count, names, lead, expires, sound}].
+    """The reminders to queue: [{id, at, count, names, lead, expires}].
 
     `entries` is (expiry, name) for every refreshable app. Apps expiring
     within 12 hours of the batch's first remind together, one notification
@@ -128,8 +128,7 @@ def plan(entries, leads, now=None, first_enable=False, keep=()):
                 continue
             items.append({"id": "siboot-v-expiry-%d-%dh" % (expires, lead),
                           "at": int(at), "count": len(names), "names": shown,
-                          "lead": lead, "expires": int(expires),
-                          "sound": lead <= 6})
+                          "lead": lead, "expires": int(expires)})
     catch = next((dict(i) for i in keep if i.get("lead") == 0
                   and i.get("at", 0) > now
                   and any(i.get("expires") == e and e - now > 2 * 3600
@@ -140,19 +139,19 @@ def plan(entries, leads, now=None, first_enable=False, keep=()):
             catch = {"id": "siboot-v-expiry-%d-catchup" % expires,
                      "at": now + 1800, "count": len(names),
                      "names": _shown(names),
-                     "lead": 0, "expires": int(expires), "sound": True}
+                     "lead": 0, "expires": int(expires)}
     if catch is not None:
         items.append(catch)
     return sorted(items, key=lambda i: i["at"])
 
 
 WORDS = {
-    24: ("%@ expires tomorrow. Open siboot V to refresh it.",
-         "%@ expire tomorrow. Open siboot V to refresh them.",
-         "%@ and %@ apps in all expire tomorrow. Open siboot V to refresh them."),
-    12: ("%@ expires today. Open siboot V to refresh it.",
-         "%@ expire today. Open siboot V to refresh them.",
-         "%@ and %@ apps in all expire today. Open siboot V to refresh them."),
+    24: ("%@ expires in 24 hours. Open siboot V to refresh it.",
+         "%@ expire in 24 hours. Open siboot V to refresh them.",
+         "%@ and %@ apps in all expire in 24 hours. Open siboot V to refresh them."),
+    12: ("%@ expires in 12 hours. Open siboot V to refresh it.",
+         "%@ expire in 12 hours. Open siboot V to refresh them.",
+         "%@ and %@ apps in all expire in 12 hours. Open siboot V to refresh them."),
     6: ("%@ expires in 6 hours. Open siboot V to refresh it.",
         "%@ expire in 6 hours. Open siboot V to refresh them.",
         "%@ and %@ apps in all expire in 6 hours. Open siboot V to refresh them."),
@@ -281,7 +280,7 @@ def _ask(o, center):
     return "allowed" if answer.get("granted") else "denied"
 
 
-def _queue(o, center, identifier, title, text, after, sound):
+def _queue(o, center, identifier, title, text, after):
     """One notification queued; "" or the error text."""
     pool = o.pool()
     request = trigger = content = None
@@ -289,9 +288,8 @@ def _queue(o, center, identifier, title, text, after, sound):
         content = o.new("UNMutableNotificationContent")   # +1, released below
         o.call(None, content, "setTitle:", (ID, o.string(title)))
         o.call(None, content, "setBody:", (ID, o.string(text)))
-        if sound:
-            o.call(None, content, "setSound:",
-                   (ID, o.call(ID, o.cls("UNNotificationSound"), "defaultSound")))
+        o.call(None, content, "setSound:",
+               (ID, o.call(ID, o.cls("UNNotificationSound"), "defaultSound")))
         if after:
             trigger = o.call(ID, o.cls("UNTimeIntervalNotificationTrigger"),
                              "triggerWithTimeInterval:repeats:",
@@ -394,7 +392,7 @@ def sync(items):
             now = time.time()
             for item in items:
                 error = _queue(o, center, item["id"], say("Apps expiring soon"),
-                               body(item), max(1.0, item["at"] - now), item["sound"])
+                               body(item), max(1.0, item["at"] - now))
                 if error:
                     log("notify: queueing %s failed (%s)" % (item["id"], error))
                 else:
@@ -442,7 +440,7 @@ def test():
             _clear(o, center, [TEST_ID] + list(OLD_TEST_IDS))
             say = lambda text: language.translate(text, state.spoken_language())
             return _queue(o, center, TEST_ID, say("Apps expiring soon"),
-                          body(item), 15.0, True)
+                          body(item), 15.0)
         try:
             error = _with_center(work)
         except Exception as e:

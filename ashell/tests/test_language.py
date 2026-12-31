@@ -39,7 +39,8 @@ AS_THEY_ARE = set(language.NAMES.values()) | {"siboot refresh", "Open the app to
     "sibootv update", "sibootv log", "sibootv --version"}
 # What says a text the page shows, in siboot's Python: these calls and errors, and what a task's function returns.
 SAYS = {"status", "note", "confirm", "ask", "choose", "guide", "hold", "CodePrompt", "Failure", "Refused",
-        "CertificateError", "LocationError", "CustomizeError"}
+        "CertificateError", "LocationError", "CustomizeError", "CatalogError", "InstallError", "MapError",
+        "PlanError"}
 RETURNS = {"app.py", "devportal.py", "location.py", "sidebyside.py"}
 ENGLISH = {"Not a file siboot V exports."}     # for whoever asks by hand: the page asks for none that isn't one
 # The fork's own Chinese, written straight into install.py and mobiledata.py

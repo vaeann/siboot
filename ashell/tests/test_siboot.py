@@ -1123,7 +1123,9 @@ class Page(unittest.TestCase):
         with open(os.path.join(helpers.ROOT, "siboot", "state.py"), encoding="utf-8") as f:
             self.assertIn('"hotspot_tip": True', f.read())
         self.assertIn("note('wifi', 'warning', 'Join Wi-Fi',", page)
-        self.assertIn("'To connect without Loopback, set up a direct connection first.'", page)
+        self.assertIn("'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, '", page)
+        self.assertNotIn("siboot V connects to this iPhone over Wi-Fi. Join a network, then try again.", page)
+        self.assertNotIn("To connect without Loopback, set up a direct connection first.", page)
         self.assertIn("ui.noteDismissed = 'Loopback not connected'; render();", page)
         self.assertIn("if (ui.noteDismissed === 'Loopback not connected') return null;", page)
 
@@ -1223,10 +1225,17 @@ class Page(unittest.TestCase):
         self.assertNotIn("Pair with siboot (Side by Side)", page)
         self.assertNotIn("Pair with siboot again", page)
         self.assertNotIn("Pair with siboot at", page)
-        self.assertIn("'Direct connection available', 'Direct connection not supported', directLocal)", page)
-        self.assertIn("'Loopback available', 'No VPN connection', loopbackLocal)", page)
+        self.assertIn("'Direct connection available', 'Direct connection not supported',", page)
+        self.assertIn("'Record still to verify', directLocal)", page)
+        self.assertIn("'Loopback available', 'No VPN connection',", page)
+        # Ann: RemotePairing pending says 需开回环验证 (turn on
+        # Loopback to verify); Lockdown pending stays 记录待验证.
+        self.assertIn("'Turn on Loopback to verify', loopbackLocal,", page)
+        # Ann: with Lockdown verified, RemotePairing pending is no
+        # orange warning -- grey badge.
+        self.assertIn("verdictOf(d, 'lockdown') === 'verified')];", page)
+        self.assertIn(".record-mark.quiet { color: var(--muted); }", page)
         self.assertIn('"Not this iPhone\'s record"', page)
-        self.assertIn("'Record still to verify'", page)
         # Ann: each record row carries the blue question mark after
         # its name and the whole row opens that record's setup popup
         # (Lockdown direct, RemotePairing Loopback), pressed like
@@ -1247,6 +1256,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("直连可用", zh)
         self.assertIn('"Loopback available": "回环可用"', zh)
         self.assertIn('"Record still to verify": "记录待验证"', zh)
+        self.assertIn('"Turn on Loopback to verify": "需开回环验证"', zh)
         self.assertIn("\"Not this iPhone's record\": \"不是本机记录\"", zh)
         self.assertIn('"Lockdown record": "Lockdown 记录"', zh)
         self.assertIn('"RemotePairing record": "RemotePairing 记录"', zh)
@@ -1542,7 +1552,7 @@ class Page(unittest.TestCase):
         let card = statusNote();
         assert.strictEqual(card.title, 'Loopback needs Airplane Mode');
         assert.ok(card.text.endsWith(
-          'Set up a direct connection, and Personal Hotspot connects without Loopback.'));
+          'Set up a direct connection, and Personal Hotspot connects without Airplane Mode.'));
         assert.deepStrictEqual(labels(card), ['Set up direct connection', 'I understand']);
         assert.strictEqual(card.buttons[0].o.icon, 'bolt');
         assert.strictEqual(requirement(), null);
@@ -1560,8 +1570,10 @@ class Page(unittest.TestCase):
         setup({paired: true, reach: 'network', mobile: true, direct: false});
         card = requirement();
         assert.strictEqual(card.title, 'Join Wi-Fi');
-        assert.ok(card.text.endsWith(
-          'To connect without Loopback, set up a direct connection first.'));
+        assert.strictEqual(card.text,
+          'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, ' +
+          'and Loopback is off. Join Wi-Fi and turn on Loopback, or tap “Set up direct connection” to import ' +
+          'a record, then turn on Personal Hotspot to connect.');
         assert.deepStrictEqual(labels(card), ['Set up direct connection', 'I understand']);
         assert.strictEqual(statusNote(), null);
         // Understood: neither card repeats the state, expiry shows.
@@ -1576,7 +1588,11 @@ class Page(unittest.TestCase):
         setup({paired: true, reach: 'network', mobile: true, direct: true});
         assert.strictEqual(requirement().title, 'Direct needs hotspot');
         setup({paired: true, reach: 'loopback', mobile: false, direct: false});
-        assert.deepStrictEqual(labels(requirement()),
+        card = requirement();
+        assert.strictEqual(card.text,
+          'You’re on Wi-Fi, but Loopback is off and there’s no direct-connection record. ' +
+          'Turn on Loopback to connect; import a direct-connection record and you won’t need Loopback after that.');
+        assert.deepStrictEqual(labels(card),
                                ['Set up Loopback', 'Set up direct connection']);
         setup({paired: true, reach: 'failed', mobile: false, direct: false, backup: true});
         card = requirement();
@@ -1683,6 +1699,17 @@ class Page(unittest.TestCase):
         self.assertEqual(page.count("act('notify_test')"), 1)
         self.assertLess(page.index("notifyCard(),"), page.index("lookCard(),"))
         self.assertIn("notifyOpen: false", page)
+        # Ann, option A: no orange badge behind the bell -- the same
+        # theme-coloured line icon as the other Settings groups.
+        self.assertNotIn("icon-badge", page)
+        self.assertIn("entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,", page)
+        # Ann: the next reminder is one row -- the label on the left,
+        # the time and count on the right, ellipsised on narrow
+        # screens instead of squeezing the label.
+        self.assertIn("h('div', {class: 'notify-next-label'}, 'Next reminder')", page)
+        self.assertIn("h('span', {class: 'meta notify-next-value'}", page)
+        self.assertIn(".notify-next-label { flex: none; white-space: nowrap; }", page)
+        self.assertIn("text-overflow: ellipsis; white-space: nowrap; text-align: right; }", page)
 
     def test_coming_back_to_install_checks_the_connection_at_once(self):
         # Ann: coming back to Install checks the connection at once
@@ -1751,6 +1778,21 @@ class Page(unittest.TestCase):
                 a.loopback_first("livecontainer", {})
         self.assertIn("mobile data", str(cm.exception))
         self.assertNotIn("mobile_data_wireguard", str(cm.exception))
+        # Ann again: the Loopback popup's Check again toasted raw
+        # "no_vpn" -- check_loopback returned the code itself as the
+        # toast's message, the one path the first fix missed. Every
+        # route code now comes back as a sentence, and the waiting
+        # popup's line goes through route_message too.
+        for code, said in ((app_mod.session_mod.NO_VPN, "Loopback isn't on yet."),
+                           (app_mod.session_mod.WIREGUARD_TAKEN, "another app answers it")):
+            with unittest.mock.patch.object(app_mod.session_mod, "override_endpoint", lambda: False), \
+                    unittest.mock.patch.object(app_mod.session_mod, "vpn_up", lambda **kw: False), \
+                    unittest.mock.patch.object(app_mod.session_mod, "not_up_why", lambda: code):
+                message = a.check_loopback()
+            self.assertIn(said, message)
+            self.assertNotIn(code, message)
+        with open(os.path.join(os.path.dirname(app_mod.__file__), "app.py"), encoding="utf-8") as f:
+            self.assertIn("else session_mod.route_message(why)", f.read())
 
     def test_the_apple_id_email_is_masked_where_shown(self):
         # Ann: after signing in, the email on the Settings Apple ID card is
@@ -2379,6 +2421,13 @@ class Page(unittest.TestCase):
         # Custom .ipa has no locked row here (Ann); it stays in the picker.
         self.assertIn("S.builds.filter(b => b.key !== 'custom').map(row)", page)
         self.assertNotIn("row pkg locked", page)
+        # Ann: editing one's own package, then Edit and deleting it,
+        # left its form behind and Save said it wasn't one she added.
+        # Entering Edit closes the form, deleting the package being
+        # edited closes it too, and Save on a gone package just says so.
+        self.assertIn("if (ui.pkgEditing) ui.pkg = {open: false, editing: null", page)
+        self.assertIn("if (ui.pkg.editing === b.key)", page)
+        self.assertIn("toast('That package is gone.', true)", page)
 
 
 # ---------------------------------------------------------------- the install run

@@ -1127,10 +1127,15 @@ class App:
 
     def check_loopback(self):
         """Turn on Loopback's Check again: one quick try, then the whole
-        route check when it answers. Why not, or None."""
+        route check when it answers. Why not, in words for the page's
+        toast (never a route code: Ann saw raw "no_vpn" there), or ''."""
         if not session_mod.override_endpoint() and not session_mod.vpn_up(tries=1, quiet=True):
-            return self.note_route(session_mod.not_up_why())
-        return self.note_route(session_mod.route())
+            why = self.note_route(session_mod.not_up_why())
+        else:
+            why = self.note_route(session_mod.route())
+        if why == session_mod.NO_VPN:
+            return "Loopback isn't on yet."
+        return session_mod.route_message(why)
 
     def snapshot_device(self):
         with self.lock:
@@ -1151,7 +1156,7 @@ class App:
                 self.set_network_title(False)
                 return True
             why = session_mod.not_up_why()
-            return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
+            return WAITING_LOOPBACK if why == session_mod.NO_VPN else session_mod.route_message(why)
 
         self.hold(dict(kind="loopback", title="Turn on Loopback"), poll, cancelled)
 
@@ -3330,8 +3335,8 @@ class App:
         norm = lambda u: re.sub(r"[^0-9A-Za-z]", "", u or "").upper()
         if known and k.udid and norm(k.udid) != norm(known):
             log("pairing: %s carries another iPhone's UDID; not imported" % candidate.imported)
-            self.import_notice = {"kind": "mismatch"}
-            return NOT_THIS_IPHONE + " " + "It wasn't imported, and the pairing before it is unchanged."
+            self.import_notice = {"kind": "not_this_iphone"}
+            return NOT_THIS_IPHONE
         # The old pairing whole, to put back if this file proves another's.
         kept = {}
         for path in (flow.record_path(), imported.path(), imported.name_path()):
@@ -3376,23 +3381,26 @@ class App:
             self.refresh_device(old)
             self.note_reach(bool(self.snapshot_device().get("vpn")))
             log("pairing: %s proved another iPhone's; the pairing before it is back" % record.imported)
-            self.import_notice = {"kind": "refused", "rolled_back": True}
-            return NOT_THIS_IPHONE + " " + "The pairing before it has been put back."
-        if verify.REFUSED in present:
-            self.import_notice = {"kind": "refused", "rolled_back": False}
+            self.import_notice = {"kind": "not_this_iphone"}
             return NOT_THIS_IPHONE
-        if present and all(v == verify.VERIFIED for v in present):
-            return "Imported %s. Verified on this iPhone." % record.imported
-        if verify.VERIFIED in present:
-            return "Imported %s. Verified on this iPhone; the other record is still to verify." % record.imported
-        if k.lockdown and not session_mod.direct_endpoints():
-            return ("Imported %s. Still to verify: join Wi-Fi or turn on Personal Hotspot, "
-                    "then check the connection." % record.imported)
-        if k.lockdown:
-            return ("Imported %s. It couldn't be verified yet: check the connection, "
-                    "or install and siboot V verifies it then." % record.imported)
-        return ("Imported %s. Still to verify: turn on Loopback, then check the connection."
-                % record.imported)
+        if verify.REFUSED in present:
+            self.import_notice = {"kind": "not_this_iphone"}
+            return NOT_THIS_IPHONE
+        # Ann: the toast only names what still needs doing, short, no
+        # filename. A verified Lockdown record is enough: RemotePairing
+        # still to verify is not mentioned (it verifies when Loopback
+        # is really used).
+        lockdown, remote = verdicts.get(verify.LOCKDOWN), verdicts.get(verify.REMOTE)
+        if lockdown == verify.VERIFIED or (present and all(v == verify.VERIFIED for v in present)):
+            return "Pairing file verified and imported"
+        if lockdown == verify.PENDING and remote == verify.PENDING:
+            return "Pairing file imported, waiting to verify"
+        if lockdown == verify.PENDING and (remote == verify.VERIFIED
+                                            or not session_mod.direct_endpoints()):
+            return "Lockdown needs Wi-Fi or Personal Hotspot to verify"
+        if lockdown == verify.PENDING:
+            return "Verification failed, try again later"
+        return "RemotePairing needs Loopback on to verify"
 
     def pair_again(self):
         if not flow.can_self_pair():

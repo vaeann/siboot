@@ -433,14 +433,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .ani-status.ok { color: var(--positive); } .ani-status.slow { color: var(--warning); }
 .ani-status.bad { color: var(--negative); }
 .ani-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Settings › Refresh reminders (Ann, option A): an orange bell badge on
-   the entry, lead-time pills that pick more than one, the next reminder
-   and the system state as plain rows, a pale test button. Pills share
-   the width evenly and never take the primary button's full width. */
-.entry-head .icon-badge { flex: none; width: 30px; height: 30px; border-radius: 8px;
-  display: grid; place-items: center; color: #fff;
-  background: linear-gradient(180deg, #ffa02e, #f07d00); }
-.entry-head .icon-badge .icon { width: 18px; height: 18px; }
+/* Settings › Refresh reminders (Ann, option A): the entry bell is the
+   same theme-coloured line icon as the other groups; inside, lead-time
+   pills that pick more than one, the next reminder and the system state
+   as plain rows, a pale test button. Pills share the width evenly and
+   never take the primary button's full width. */
 .notify-more { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .notify-more .meta { line-height: 1.45; }
 .notify-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -456,6 +453,9 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .notify-line .icon { flex: none; width: 20px; height: 20px; color: var(--accent); }
 .notify-line .grow { min-width: 0; }
 .notify-line.divided { border-top: 1px solid var(--hairline); padding-top: 12px; }
+.notify-next-label { flex: none; white-space: nowrap; }
+.notify-next-value { min-width: 0; margin-left: auto; overflow: hidden; font-size: 15px;
+  text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .notify-state { flex: none; font-size: 15px; white-space: nowrap; }
 .notify-state.ok { color: var(--positive); }
 .btn.notify-test { width: 100%; min-height: 48px; border-color: transparent;
@@ -559,6 +559,7 @@ button.switch:disabled { opacity: .4; }
 .record-mark.on { color: var(--positive); }
 .record-mark.off { color: var(--negative); }
 .record-mark.wait { color: var(--warning); }
+.record-mark.quiet { color: var(--muted); }
 .row.record-missing .v { color: var(--muted); }
 .row.record-row .k { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
 .row.record-row .v { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -1257,10 +1258,10 @@ function recordMark(present, verdict) {
 const card = (...kids) => h('section', {class: 'card'}, kids);
 const sectionTitle = (ic, text, extra) => h('div', {class: 'section-title'}, icon(ic), h('span', {class: 'grow'}, text), extra);
 /** A Settings entry row: the section's icon and name, current value, chevron. */
-const entryHead = (ic, title, value, open, onclick, badge) =>
+const entryHead = (ic, title, value, open, onclick) =>
   h('button', {class: 'section-toggle entry-head', type: 'button',
                'aria-expanded': open ? 'true' : 'false', onclick},
-    badge ? h('span', {class: 'icon-badge'}, icon(ic)) : icon(ic),
+    icon(ic),
     h('span', {class: 'entry-title'}, title),
     value != null && value !== '' && h('span', {class: 'entry-value'}, value),
     icon('chevron', 'chev'));
@@ -1895,7 +1896,7 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
   : d.reach === 'direct' ? ['Wi-Fi direct', 'positive',
     'On Wi-Fi, so siboot V can connect directly without Loopback software.']
   : d.reach === 'backup' && d.mobile ? ['Loopback needs Airplane Mode', 'warning',
-    'Loopback is ready. When installing or refreshing, siboot V will ask you to turn on Airplane Mode; follow the prompt.']
+    'On cellular only, installing or refreshing over Loopback will ask you to turn on Airplane Mode.']
   : d.reach === 'backup' ? ['Wi-Fi Loopback', 'positive',
     'On Wi-Fi and Loopback is ready. Installing and refreshing work as usual.']
   : d.reach === 'network' && d.direct ? ['Direct needs hotspot', 'warning',
@@ -2018,6 +2019,7 @@ async function turnOnHotspot() {
 function directLocal() {
   localPopup({build: () => popup({icon: 'bolt', title: 'Set up direct connection',
     body: [h('p', {class: 'msg'}, 'Direct connection without Loopback needs a pairing file with a Lockdown record.'),
+           h('p', {class: 'msg'}, 'A Lockdown record is the credential left from pairing with a computer. With it, join Wi-Fi or turn on Personal Hotspot to connect directly, without Loopback. A pairing file exported with iLoader on a computer holds both the Lockdown and RemotePairing records.'),
            steps(['On a computer, open iLoader and connect this iPhone.',
                   'No sign-in needed. Open Manage Pairing File.',
                   'Export the pairing file and save it to this iPhone.',
@@ -2099,7 +2101,7 @@ function statusNote() {
           : primary('Set up direct connection', directLocal, {small: true, icon: 'bolt'})
         : jump && secondary(jump[0], jump[1], {small: true});
       const text = airplane && !S.device.direct
-        ? help + ' Set up a direct connection, and Personal Hotspot connects without Loopback.'
+        ? help + ' Set up a direct connection, and Personal Hotspot connects without Airplane Mode.'
         : help;
       return note(look, title, text, action,
         secondary('I understand', () => { ui.noteDismissed = title; render(); }, {small: true}));
@@ -2648,7 +2650,10 @@ function render() {
                    onclick: () => { ui.pkgEditing = false; go('install'); }},
         icon('back'), 'Install'),
       h('button', {class: 'pkg-mode', type: 'button', disabled: busy(),
-                   onclick: () => { ui.pkgEditing = !ui.pkgEditing; render(); }},
+                   onclick: () => { ui.pkgEditing = !ui.pkgEditing;
+                                     if (ui.pkgEditing) ui.pkg = {open: false, editing: null, kind: 'repo',
+                                                                  name: '', address: '', saving: false};
+                                     render(); }},
         ui.pkgEditing ? 'Done' : 'Edit')));
     fill('header', 'header', () => h('h1', {class: 'page-title pkg-title'}, 'Install packages'));
     // While a row is being dragged the list stays as the finger has it:
@@ -2846,7 +2851,9 @@ function packagesBody() {
       onclick: () => b.builtin ? act('package_remove', {build: b.key})
         : localPopup({title: mix('Delete %@?', raw(b.name)), ok: 'Delete', danger: true,
             message: 'It leaves the install list. Its downloaded package stays in Downloads.',
-            onok: () => act('package_remove', {build: b.key})})},
+            onok: () => { if (ui.pkg.editing === b.key)
+                            ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
+                          act('package_remove', {build: b.key}); }})},
     h('span', {class: 'disc'}, icon('minus')));
   /* Dragging a row to reorder (Ann: a long press only highlighted the
    * text and the row wouldn't move). The row follows the finger, so it
@@ -3010,6 +3017,10 @@ function packagesBody() {
   const add = ui.pkg;
   const save = async () => {
     if (add.saving) return;
+    if (add.editing && !S.builds.some(b => b.key === add.editing && !b.builtin)) {
+      ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
+      render(); return toast('That package is gone.', true);
+    }
     if (!add.address.trim()) return toast('Type an address first.', true);
     add.saving = true; render();
     const editing = add.editing;
@@ -3262,13 +3273,16 @@ function requirement() {
     // statusNote falls through to the expiry card.
     if (ui.noteDismissed === 'Loopback not connected') return null;
     return note('wifi', 'warning', 'Join Wi-Fi',
-      'siboot V connects to this iPhone over Wi-Fi. Join a network, then try again. ' +
-      'To connect without Loopback, set up a direct connection first.',
+      'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, ' +
+      'and Loopback is off. Join Wi-Fi and turn on Loopback, or tap “Set up direct connection” to import ' +
+      'a record, then turn on Personal Hotspot to connect.',
       [primary('Set up direct connection', directLocal, {small: true, icon: 'bolt'}),
        secondary('I understand', () => { ui.noteDismissed = 'Loopback not connected'; render(); }, {small: true})]);
   }
   if (d.reach === 'loopback') {
-    return note('link', 'warning', 'Turn on Loopback', WHY_LOOPBACK,
+    return note('link', 'warning', 'Turn on Loopback',
+      'You’re on Wi-Fi, but Loopback is off and there’s no direct-connection record. ' +
+      'Turn on Loopback to connect; import a direct-connection record and you won’t need Loopback after that.',
       [secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}),
        secondary('Set up direct connection', directLocal, {small: true, icon: 'bolt'})]);
   }
@@ -3905,17 +3919,9 @@ function importPairing(file) {
     if (!notice) return toast(j.message);
     // Ann: not this iPhone's file gets its own popup, and only these
     // buttons -- no Pair again, which makes no Lockdown record.
-    if (notice.kind === 'mismatch') {
-      localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
-        body: h('p', {class: 'msg'}, 'It wasn’t imported, and the pairing before it is unchanged.'),
-        actions: [importPairingButton({primary: true, label: 'Choose again'}), closing('Cancel', closeLocal)]})});
-    } else {
-      localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
-        body: h('p', {class: 'msg'}, notice.rolled_back ? 'The pairing before it has been put back.'
-          : 'This pairing file was made for another iPhone, or this one was erased or its computers’ trust reset since. Import a pairing file made for this iPhone.'),
-        actions: [primary('Import this iPhone’s pairing file', () => { closeLocal(); go('tools/pairing'); }, {icon: 'file'}),
-                  closing('I understand', closeLocal)]})});
-    }
+    localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
+      body: h('p', {class: 'msg'}, 'This file is for another iPhone, or this iPhone’s computer trust was reset. Choose this iPhone’s pairing file again.'),
+      actions: [importPairingButton({primary: true, label: 'Choose again'}), closing('Cancel', closeLocal)]})});
   });
 }
 
@@ -3930,12 +3936,13 @@ const PAIRING_FILE = 'On a computer, open iLoader, choose Manage Pairing File, t
  *  after the name, the whole row tappable in every state. */
 function recordRows(d) {
   const records = d.records || {};
-  const row = (name, present, verdict, yes, no, onclick) => {
+  const row = (name, present, verdict, yes, no, pending, onclick, quiet) => {
     const text = !present ? no
       : verdict === 'verified' ? yes
       : verdict === 'refused' ? "Not this iPhone's record"
-      : 'Record still to verify';
-    const tone = !present || verdict === 'refused' ? 'off' : verdict === 'verified' ? 'on' : 'wait';
+      : pending;
+    const tone = !present || verdict === 'refused' ? 'off'
+      : verdict === 'verified' ? 'on' : quiet ? 'quiet' : 'wait';
     return h('button', {class: 'row record-row' + (present ? '' : ' record-missing'),
                         type: 'button', 'data-k': name, onclick},
       h('span', {class: 'k'}, name, icon('help', 'record-help')),
@@ -3943,9 +3950,16 @@ function recordRows(d) {
         h('span', {class: 'record-mark ' + tone}, recordMark(present, verdict))));
   };
   return [row('Lockdown record', records.lockdown, verdictOf(d, 'lockdown'),
-              'Direct connection available', 'Direct connection not supported', directLocal),
+              'Direct connection available', 'Direct connection not supported',
+              'Record still to verify', directLocal),
+          // Ann: RemotePairing pending says what to do -- turn on
+          // Loopback to verify; Lockdown's pending stays as it was.
+          // With Lockdown verified, RemotePairing pending is no
+          // warning: grey badge, it verifies when Loopback is used.
           row('RemotePairing record', records.remote, verdictOf(d, 'remote'),
-              'Loopback available', 'No VPN connection', loopbackLocal)];
+              'Loopback available', 'No VPN connection',
+              'Turn on Loopback to verify', loopbackLocal,
+              verdictOf(d, 'lockdown') === 'verified')];
 }
 /** Ann: 解除配对只在配对页，占原重新配对按钮的位置；解除后这里
  *  显示配对这台 iPhone 和导入配对文件，不再单独给重新配对。 */
@@ -5326,7 +5340,7 @@ function notifyCard() {
   const summary = permission === 'denied' ? h('span', {class: 'negative'}, 'System off')
     : on ? h('span', {class: 'positive'}, 'Reminders on') : 'Reminders off';
   const head = entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,
-    () => { ui.notifyOpen = !ui.notifyOpen; render(); }, true);
+    () => { ui.notifyOpen = !ui.notifyOpen; render(); });
   if (!ui.notifyOpen) return card(head);
   const pick = lead => {
     const picked = leads.includes(lead) ? leads.filter(x => x !== lead) : [...leads, lead];
@@ -5352,13 +5366,11 @@ function notifyCard() {
          'data-k': lead + ' hours', 'aria-pressed': String(leads.includes(lead)),
          onclick: () => pick(lead)},
         mix('%@ hours', raw(String(lead)))))),
-    meta('24 and 12 hours are silent. 6 and 1 hour ring.'),
     h('div', {class: 'notify-line divided'}, icon('clock'),
-      h('div', {class: 'grow text'},
-        h('div', null, 'Next reminder'),
-        h('div', {class: 'meta'}, next
-          ? [raw(when), ' · ', mix('%@ apps', raw(String(next.count)))]
-          : 'No reminder yet'))),
+      h('div', {class: 'notify-next-label'}, 'Next reminder'),
+      h('span', {class: 'meta notify-next-value'}, next
+        ? [raw(when), ' · ', mix('%@ apps', raw(String(next.count)))]
+        : 'No reminder yet')),
     h('div', {class: 'notify-line divided'},
       h('div', {class: 'grow text'}, h('div', null, 'System notifications')),
       permission === 'denied'
@@ -6352,7 +6364,7 @@ function connectionPopup(q) {
 
 /** Loopback's steps (SideInstaller's LoopbackSetup). `waiting`: what siboot waits for, when it's siboot's question;
  *  `after`: shown once this iPhone wasn't reached with no VPN. */
-function loopbackBody(waiting, after) {
+function loopbackBody(waiting, after, explain) {
   const L = S.loopback, direct = S.device.direct;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
@@ -6361,6 +6373,9 @@ function loopbackBody(waiting, after) {
     h('p', {class: 'msg'}, (direct ? 'It goes through Loopback, a VPN you turn on in the free WireGuard app.'
                                    : 'Loopback is a VPN you turn on in the free WireGuard app.') +
                            ' It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'),
+    // Ann: opened from the RemotePairing record row, say what that
+    // record is; the waiting and backup variants stay as they were.
+    explain && h('p', {class: 'msg'}, 'A RemotePairing record is the credential left from pairing this iPhone with itself or importing a pairing file. With it, turn on Loopback to connect; without a direct-connection record, this is the one siboot V relies on. A pairing file exported with iLoader on a computer holds both records.'),
     steps(['Get WireGuard from the App Store.',
            'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
            APP() + ' › siboot.',
@@ -6383,7 +6398,7 @@ function loopbackLocal() {
     if (j.ok && !j.on) toast(j.message, true);
   };
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    build: () => popup({icon: 'link', title: S.device.direct ? 'Backup connection' : 'Turn on Loopback', body: loopbackBody(null),
+    build: () => popup({icon: 'link', title: S.device.direct ? 'Backup connection' : 'Turn on Loopback', body: loopbackBody(null, false, true),
       actions: [primary('Check again', check, {icon: 'refresh'}), closing('Close', closeLocal)]})});
 }
 

@@ -36,8 +36,9 @@ class Plan(unittest.TestCase):
         self.assertEqual([(i["count"], i["lead"]) for i in items],
                          [(2, 24), (2, 6), (1, 24), (1, 6)])
         self.assertEqual(items[0]["names"], ["LiveContainer", "SideStore"])
-        self.assertFalse(items[0]["sound"])
-        self.assertTrue(items[1]["sound"])
+        # Every reminder rings (Ann): the plan carries no silent flag,
+        # and _queue always sets the default sound.
+        self.assertTrue(all("sound" not in i for i in items))
 
     def test_at_most_four_batches(self):
         entries = [(at(4 + n, 12), "App %d" % n) for n in range(6)]
@@ -54,7 +55,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(items[0]["at"], at(2, 8))
         # Too close to expiry for the morning: the evening before, 23:00.
         self.assertEqual(notify._night(at(2, 23, 30), at(3, 10)), at(2, 23))
-        # 6 and 1 hour ring as picked, night or not.
+        # 6 and 1 hour stay as picked, night or not.
         items = notify.plan([(at(2, 5), "LiveContainer")], [6], now=NOW)
         self.assertEqual(items[0]["at"], at(1, 23))
 
@@ -83,20 +84,22 @@ class Words(unittest.TestCase):
 
     def test_names_by_count(self):
         self.assertEqual(notify.body(self.item(["LiveContainer"], 1)),
-                         "LiveContainer 明天到期，打开 siboot V 续签。")
+                         "LiveContainer 24小时后到期，打开 siboot V 续签。")
         self.assertEqual(notify.body(self.item(["LiveContainer", "SideStore"], 2)),
-                         "LiveContainer、SideStore 明天到期，打开 siboot V 续签。")
+                         "LiveContainer、SideStore 24小时后到期，打开 siboot V 续签。")
         self.assertEqual(
             notify.body(self.item(["LiveContainer", "SideStore"], 5)),
-            "LiveContainer、SideStore 等 5 个应用明天到期，打开 siboot V 续签。")
+            "LiveContainer、SideStore 等 5 个应用24小时后到期，打开 siboot V 续签。")
         # Three in a batch still write two names at most.
         items = notify.plan([(at(4, 12), "LiveContainer"),
                              (at(4, 13), "SideStore"),
                              (at(4, 14), "Madeira")], [24], now=NOW)
         self.assertEqual(items[0]["names"], ["LiveContainer", "SideStore"])
-        self.assertIn("等 3 个应用明天到期", notify.body(items[0]))
-        self.assertEqual(notify.body(self.item(["LiveContainer"], 1, lead=6)),
-                         "LiveContainer 6 小时后到期，打开 siboot V 续签。")
+        self.assertIn("等 3 个应用24小时后到期", notify.body(items[0]))
+        for lead in (12, 6, 1):
+            self.assertEqual(
+                notify.body(self.item(["LiveContainer", "SideStore"], 2, lead=lead)),
+                "LiveContainer、SideStore %d小时后到期，打开 siboot V 续签。" % lead)
 
     def test_names_together_stay_within_the_banner(self):
         # Two long names together pass ~30 half-width units once each is
@@ -108,7 +111,7 @@ class Words(unittest.TestCase):
         self.assertLessEqual(notify._width("、".join(items[0]["names"])), 30)
         self.assertEqual(len(items[0]["names"]), 2)
         state.save_settings({"language": "zh-Hans"})
-        self.assertIn("等 3 个应用明天到期", notify.body(items[0]))
+        self.assertIn("等 3 个应用24小时后到期", notify.body(items[0]))
         # Chinese counts double.
         self.assertEqual(notify._width("应用快到期"), 10)
 
