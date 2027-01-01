@@ -400,8 +400,13 @@ class Serving(Case):
         self.patch(state, "spoken_language", lambda: "zh-Hans")
         code, said, _ = self.start(View())
         self.assertEqual(code, 0)
-        self.assertIn("原作 FrizzleM · siboot V 由 vaeann 维护", said)
-        self.assertIn("siboot V 在这个窗口里运行。", said)
+        # Ann, 2027-01-02: the running line, then the credit on its own line.
+        lines = said.splitlines()
+        running = [line for line in lines if "siboot V 运行中，请稍候！" in line]
+        credit = [line for line in lines if "原作 FrizzleM · vaeann 维护" in line]
+        self.assertEqual((len(running), len(credit)), (1, 1))
+        self.assertNotIn("原作", running[0])
+        self.assertEqual(lines.index(credit[0]), lines.index(running[0]) + 1)
         self.assertTrue(said.endswith("siboot V 已关闭。输入 sibootv 重新打开。\n"))
         # The restart line too: its styled tick kept say() from looking the
         # line up, and it stayed English (Ann's iPhone, 2026-12-30).

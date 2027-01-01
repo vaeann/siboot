@@ -1753,7 +1753,7 @@
   "siboot V restarting.": "siboot V 正在重启。",
   "siboot V runs from %@, not from its install: run the install line instead.": "siboot V 是从 %@ 运行的，不是从安装位置运行的：改跑安装命令。",
   "siboot V runs here: quit closes it, log prints its log, refresh refreshes your apps. help lists the rest.": "siboot V 在这里运行：quit 关闭，log 看日志，refresh 续签应用，help 看其余命令。",
-  "siboot V runs in this window.": "siboot V 运行中",
+  "siboot V runs in this window.": "siboot V 运行中，请稍候！",
   "siboot V shows how)": "siboot V 会告诉你怎么做）",
   "siboot V starts pairing)": "siboot V 会让它出现）",
   "siboot V stopped answering.": "siboot V 没反应了。",

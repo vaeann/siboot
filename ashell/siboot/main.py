@@ -988,8 +988,8 @@ def open_page(bridge, running, restarted, moved, page=""):
     elif not bridge.present(url, ashell.context()) and (moved or not restarted):
         show_page(url)
     if not restarted:
-        say(style(GREEN, "▶") + " " + style(BOLD, "siboot V runs in this window.")
-            + "  " + style(DIM, "By FrizzleM · siboot V maintained by vaeann"), as_is=True)
+        say(style(GREEN, "▶") + " " + style(BOLD, "siboot V runs in this window."), as_is=True)
+        say(style(DIM, "By FrizzleM · siboot V maintained by vaeann"), as_is=True)
         if not bridge.shown():
             lines("Type quit to close it, log for its log, refresh to refresh your apps, help for the rest.", DIM)
 
