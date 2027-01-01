@@ -717,8 +717,11 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
              justify-content: center; gap: 12px; padding: 12px; border-radius: var(--r-card); background: var(--card);
              border: 1px solid var(--hairline); font-size: 17px; font-weight: 500; text-align: center; }
 .tool-tile img { width: 64px; height: 64px; border-radius: 16px; border: 1px solid var(--hairline); }
-.count { position: absolute; top: 12px; right: 12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
-         background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+/* Ann: a true circle, never a pill -- fixed width and height, no side
+   padding for a second digit to stretch it into an ellipse. */
+.count { position: absolute; top: 12px; right: 12px; width: 24px; height: 24px; padding: 0; border-radius: 50%;
+         background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; line-height: 1;
+         display: grid; place-items: center; }
 
 /* Tools fits one screen: the grid takes what height is left and the tiles size to it.
    If a card above leaves too little, the page scrolls rather than squashing them. */
@@ -735,7 +738,7 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 /* Short screens: icon beside the name. */
 @media (max-height: 500px) {
   .grid > .tool-tile { flex-direction: row; justify-content: flex-start; gap: 6px; text-align: left; }
-  .tool-tile .count { top: 4px; right: 4px; min-width: 20px; height: 20px; }
+  .tool-tile .count { top: 4px; right: 4px; width: 20px; height: 20px; }
 }
 /* Wide (landscape, iPad split): four across, two down. */
 @media (min-aspect-ratio: 6/5) {
@@ -813,9 +816,12 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
           padding-bottom: env(safe-area-inset-bottom); background: var(--bar);
           -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
           border-top: 1px solid var(--hairline); }
-#tabbar button { flex: 1; max-width: 200px; height: var(--tabbar); background: none; border: 0; display: flex;
+#tabbar button { position: relative; flex: 1; max-width: 200px; height: var(--tabbar); background: none; border: 0; display: flex;
                  flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
                  font-size: 10px; font-weight: 500; transition: color .3s; }
+/* Ann: the source updates badge also sits on the bottom Tools button, at
+   its icon's top right -- same count as the Sources tile, smaller circle. */
+#tabbar button .count { top: 1px; right: auto; left: calc(50% + 5px); width: 18px; height: 18px; font-size: 11px; letter-spacing: -.5px; }
 #tabbar button .icon { width: 25px; height: 25px; transition: transform .35s var(--ease); }
 #tabbar button.on { color: var(--accent); }
 #tabbar button:active .icon { transform: scale(.88); }
@@ -985,6 +991,11 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
 .news summary::-webkit-details-marker { display: none; }
 .news .desc { margin: 6px 0 0; font-size: 14px; }
 .tag { font-size: 12px; font-weight: 500; padding: 3px 8px; border: 1px solid var(--hairline); border-radius: 99px; flex: none; }
+.tag.warning { color: var(--warning); background: rgb(var(--warning-rgb) / .14); border-color: transparent; }
+.tag.positive { color: var(--positive); background: rgb(var(--positive-rgb) / .14); border-color: transparent; }
+/* Ann: a source app row long-presses to Add to Install, so the hold
+   must not select its text or bring up the system callout. */
+.source-app { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
              background: var(--raised); }
@@ -2057,10 +2068,10 @@ function neverHotspotTip() {
               closing('Cancel', closeLocal)]})});
 }
 /** The hotspot card's button: the same Control Hotspot shortcut the
- *  automatic switch runs, by hand, waiting for the bridge address
- *  as the automatic path does. No address means the shortcut
- *  isn't there (or didn't bring the hotspot up): say so, with the same
- *  download link Settings gives for it. */
+ *  automatic switch runs, by hand. The backend checks for the bridge
+ *  address six times over three seconds (Ann); no address means the
+ *  shortcut isn't there (or didn't bring the hotspot up): say so,
+ *  with the same download link Settings gives for it. */
 const HOTSPOT_MISSING = ['No “Control Hotspot” shortcut',
   'Turning Personal Hotspot on needs this shortcut, and it isn\'t added yet.',
   ['Tap “Add shortcut” to open the link.', 'Tap “Get Shortcut” to add it.',
@@ -2069,8 +2080,8 @@ async function turnOnHotspot() {
   if (ui.hotspotTurning) return;
   ui.hotspotTurning = true; render();
   try {
-    // The backend runs the shortcut and waits for the hotspot bridge
-    // address, as turning it on automatically does: openurl's report
+    // The backend runs the shortcut and checks for the hotspot
+    // bridge address six times over three seconds: openurl's report
     // alone cried missing on device while the hotspot was on.
     const j = await act('hotspot_on', null, true);
     if (!j.ok) localPopup({build: () => popup({icon: 'link', tone: 'warning', title: HOTSPOT_MISSING[0],
@@ -2857,6 +2868,16 @@ function drawTabbar() {
     const on = b.getAttribute('data-tab') === tab;
     b.classList.toggle('on', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    if (b.getAttribute('data-tab') === 'tools') {
+      // The bar is built once, so the badge is kept in step here: the
+      // same source-update count the Sources tile shows, or none.
+      let badge = b.querySelector('.count');
+      if (S.updates.length > 0) {
+        if (!badge) { badge = h('span', {class: 'count'}); b.append(badge); }
+        badge.textContent = S.updates.length;
+        badge.setAttribute('aria-label', S.updates.length + ' updates');
+      } else if (badge) badge.remove();
+    }
   }
 }
 
@@ -2894,15 +2915,20 @@ const buildIcon = b => b.icon || appArt(b.key);
 const buildName = b => b.builtin
   ? b.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(b.key) ? '(v)' : '')
   : raw(b.name);
+/* Ann: where an install package comes from, said one way everywhere --
+   a GitHub repository is Repository, a fixed IPA address Direct link. */
+const sourceBadge = b => b.key !== 'custom' && (b.kind === 'repo' || b.kind === 'link') &&
+  h('span', {class: 'badge'}, b.kind === 'repo' ? 'Repository' : 'Direct link');
+const updateTag = b => b.update && h('span', {class: 'tag warning'}, 'Update');
 function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
       h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(now)),
-      !now.builtin && h('span', {class: 'badge'}, 'Custom'), icon('updown', 'muted')),
+      sourceBadge(now), updateTag(now), icon('updown', 'muted')),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
-      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', null, buildName(x)),
-      !x.builtin && h('span', {class: 'badge'}, 'Custom'), x.key === now.key && icon('check', 'tick'))),
+      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(x)),
+      sourceBadge(x), updateTag(x), x.key === now.key && icon('check', 'tick'))),
       edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
         onclick: () => { at[open] = false; ui.pkgEditing = false; go('install/packages'); }},
         icon('sliders', 'accent'), h('span', null, 'Edit install packages')))];
@@ -3061,9 +3087,9 @@ function packagesBody() {
     const kids = [h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
       h('div', {class: 'grow text'},
         h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
-          /* Editing brings out the minus and handle; the Custom badge
-             goes away then, or it squeezes the name (Ann). */
-          !b.builtin && !ui.pkgEditing && h('span', {class: 'badge'}, 'Custom')))];
+          /* Editing brings out the minus and handle; the source and
+             update badges go away then, or they squeeze the name. */
+          !ui.pkgEditing && sourceBadge(b), !ui.pkgEditing && updateTag(b)))];
     if (ui.pkgEditing)
       return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
                        onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
@@ -3137,7 +3163,8 @@ function packagesBody() {
       h('div', {class: 'rows'}, S.hidden_builds.map(b =>
         h('div', {class: 'row pkg', 'data-k': b.key},
           h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-          h('div', {class: 'grow text'}, h('div', {class: 'ellipsis'}, buildName(b))),
+          h('div', {class: 'grow text'}, h('div', {class: 'packname'},
+            h('span', {class: 'ellipsis'}, buildName(b)), sourceBadge(b))),
           secondary('Restore', () => act('package_restore', {build: b.key}),
                     {small: true, disabled: off, cls: 'text'}))))),
   ];
@@ -3156,7 +3183,10 @@ function appCard() {
   const running = S.run.running;
   const b = buildOf(S.choice.build);
   const kids = [sectionTitle('install', 'Install'),
-                appPicker(S.builds, b, ui, 'picker', key => choose(key, S.choice.channel), running, true)];
+                appPicker(S.builds, b, ui, 'picker', key => {
+                  const picked = buildOf(key);
+                  choose(key, picked.channels.includes('stable') ? 'stable' : picked.channels[0]);
+                }, running, true)];
   if (b.key === 'custom') kids.push(importControl());
   else if (!busy() && (S.customizable || []).includes(b.key)) kids.push(packageRow(b), cancelSelection());
   if (taskFor('install')) kids.push(taskBox('install'));
@@ -3187,7 +3217,7 @@ const customizeBtn = (key, name) => h('button', {class: 'customize-btn' + (S.cus
     go('install/customize');
   }}, h('span', {class: 'disc'}, icon('sliders')));
 
-/** 取消已选包：包卡没了、下拉变回自定义 .ipa、选包入口回来。只取消选择，不删已下载文件。 */
+/** 取消已选包：包卡没了、下拉变回 IPA文件安装、选包入口回来。只取消选择，不删已下载文件。 */
 function cancelSelection() {
   return secondary('Cancel selection', () => {
     dismissRun();
@@ -3464,8 +3494,9 @@ function advanced() {
   const pickedVersion = S.choice.version;
   const latest = S.latest && S.latest.key === key ? S.latest.version : undefined;
   if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
-  const shown = pickedVersion ? pickedVersion.version : (b.version || latest);
-  const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';
+  const shown = pickedVersion ? pickedVersion.version
+    : (b.version || ((b.latest || {})[S.choice.channel] || {}).version || latest);
+  const label = S.choice.channel === 'nightly' ? 'Nightly build' : 'Release';
   const said = shown ? (shown === 'nightly' ? label : raw(tr(label) + ' ' + shown))
     : !pickedVersion && latest === undefined ? 'Loading versions' : '';
   const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
@@ -3473,7 +3504,7 @@ function advanced() {
     if (ui.advanced) loadVersions();
     render();
   }}, sectionTitle('sliders', 'Version choice'),
-      said && h('span', {class: 'meta said version'}, said),
+      said && h('span', {class: 'meta said version'}, said), updateTag(b),
       icon('chevron', 'chev muted' + (open ? ' open' : '')));
   if (!open) return card(head);
   const v = S.versions && S.versions.key === key ? S.versions : null;
@@ -3494,7 +3525,24 @@ function advanced() {
   else body = [h('div', {class: 'rows'}, row('latest', 'Latest', '', !picked, () => pick(null, null)),
     v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
     v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
-  return card(head, channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running), body);
+  /* Ann: stable and nightly each on its own row, with its version and
+     date, and Update on whichever is newer than the installed copy.
+     Picking an app lands on the stable row; nightly is one tap. */
+  const channelRow = ch => {
+    const rel = (b.latest || {})[ch] || {};
+    const version = rel.version || (ch === S.choice.channel ? shown : '') || '';
+    const name = ch === 'nightly' ? 'Nightly build' : 'Release';
+    return h('button', {class: 'row choice' + (S.choice.channel === ch && !picked ? ' on' : ''),
+      type: 'button', 'data-k': 'channel-' + ch, disabled: S.run.running,
+      onclick: () => choose(b.key, ch)},
+      h('div', {class: 'grow text'},
+        h('div', {class: 'strong'}, version && version !== 'nightly'
+          ? raw(tr(name) + ' ' + version) : name),
+        rel.date && h('div', {class: 'meta'}, fmtDay(rel.date))),
+      (b.update_channels || []).includes(ch) && h('span', {class: 'tag warning'}, 'Update'),
+      S.choice.channel === ch && !picked && icon('check', 'accent'));
+  };
+  return card(head, h('div', {class: 'rows'}, b.channels.map(channelRow)), body);
 }
 
 /** Asks for the newest version on the picked channel, once each time the pick changes. */
@@ -4211,6 +4259,65 @@ function entitlementsBody() {
   ];
 }
 
+/** The GitHub repository a source app's download links came from, or "". */
+function repoOfSourceApp(a) {
+  if (a.repo) return a.repo;
+  for (const v of a.versions || []) {
+    const m = /^https:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/releases\/(?:download|tag)\//i
+      .exec(v.url || '');
+    if (m) return m[1] + '/' + m[2];
+  }
+  return '';
+}
+/** The install-list entry a source app already is, by bundle ID or repository. */
+function installEntryOf(a) {
+  if (a.install_key) {
+    const known = [...S.builds, ...(S.hidden_builds || [])].find(b => b.key === a.install_key);
+    if (known) return known;
+  }
+  const repo = repoOfSourceApp(a).toLowerCase();
+  return [...S.builds, ...(S.hidden_builds || [])].find(b =>
+    (a.bundle_id && b.bundle_id === a.bundle_id) || (repo && (b.repo || '').toLowerCase() === repo));
+}
+async function addSourceToInstall(a) {
+  const j = await act('source_add_install', {key: a.key});
+  if (j && j.ok) toast(j.message);
+  render();
+}
+/** Long-pressing a source app offers Add to Install (Ann); a plain tap
+ *  still opens it, and moving first is a scroll, not a hold. */
+function sourceHold(a, open) {
+  let timer = null, held = false, x = 0, y = 0;
+  const done = () => {
+    clearTimeout(timer); timer = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', done);
+    window.removeEventListener('pointercancel', done);
+  };
+  const move = e => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) done(); };
+  const offer = () => {
+    done();
+    held = true;
+    const entry = installEntryOf(a), repo = repoOfSourceApp(a);
+    if (entry && !entry.hidden) return toast(tr('%@ is already on Install.').replace('%@', a.name));
+    if (!repo && !entry) return toast("This app's source doesn't say its GitHub repository, so it can't be added as a repository.", true);
+    localPopup({title: mix('Add %@ to Install?', raw(a.name)), ok: 'Add to Install',
+      message: repo || entry.repo, onok: () => addSourceToInstall(a)});
+  };
+  return {
+    onclick: () => { if (held) { held = false; return; } open(); },
+    oncontextmenu: e => { e.preventDefault(); if (!held) offer(); },
+    onpointerdown: e => {
+      if (e.button) return;
+      held = false; x = e.clientX; y = e.clientY;
+      timer = setTimeout(offer, 500);
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', done);
+      window.addEventListener('pointercancel', done);
+    },
+  };
+}
+
 function sourcesBody() {
   const addSource = () => {
     const url = ui.sourceUrl.trim();
@@ -4219,8 +4326,8 @@ function sourcesBody() {
   };
   const appRow = a => {
     const update = S.updates.find(u => u.key === a.key);
-    return h('button', {class: 'row choice', type: 'button', 'data-k': a.key,
-      onclick: () => go('tools/sources/' + encodeURIComponent(a.key))},
+    return h('button', Object.assign({class: 'row choice source-app', type: 'button', 'data-k': a.key},
+      sourceHold(a, () => go('tools/sources/' + encodeURIComponent(a.key)))),
       remoteIcon(a.icon), h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
         h('div', {class: 'meta ellipsis'}, raw(a.subtitle || a.developer || (a.versions[0] ? a.versions[0].source : '')))),
       update ? h('span', {class: 'tag warning'}, 'Update')
@@ -4319,6 +4426,17 @@ function sourceAppBody(key) {
     have !== undefined && card(h('div', {class: 'dotline'}, h('span', {class: 'dot positive'}),
       'Installed' + (have ? ': ' + have : ''))),
     (a.description || a.subtitle) && card(h('p', {class: 'desc'}, raw(a.description || a.subtitle))),
+    (() => {
+      const entry = installEntryOf(a), repo = repoOfSourceApp(a);
+      const on = entry && !entry.hidden;
+      return card(h('button', {class: 'row choice', type: 'button', 'data-k': 'add-to-install',
+        disabled: busy() || on || (!repo && !entry),
+        onclick: () => addSourceToInstall(a)},
+        icon(on ? 'check' : 'plus', on ? 'muted' : 'accent'),
+        h('span', {class: 'grow strong'}, on ? 'On Install' : 'Add to Install'),
+        (repo || (entry && entry.repo)) && h('span', {class: 'meta ellipsis', style: 'max-width:42%'}, repo || entry.repo)),
+        !repo && !entry && meta("This app's source doesn't say its GitHub repository, so it can't be added as a repository."));
+    })(),
     shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
     card(sectionTitle('install', a.versions.length > 1 ? 'Newest versions' : 'Newest version'),
       a.versions.length ? h('div', {class: 'rows'}, a.versions.map(version(true))) : meta('No versions listed.')),

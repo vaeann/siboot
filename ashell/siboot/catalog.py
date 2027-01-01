@@ -129,6 +129,7 @@ def _clean_custom(item):
     if not channels:
         channels = [STABLE]
     version = item.get("version")
+    bundle_id = item.get("bundle_id")
     return {"key": key, "name": name.strip()[:40], "kind": kind,
             "repo": repo if kind == "repo" else "", "url": url if kind == "link" else "",
             "asset": asset if isinstance(asset, str) else "",
@@ -136,6 +137,10 @@ def _clean_custom(item):
             # A link package's version, read out of its IPA (app.py);
             # a repository's comes from its release tag instead.
             "version": version.strip()[:40] if kind == "link" and isinstance(version, str) else "",
+            # Which app it is, when a source said or an install read it:
+            # how its update prompt finds the copy on the iPhone (Ann).
+            "bundle_id": bundle_id.strip()[:160] if isinstance(bundle_id, str)
+            and re.fullmatch(r"[\w.-]+", bundle_id.strip()) else "",
             "channels": channels}
 
 
@@ -202,8 +207,9 @@ def packages(madeira_stable_released=False):
             out.append({"key": key, "name": NAMES[key], "short": SHORT[key],
                         "channels": _builtin_channels(key, madeira_stable_released),
                         "builtin": True, "hidden": key in saved["hidden"],
-                        "kind": "builtin", "repo": REPOS.get(key, ""), "url": "",
-                        "version": ""})
+                        "kind": "repo" if key in REPOS else "link" if key == ALTSTORE else "builtin",
+                        "repo": REPOS.get(key, ""), "url": ALTSTORE_SOURCE if key == ALTSTORE else "",
+                        "bundle_id": BUNDLE_IDS.get(key, ""), "version": ""})
     return out
 
 
@@ -283,6 +289,19 @@ def set_package_version(key, version):
     for e in saved["custom"]:
         if e["key"] == key and e["kind"] == "link" and e.get("version") != version:
             e["version"] = version.strip()[:40]
+            _write_packages(saved)
+            return
+
+
+def set_package_bundle_id(key, bundle_id):
+    """Remember which app a package of the user's is, once an install
+    read it, so its update prompt can find the installed copy."""
+    if not bundle_id or not re.fullmatch(r"[\w.-]+", bundle_id):
+        return
+    saved = _saved_packages()
+    for e in saved["custom"]:
+        if e["key"] == key and e.get("bundle_id") != bundle_id:
+            e["bundle_id"] = bundle_id[:160]
             _write_packages(saved)
             return
 
@@ -385,6 +404,77 @@ def _nightly_release(releases):
         next((r for r in releases if r.get("prerelease") and _ipa_assets(r)), None)
 
 
+def _release_version(release, asset, channel):
+    """What a release is called on the Install tab: its tag, or for a
+    nightly tag the version its name or asset carries, else "" (the
+    date still shows)."""
+    tag = str(release.get("tag_name") or "").strip()
+    if channel == STABLE and tag:
+        return tag.lstrip("v")
+    if tag and tag != "nightly" and version_numbers(tag):
+        return tag.lstrip("v")
+    for text in (str(release.get("name") or ""), str(asset.get("name") or "")):
+        m = re.search(r"(?<![\w.])v?(\d+(?:\.\d+){1,4})(?![\w.])", text)
+        if m:
+            return m[1]
+    return ""
+
+
+def package_releases(build, ios="27.0"):
+    """The newest stable and nightly of an install package, for its
+    update prompt (Ann): {channel: {version, date}}. A repository is
+    asked once for both; a direct link has no newer version to name,
+    so it returns {}. Raises CatalogError when it can't be read."""
+    p = package(build)
+    if p is None or build == CUSTOM or p["kind"] == "link" and build != ALTSTORE:
+        return {}
+    if build == ALTSTORE:
+        found = altstore_versions(ios)
+        return {STABLE: {"version": found[0].version, "date": found[0].date}} if found else {}
+    if build == MADEIRA:
+        out = {}
+        for channel in channels(build, True):
+            try:
+                r = latest(build, channel, ios)
+            except CatalogError:
+                if channel == STABLE:
+                    continue
+                raise
+            out[channel] = {"version": r.version, "date": r.date}
+        return out
+    if BETA and build == SIDEINSTALLER:
+        r = beta_release()
+        return {STABLE: {"version": r.version, "date": r.date}}
+    repo = p.get("repo") or ""
+    if not repo:
+        return {}
+    releases = _repo_releases(repo)
+    out = {}
+    for channel, release in ((STABLE, _stable_release(releases)),
+                             (NIGHTLY, _nightly_release(releases))):
+        if release is None:
+            continue
+        exact = (p.get("nightly_asset") if channel == NIGHTLY else p.get("asset")) or \
+            ASSETS.get(build, "")
+        asset = _pick_asset(release, p["name"], repo, exact)
+        if asset is None:
+            continue
+        date = str(release.get("published_at") or asset.get("updated_at") or "")[:10]
+        out[channel] = {"version": _release_version(release, asset, channel), "date": date}
+    return out
+
+
+def newer_version(offered, have):
+    """Whether version `offered` is newer than `have`, numbers padded
+    to the same length (3.8.16.460 over 3.8.16.459)."""
+    a, b = version_numbers(offered or ""), version_numbers(have or "")
+    if not a or not b:
+        return False
+    a += [0] * (len(b) - len(a))
+    b += [0] * (len(a) - len(b))
+    return a > b
+
+
 def check_package(name, kind, address):
     """A package as it would be added, checked against where it comes
     from: a repository's stable and nightly releases and the IPA in
@@ -427,7 +517,7 @@ def check_package(name, kind, address):
             assets[channel] = asset["name"]
         return {"name": name, "kind": kind, "repo": repo, "url": "",
                 "asset": assets.get(STABLE, ""), "nightly_asset": assets.get(NIGHTLY, ""),
-                "version": "", "channels": found}
+                "version": "", "bundle_id": "", "channels": found}
     if not address.startswith(("https://", "http://")):
         raise CatalogError("Paste the IPA's full https:// link.")
     filename = urllib.parse.unquote(urllib.parse.urlsplit(address).path.rsplit("/", 1)[-1])
@@ -446,13 +536,15 @@ def check_package(name, kind, address):
     if "text/html" in kind_of and not filename.lower().endswith(".ipa"):
         raise CatalogError("That link isn't an IPA.")
     return {"name": name, "kind": kind, "repo": "", "url": address, "asset": "", "nightly_asset": "",
-            "version": "", "channels": [STABLE]}
+            "version": "", "bundle_id": "", "channels": [STABLE]}
 
 
-def add_package(name, kind, address):
+def add_package(name, kind, address, bundle_id=""):
     """Checks and adds a package of the user's, before Custom .ipa in
     the list; the entry added."""
     entry = check_package(name, kind, address)
+    if bundle_id and re.fullmatch(r"[\w.-]+", bundle_id):
+        entry["bundle_id"] = bundle_id[:160]
     saved = _saved_packages()
     taken = {p["name"].lower() for p in packages()}
     if entry["name"].lower() in taken:
@@ -466,6 +558,50 @@ def add_package(name, kind, address):
     saved["order"] = [k for k in saved["order"] if k != CUSTOM] + [entry["key"], CUSTOM]
     _write_packages(saved)
     return package(entry["key"])
+
+
+def repo_from_url(url):
+    """The GitHub repository a source's download link came from, or "".
+    Only a release link says it: a plain GitHub page in a version's
+    download address is not a package source."""
+    if not isinstance(url, str):
+        return ""
+    try:
+        parts = [urllib.parse.unquote(p) for p in urllib.parse.urlsplit(url).path.split("/") if p]
+        host = urllib.parse.urlsplit(url).netloc.lower()
+    except ValueError:
+        return ""
+    if host not in ("github.com", "www.github.com") or len(parts) < 5:
+        return ""
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    if parts[2] != "releases" or parts[3] not in ("download", "tag"):
+        return ""
+    return "%s/%s" % (owner, repo) if re.fullmatch(r"[\w.-]+/[\w.-]+", "%s/%s" % (owner, repo)) else ""
+
+
+def add_from_source(name, bundle_id, urls):
+    """A source app onto the Install list as its GitHub repository
+    (Ann): added at once, stable and nightly found there as any
+    repository package. (entry, added) -- an app already there, by
+    bundle ID or repository, is returned as it stands, a hidden
+    built-in restored. None when no version link names a repository."""
+    repo = next((r for r in (repo_from_url(u) for u in urls or []) if r), "")
+    for p in packages():
+        if bundle_id and p.get("bundle_id") == bundle_id or repo and p.get("repo", "").lower() == repo.lower():
+            if p["hidden"]:
+                restore_package(p["key"])
+                p = package(p["key"])
+            if not p["builtin"] and bundle_id and not p.get("bundle_id"):
+                set_package_bundle_id(p["key"], bundle_id)
+                p = package(p["key"])
+            return p, False
+    if not repo:
+        return None
+    wanted = (name or repo.split("/")[-1]).strip()[:40]
+    taken = {p["name"].lower() for p in packages()}
+    if wanted.lower() in taken:
+        wanted = ("%s (%s)" % (wanted, repo.split("/")[0]))[:40]
+    return add_package(wanted, "repo", repo, bundle_id), True
 
 
 def _stem_of(name, key):
@@ -498,6 +634,7 @@ def edit_package(key, name, kind, address):
     source_changed = (old["kind"], old["repo"], old["url"]) != (entry["kind"], entry["repo"], entry["url"])
     if not source_changed:
         entry["version"] = old.get("version", "")
+        entry["bundle_id"] = old.get("bundle_id", "")
     kept = _kept_of(key)
     saved["custom"] = [entry if e["key"] == key else e for e in saved["custom"]]
     _write_packages(saved)

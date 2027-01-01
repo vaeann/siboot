@@ -13,6 +13,7 @@ import re
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
                autostart, loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
@@ -396,6 +397,42 @@ def sources_updates(listed, have, ignored=None):
     return out
 
 
+def package_updates(builds, releases, entries):
+    """Install-list update prompts (Ann): each package's newest stable
+    and nightly, and whether either is newer than the copy siboot
+    installed -- one prompt, whichever channel the new one is on.
+    `releases`: package key -> catalog.package_releases' answer."""
+    out = {}
+    for b in builds:
+        latest = releases.get(b["key"]) or {}
+        bundle_id = b.get("bundle_id") or ""
+        have = None
+        if bundle_id:
+            for e in entries:
+                if e.original_id != bundle_id and not sources.is_from(e.bundle_id, bundle_id):
+                    continue
+                # LiveContainer alone and with SideStore share a bundle
+                # ID: the installed one's prompt is its own row's.
+                if b["key"] in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) and \
+                        e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) and \
+                        e.build != b["key"]:
+                    continue
+                have = e
+                if e.build == b["key"]:
+                    break
+        update_channels = []
+        if have is not None:
+            for channel, rel in latest.items():
+                if catalog.newer_version(rel.get("version"), have.version) or \
+                        not rel.get("version") and rel.get("date") and have.installed_at and \
+                        rel["date"] > day(have.installed_at):
+                    update_channels.append(channel)
+        out[b["key"]] = {"latest": latest, "update": bool(update_channels),
+                         "update_channels": update_channels,
+                         "installed_version": have.version if have else ""}
+    return out
+
+
 def percent_encode(text):
     safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     return "".join(chr(b) if chr(b) in safe else "%%%02X" % b for b in text.encode())
@@ -433,6 +470,9 @@ class App:
         self.crashes = []           # crash logs read from the iPhone (report.crash)
         self.mobile = mobiledata.Mode(self, Cancelled)
         self._icon_fetching = set()     # user packages whose icon is being read a piece at a time
+        self._package_releases = {}     # install package -> newest stable/nightly (Ann's update prompt)
+        self._package_releases_at = 0.0
+        self._package_releases_running = False
         self.pending_notes = []     # notes waiting for the task slot (note)
         self.pending_error_popups = []  # error popups waiting to be read
         self.developer = devportal.Developer(self)
@@ -593,6 +633,49 @@ class App:
             return False, "Native notifications need a-Shell."
         return True, ""
 
+    def _refresh_package_releases(self, shown, force=False):
+        """The Install list's newest stable/nightly per repository
+        package, read in the background at most every half hour
+        (Ann's update prompt). A repository that doesn't answer keeps
+        what was read before; direct links have nothing to read."""
+        if not ashell.is_ashell() or self._package_releases_running:
+            return
+        if not force and time.time() - self._package_releases_at < 1800:
+            return
+        keys = [b["key"] for b in shown if b["key"] != catalog.CUSTOM and
+                (b.get("repo") or b["key"] == catalog.ALTSTORE)]
+        if not keys:
+            return
+        self._package_releases_running = True
+        ios = self.i["device"]["ios"] or "27.0"
+
+        def load():
+            found = {}
+            try:
+                def one(key):
+                    try:
+                        return key, catalog.package_releases(key, ios)
+                    except Exception as e:
+                        log("packages: no update check for %s (%s)" % (catalog.name_of(key), e))
+                        return key, None
+                # LiveContainer alone and combined are one repository
+                # and one pair of versions; read it once.
+                read_keys = [k for k in keys if k != catalog.LIVECONTAINER_ONLY
+                             or catalog.LIVECONTAINER not in keys]
+                with ThreadPoolExecutor(max(1, min(len(read_keys), 6))) as pool:
+                    for key, rel in pool.map(one, read_keys):
+                        if rel is not None:
+                            found[key] = rel
+                if catalog.LIVECONTAINER in found and catalog.LIVECONTAINER_ONLY in keys:
+                    found[catalog.LIVECONTAINER_ONLY] = found[catalog.LIVECONTAINER]
+            finally:
+                with self.lock:
+                    self._package_releases.update(found)
+                    self._package_releases_at = time.time()
+                    self._package_releases_running = False
+
+        threading.Thread(target=load, daemon=True, name="package-updates").start()
+
     def snapshot(self):
         entries = install.installed()
         downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.name_of(k["build"]),
@@ -607,9 +690,19 @@ class App:
             if choice is None or choice["build"] not in [b["key"] for b in shown]:
                 first = shown[0]
                 choice = {"build": first["key"], "channel": first["channels"][0], "version": None}
-            builds = [dict(b, icon=catalog.package_icon(b["key"])) for b in shown]
-            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]))
-                             for b in catalog.hidden_packages(i["madeira_stable"] is True)]
+            hidden = catalog.hidden_packages(i["madeira_stable"] is True)
+            self._refresh_package_releases(shown)
+            # Apps read from the iPhone count too, not only siboot's own
+            # install records: an update prompt is about what's on it.
+            on_phone = entries + [install.Installed(
+                bundle_id=a.get("bundle_id") or "", original_id=a.get("original_id") or "",
+                name=a.get("name") or "", version=a.get("own_version") or "")
+                for a in (i["apps"] or []) if a.get("own_version")]
+            updates = package_updates(shown + hidden, self._package_releases, on_phone)
+            builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
+                      for b in shown]
+            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
+                             for b in hidden]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
@@ -621,6 +714,21 @@ class App:
             latest = {"key": i["latest"][0], "version": i["latest"][1]} if i["latest"] is not None else None
             apps, apps_at = self.listing()
             have = on_iphone(apps, entries, i["apps"])
+            # Each source app says its repository and which install-list
+            # entry it already is, for Add to Install (Ann). The
+            # repository is read from all its versions, not only the
+            # newest ones the page lists.
+            full = {a["key"]: a for a in i["catalog"]}
+            catalog_out = []
+            for a in apps:
+                repo = next((r for v in (full.get(a["key"]) or a)["versions"]
+                             if (r := catalog.repo_from_url(v.get("url") or ""))), "")
+                entry = next((b for b in builds + hidden_builds
+                              if (a.get("bundle_id") and b.get("bundle_id") == a["bundle_id"])
+                              or (repo and (b.get("repo") or "").lower() == repo.lower())), None)
+                catalog_out.append(dict(a, repo=repo,
+                                        install_key=entry["key"] if entry else "",
+                                        install_hidden=bool(entry and entry.get("hidden"))))
             # The customize button shows only while the very package the
             # current choice would install from is kept here: that build,
             # that channel (and picked version), whole and really an IPA.
@@ -649,7 +757,7 @@ class App:
                 "jit_apps": i["jit_apps"],
                 "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
                 "jit_on": [{"bundle_id": a.bundle_id, "name": a.name, "prepared": a.prepared} for a in jit.sessions()],
-                "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": apps,
+                "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": catalog_out,
                 "catalog_at": apps_at, "refreshing": i["refreshing"], "updates": sources_updates(apps, have, state.settings()["ignored_updates"]),
                 "on_iphone": {k: version for k, (_, version) in have.items()},
                 "installed": [e.json() for e in entries], "downloads": downloads,
@@ -1530,18 +1638,21 @@ class App:
         log("device: no hotspot bridge after turning it on automatically; the manual popup instead")
         return [], True
 
-    def _hotspot_shortcut(self):
+    def _hotspot_shortcut(self, tries=None):
         """Run the Control Hotspot shortcut and wait for a bridge
         address to dial from: those addresses, or [] when none came.
         openurl can report not opened while the shortcut still ran and
         the hotspot came on (seen on device, and the page switching
         away and back too fast to catch): an address appearing is the
         proof, not the report. Check every half second (Ann: once a
-        second felt slow to notice). Wait 30 seconds when it opened,
-        only 5 when it reports not opened, so a truly missing
-        shortcut falls back sooner (Ann: 10 felt sluggish)."""
+        second felt slow to notice). Automatically, wait 30 seconds
+        when it opened, only 5 when it reports not opened, so a truly
+        missing shortcut falls back sooner (Ann: 10 felt sluggish).
+        The card's button passes its own count instead (Ann: six
+        checks, three seconds, then the page says the shortcut is
+        missing)."""
         opened = self.open_app("shortcuts://run-shortcut?name=%E6%8E%A7%E5%88%B6%E7%83%AD%E7%82%B9")
-        for _ in range(60 if opened else 10):
+        for _ in range(tries if tries is not None else 60 if opened else 10):
             self.check_cancel()
             ways = session_mod.direct_endpoints()
             if ways:
@@ -1551,15 +1662,16 @@ class App:
         return []
 
     def turn_on_hotspot(self):
-        """The hotspot card's button, by hand: the same shortcut and
-        the same wait as turning it on automatically, no countdown.
-        Whether a bridge address came -- the page says the shortcut
-        is missing only when none did."""
+        """The hotspot card's button, by hand: the same shortcut as
+        turning it on automatically, no countdown, but a shorter
+        wait (Ann: check every half second, six checks over three
+        seconds). Whether a bridge address came -- the page says
+        the shortcut is missing only when none did."""
         if session_mod.direct_endpoints():
             self.check_network(backup=True)
             return True
         log("device: turning Personal Hotspot on from the hotspot card")
-        ways = self._hotspot_shortcut()
+        ways = self._hotspot_shortcut(tries=6)
         if ways:
             self.check_network(backup=True)
             return True
@@ -2175,6 +2287,10 @@ class App:
             build = catalog.visible_packages()[0]["key"]
         with self.lock:
             offered = catalog.channels(build, self.i["madeira_stable"] is True)
+            # Picking another app starts on its latest stable (Ann);
+            # the nightly is picked on the version card itself.
+            if (self.i["choice"] or {}).get("build") != build and catalog.STABLE in offered:
+                channel = catalog.STABLE
             channel = channel if channel in offered else offered[0]
             self.i["choice"] = {"build": build, "channel": channel, "version": None}
             self.i["versions"] = None
@@ -2201,6 +2317,8 @@ class App:
             self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(self.i["choice"]["build"])
+            self._package_releases_at = 0.0
+            self._refresh_package_releases(shown, force=True)
 
     def add_package(self, name, kind, address):
         """Install › Edit install packages › Add: checked where it comes
@@ -2216,6 +2334,8 @@ class App:
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(entry["key"])
         self.fetch_package_icons([entry["key"]])
+        self._package_releases_at = 0.0
+        self._refresh_package_releases(catalog.visible_packages(), force=True)
         return "Added %s." % entry["name"]
 
     def edit_package(self, key, name, kind, address):
@@ -2351,7 +2471,7 @@ class App:
         return self.set_custom(part, origin)
 
     def clear_custom(self):
-        """取消已选包：回到自定义 .ipa、没选包状态。只取消选择，
+        """取消已选包：回到 IPA文件安装、没选包状态。只取消选择，
         已下载文件留在原地，下次还能从已下载安装。"""
         with self.lock:
             self.i["custom"] = None
@@ -3028,6 +3148,8 @@ class App:
             shown_version=prepared.shown_version if prepared.shown_version != prepared.version else "",
             channel=c["channel"], ipa=ipa, team=own.team if own else team.id, cert_serial=prepared.cert_serial,
             signed_by=signed_by, expires=prepared.expires, installed_at=install.now()))
+        if catalog.is_user(build):
+            catalog.set_package_bundle_id(build, prepared.original_id)
         try:
             kept.copy_to(customize.of_installed(prepared.bundle_id))
         except OSError as e:
@@ -3837,6 +3959,34 @@ class App:
         if app is None:
             raise Failure("That app is no longer listed.")
         return app
+
+    def add_source_to_install(self, key):
+        """Tools › Sources › an app › Add to Install (Ann): its GitHub
+        repository joins the install list at once, stable and nightly
+        found there; already there, it is simply picked."""
+        app = self._source_app(key)
+        try:
+            found = catalog.add_from_source(
+                app["name"], app["bundle_id"], [v.get("url") for v in app["versions"]])
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        if found is None:
+            raise Failure("This app's source doesn't say its GitHub repository, "
+                          "so it can't be added as a repository.")
+        entry, added = found
+        with self.lock:
+            self.i["choice"] = {"build": entry["key"],
+                                "channel": catalog.STABLE if catalog.STABLE in entry["channels"]
+                                else entry["channels"][0], "version": None}
+            self.i["versions"] = None
+            self.i["latest"] = None
+            if not self.i["run"]["running"]:
+                self.i["run"] = self._run(entry["key"])
+        if not entry["builtin"]:
+            self.fetch_package_icons([entry["key"]])
+        self._package_releases_at = 0.0
+        self._refresh_package_releases(catalog.visible_packages(), force=True)
+        return ("Added %s to Install." if added else "%s is already on Install.") % entry["name"]
 
     def source_history(self, key):
         """An app's versions but the ones offered, and what's new in each, for

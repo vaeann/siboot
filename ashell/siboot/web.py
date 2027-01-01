@@ -868,6 +868,8 @@ def action(app, r, web):
         if a == "remove_source":
             app.remove_source(_s(r, "url"))
             return ok
+        if a == "source_add_install":
+            return {"ok": True, "message": app.add_source_to_install(_s(r, "key"))}
         if a == "source_history":
             return dict(app.source_history(_s(r, "key")), ok=True)
         if a == "source_ignore":

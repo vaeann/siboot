@@ -841,6 +841,32 @@ class Page(unittest.TestCase):
         # The disc stays 52px; the chevrons sit smaller inside it.
         self.assertIn("#collapse-all .icon { width: 19px; height: 19px;", page)
 
+    def test_source_update_badge_is_a_circle_and_on_the_tools_tab(self):
+        # Ann: the Sources tile badge was an ellipse; make it a true
+        # circle, and put the same badge on the bottom Tools button.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn(".count { position: absolute; top: 12px; right: 12px; width: 24px; height: 24px; padding: 0; border-radius: 50%;", page)
+        self.assertIn(".tool-tile .count { top: 4px; right: 4px; width: 20px; height: 20px; }", page)
+        self.assertIn("#tabbar button .count { top: 1px; right: auto; left: calc(50% + 5px); width: 18px; height: 18px; font-size: 11px; letter-spacing: -.5px; }", page)
+        self.assertIn("b.getAttribute('data-tab') === 'tools'", page)
+        self.assertIn("badge.textContent = S.updates.length;", page)
+
+    def test_source_apps_add_to_install_and_packages_say_their_source(self):
+        # Ann: a source app adds to Install from its page or by long
+        # press, as its repository; install packages say Repository or
+        # Direct link, and stable/nightly are rows with update tags.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("sourceHold(a, () => go('tools/sources/'", page)
+        self.assertIn("'data-k': 'add-to-install'", page)
+        self.assertIn("on ? 'On Install' : 'Add to Install'", page)
+        self.assertIn("b.kind === 'repo' ? 'Repository' : 'Direct link'", page)
+        self.assertIn("sourceBadge(now), updateTag(now)", page)
+        self.assertIn("b.channels.map(channelRow)", page)
+        self.assertIn("(b.update_channels || []).includes(ch)", page)
+        self.assertIn("picked.channels.includes('stable') ? 'stable' : picked.channels[0]", page)
+
     def test_check_device_row_changes_state_in_place(self):
         # Ann: checking showed a second "Checking device connection"
         # row over the fading "Check device connection", then "Check
@@ -1136,12 +1162,15 @@ class Page(unittest.TestCase):
         # automatic path does; the shortcut URL lives there.
         self.assertIn("act('hotspot_on', null, true)", page)
         self.assertNotIn("act('open_url', {url: 'shortcuts://", page)
-        # Ann: check for the bridge every half second, by hand and
-        # automatically alike (both share _hotspot_shortcut), keeping
-        # the same total waits: 30 seconds opened, 5 not opened.
+        # Ann: check for the bridge every half second (both paths
+        # share _hotspot_shortcut). Automatically the total waits
+        # stay 30 seconds opened, 5 not opened; the card's button
+        # checks six times over three seconds, then the page says
+        # the shortcut is missing.
         with open(os.path.join(helpers.ROOT, "siboot", "app.py"), encoding="utf-8") as f:
             app = f.read()
-        self.assertIn("for _ in range(60 if opened else 10):", app)
+        self.assertIn("for _ in range(tries if tries is not None else 60 if opened else 10):", app)
+        self.assertIn("ways = self._hotspot_shortcut(tries=6)", app)
         self.assertIn("time.sleep(0.5)", app)
         # No bridge in time says the shortcut is missing, how to add
         # it in three steps, and offers the download link; automatic

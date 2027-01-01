@@ -347,6 +347,41 @@ class Packages(unittest.TestCase):
         catalog.remove_package(key)
         self.assertEqual(catalog.package_icon(key), "")
 
+    def test_add_from_source_as_repository(self):
+        self.assertEqual(catalog.repo_from_url(
+            "https://github.com/someone/Foo/releases/download/v1/Foo.ipa"), "someone/Foo")
+        self.assertEqual(catalog.repo_from_url("https://example.test/Foo.ipa"), "")
+        self.assertEqual(catalog.repo_from_url("https://github.com/someone/Foo"), "")
+        rels = [dict(release("nightly", ["Foo.ipa"], prerelease=True), name="Nightly 1.3"),
+                release("v1.2", ["Foo.ipa"])]
+        a, b = self.repo(rels)
+        with a, b:
+            entry, added = catalog.add_from_source(
+                "Foo", "com.example.foo",
+                ["https://github.com/someone/Foo/releases/download/nightly/Foo.ipa"])
+            again, added_again = catalog.add_from_source(
+                "Foo", "com.example.foo",
+                ["https://github.com/someone/Foo/releases/download/v1.2/Foo.ipa"])
+        self.assertTrue(added)
+        self.assertFalse(added_again)
+        self.assertEqual((entry["key"], entry["kind"], entry["repo"], entry["bundle_id"],
+                          entry["channels"]),
+                         (again["key"], "repo", "someone/Foo", "com.example.foo",
+                          [catalog.STABLE, catalog.NIGHTLY]))
+        self.assertIsNone(catalog.add_from_source(
+            "Bar", "com.example.bar", ["https://example.test/Bar.ipa"]))
+        with a:
+            releases = catalog.package_releases(entry["key"])
+        self.assertEqual(releases, {
+            catalog.STABLE: {"version": "1.2", "date": "2026-12-01"},
+            catalog.NIGHTLY: {"version": "1.3", "date": "2026-12-01"}})
+        have = [app_mod.install.Installed(bundle_id="com.example.foo.TEAM",
+                                          original_id="com.example.foo", version="1.2",
+                                          installed_at=1)]
+        info = app_mod.package_updates([entry], {entry["key"]: releases}, have)
+        self.assertTrue(info[entry["key"]]["update"])
+        self.assertEqual(info[entry["key"]]["update_channels"], [catalog.NIGHTLY])
+
     def test_registry_file_shape(self):
         catalog.remove_package(catalog.ALTSTORE)
         saved = json.load(open(self.path, encoding="utf-8"))
