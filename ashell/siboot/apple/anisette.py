@@ -14,7 +14,8 @@ client info) pair keeps its own identity.
 Since about 2026-12-20 Apple refuses most new identities made without a
 serial number at the first sign-in request (-29004, "possible environment
 mismatch"), before it looks at the account, and never takes one it has
-refused. So new ones are made with one (`SERIAL`; SideInstaller 2.7.3), and
+refused. So new ones are made with one (a random one each since 2027-01-01, when Apple started
+refusing the shared C02000000000 with -20970), and
 sign-in offers Apple another when it refuses one all the same
 (`Anisette.replace`, gsa.login; SideInstaller 2.7.0)."""
 
@@ -23,6 +24,7 @@ import hashlib
 import json
 import os
 import plistlib
+import secrets
 import time
 import uuid
 
@@ -46,18 +48,23 @@ AKD_USER_AGENT = "akd/1.0 CFNetwork/808.1.4"
 CURRENT_MAC_CLIENT_INFO = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
 CURRENT_MAC_USER_AGENT = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
 XCODE_VERSION = "14.2 (14C18)"
-# The serial number a new identity is made with (X-Apple-I-SRL-NO in both
-# provisioning requests), unless one is set by hand. On 2026-12-28 Apple took
-# 55 of 55 made with it and 6 of 116 made without; sent at sign-in only, it
-# changes nothing. An identity signs in with the one it was made with
-# (`Anisette.serial`), as in iLoader and SideStore, since Apple can refuse one
-# that signs in as another device than it was made as (-22410): one from siboot
-# 2.6.0 or older has none and goes on without. It's no real Mac's: the fourth
-# character of a 12-character one is always a letter.
-SERIAL = "C02000000000"
-# How many identities with it Apple may refuse in one sign-in through a server,
-# or refuse to make, before the next are made without: every sideloader sends
-# the same one, so Apple can stop taking it, and the old odds are better then.
+# A new identity is made with a serial number (X-Apple-I-SRL-NO in both
+# provisioning requests), unless one is set by hand: on 2026-12-28 Apple took
+# 55 of 55 made with one and 6 of 116 made without; sent at sign-in only, it
+# changes nothing. The one every sideloader sent, C02000000000, Apple started
+# refusing at sign-in on 2027-01-01 (-20970; iLoader 2.4.9 changed one digit
+# and passed), so each identity gets its own random one, kept with the
+# account and signed in with ever after (`Anisette.serial`), as in iLoader
+# and SideStore, since Apple can refuse one that signs in as another device
+# than it was made as (-22410): one from siboot 2.6.0 or older has none and
+# goes on without. No real Mac's: the fourth character of a 12-character one
+# is always a letter.
+def random_serial():
+    return "C02" + "".join(secrets.choice("0123456789") for _ in range(9))
+
+
+# How many identities with one Apple may refuse in one sign-in through a
+# server, or refuse to make, before the next are made without.
 SERIAL_TRIES = 2
 # Stock client infos of anisette-v3-server/omnisette: every public server
 # that still hands them out runs Apple's Android library.
@@ -309,7 +316,7 @@ class Anisette:
         self.server, self.home = server, home
         self.info = info
         self.config = client_config()
-        self.serial_refusals = 0    # of identities with `SERIAL`, or to make one
+        self.serial_refusals = 0    # of identities with a serial number, or to make one
         self._new()
         self.earlier = False        # the one on the disk, from an earlier sign-in
         self.held = False           # a new one isn't written over it yet (`replace`)
@@ -340,7 +347,7 @@ class Anisette:
         """Another identity, not provisioned yet. `serial`: the serial number
         it's made with and keeps, "" for none or the one set by hand."""
         ours = "customSerialNumber" not in self.config and self.serial_refusals < SERIAL_TRIES
-        self.keychain_id, self.adi_pb, self.serial = os.urandom(16), None, SERIAL if ours else ""
+        self.keychain_id, self.adi_pb, self.serial = os.urandom(16), None, random_serial() if ours else ""
 
     def sent(self):
         """The client config with this identity's serial number: what Apple is
@@ -364,13 +371,13 @@ class Anisette:
         except OSError:
             pass
 
-    def replace(self, keep):
+    def replace(self, keep, count=True):
         """Another identity in place of the one in use, which Apple refused
         (-29004): asked again it gets the same answer, through any server. With
         `keep`, one from an earlier sign-in stays on the disk, since the token
         saved with that sign-in belongs to it, until the new one has signed in
         (`signed_in`)."""
-        if self.serial:
+        if self.serial and count:
             self.serial_refusals += 1
         if self.earlier and keep:
             self.held = True

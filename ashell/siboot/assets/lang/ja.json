@@ -1052,6 +1052,7 @@
   "Restore theme": "Restore theme",
   "Resume": "再開",
   "Retry with a server": "サーバーで再試行",
+  "Retrying with a new random serial number": "Retrying with a new random serial number",
   "Revoke": "失効させる",
   "Revoke %@ (…%@)": "%@ を失効（…%@）",
   "Revoke %@, until %@ (…%@)": "%@ を失効（期限 %@、…%@）",

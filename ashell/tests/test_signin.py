@@ -52,6 +52,7 @@ class GrandSlam:
         self.bad_client = "<macOS;"         # Apple's edge answers these with HTTP 503
         self.turned_down = None             # (HTTP status, error number) for a provisioning request with a serial number
         self.asked_with = []                # the serial number of each provisioning request, or None
+        self.serial_refused = lambda serial: False   # -20970 for this serial number at init
 
     def provisioning(self, serial):
         """(HTTP status, error number) for one of the two requests."""
@@ -69,6 +70,8 @@ class GrandSlam:
                 self.identities.append(device)
             n = self.identities.index(device) + 1
         if r["o"] == "init":
+            if self.serial_refused(r["cpd"].get(SERIAL)):
+                return {"Status": {"ec": -20970, "hsc": 200, "em": "Your account information was entered incorrectly."}}
             self.inits.append((n, client))
             if self.refuse(n):
                 return {"Status": {"ec": -29004, "hsc": 433, "em": "This action could not be completed due to "
@@ -445,8 +448,12 @@ class SignIn(Case):
 
 
 class SerialNumber(Case):
-    """New identities are made with `anisette.SERIAL`, and each signs in with
-    what it was made with."""
+    """New identities are made with a random serial number each, and each
+    signs in with what it was made with; -20970 swaps it once."""
+
+    def assertSerial(self, serial):
+        self.assertRegex(serial, r"^C02[0-9]{9}$")
+        self.assertNotEqual(serial, "C02000000000")
 
     def made(self):
         """The serial number of each identity made, or None: Apple is asked twice for one."""
@@ -474,25 +481,30 @@ class SerialNumber(Case):
         return a.state_path(), data
 
     def test_it_is_no_real_macs(self):
-        self.assertEqual((anisette.SERIAL, len(anisette.SERIAL)), ("C02000000000", 12))
-        self.assertFalse(anisette.SERIAL[3].isalpha())
+        made = {anisette.random_serial() for _ in range(50)}
+        self.assertGreater(len(made), 45, "random, not one shared value")
+        for serial in made:
+            self.assertSerial(serial)
+            self.assertFalse(serial[3].isalpha())
 
     def test_an_identity_signs_in_with_the_one_it_was_made_with(self):
         apple = self.start()
         gs, account = self.login()
-        self.assertEqual(apple.asked_with, [anisette.SERIAL] * 2, "both provisioning requests")
-        self.assertEqual(self.signed_in_with(), {anisette.SERIAL})
+        serial = apple.asked_with[0]
+        self.assertSerial(serial)
+        self.assertEqual(apple.asked_with, [serial] * 2, "both provisioning requests")
+        self.assertEqual(self.signed_in_with(), {serial})
         # The second factor and the developer services get it too.
-        self.assertEqual(dict(gs.headers().pairs())[SERIAL], anisette.SERIAL)
+        self.assertEqual(dict(gs.headers().pairs())[SERIAL], serial)
         with open(gs.anisette.state_path(), "rb") as f:
-            self.assertEqual(plistlib.load(f)["serial_number"], anisette.SERIAL)
+            self.assertEqual(plistlib.load(f)["serial_number"], serial)
         # The next sign-in, and a token renewed later, with the one on the disk.
         self.login()
-        self.assertEqual(self.signed_in_with(), {anisette.SERIAL})
+        self.assertEqual(self.signed_in_with(), {serial})
         account.xcode_expiry_ms = 0
         account.save()
         gsa.resume()
-        self.assertEqual(self.signed_in_with(), {anisette.SERIAL})
+        self.assertEqual(self.signed_in_with(), {serial})
         self.assertEqual(len(apple.asked_with), 2, "no other was made")
 
     def test_one_from_before_goes_on_without(self):
@@ -510,7 +522,11 @@ class SerialNumber(Case):
     def test_after_two_refusals_they_are_made_without(self):
         self.start(refuse=lambda n: n <= 3)
         gs, _ = self.login()
-        self.assertEqual(self.made(), [anisette.SERIAL, anisette.SERIAL, None, None])
+        made = self.made()
+        self.assertEqual(made[2:], [None, None])
+        self.assertNotEqual(made[0], made[1], "a fresh random one each")
+        for serial in made[:2]:
+            self.assertSerial(serial)
         self.assertEqual(self.apple.cpds[-1].get(SERIAL), None)
         self.assertNotIn(SERIAL, dict(gs.headers().pairs()))
         with open(gs.anisette.state_path(), "rb") as f:
@@ -520,14 +536,21 @@ class SerialNumber(Case):
         self.start(refuse=lambda n: n <= 2)
         self.earlier()
         self.login()
-        self.assertEqual(self.made(), [anisette.SERIAL, anisette.SERIAL])
-        self.assertEqual(self.apple.cpds[-1].get(SERIAL), anisette.SERIAL)
+        made = self.made()
+        self.assertEqual(len(made), 2)
+        self.assertNotEqual(made[0], made[1])
+        self.assertEqual(self.apple.cpds[-1].get(SERIAL), made[1])
 
     def test_each_server_starts_with_it(self):
         self.start(refuse=lambda n: True)
         with self.assertRaises(gsa.Mismatch):
             self.login()
-        self.assertEqual(self.made(), ([anisette.SERIAL] * 2 + [None] * (gsa.IDENTITIES - 2)) * 2)
+        made = self.made()
+        self.assertEqual(len(made), gsa.IDENTITIES * 2)
+        for half in (made[:gsa.IDENTITIES], made[gsa.IDENTITIES:]):
+            for serial in half[:2]:
+                self.assertSerial(serial)
+            self.assertEqual(half[2:], [None] * (gsa.IDENTITIES - 2))
 
     def test_one_apple_wont_make_with_it_is_made_without(self):
         for turned_down in ((200, -29004), (403, 0), (503, 0)):
@@ -538,7 +561,10 @@ class SerialNumber(Case):
                 self.login()
                 # The first request is refused with it, then both are asked without. That may have been a passing
                 # error, so the second identity is tried with it again; the third isn't.
-                self.assertEqual(apple.asked_with, [anisette.SERIAL, None, None] * 2 + [None, None])
+                asked = apple.asked_with
+                self.assertEqual([x is None for x in asked],
+                                 [False, True, True, False, True, True, True, True])
+                self.assertNotEqual(asked[0], asked[3])
                 self.assertEqual(self.signed_in_with(), {None})
                 self.assertEqual(len(self.servers[0].minted), 3)
 
@@ -547,13 +573,55 @@ class SerialNumber(Case):
         apple.turned_down = (429, 0)
         with self.assertRaises(gsa.Stop):
             self.login()
-        self.assertEqual(set(apple.asked_with), {anisette.SERIAL})
+        self.assertEqual(len(set(apple.asked_with)), 1)
+        self.assertSerial(apple.asked_with[0])
 
     def test_nor_is_an_anisette_servers_own_failure(self):
         apple = self.start(infos=(SIERRA,), broken=[(0, "provisioning")])
         with self.assertRaises(gsa.AnisetteFailed):
             self.login()
         self.assertEqual(apple.asked_with, [])
+
+    def test_20970_swaps_the_serial_number_once(self):
+        apple = self.start()
+        seen = []
+        def refused(serial):
+            if serial not in seen:
+                seen.append(serial)
+            return len(seen) == 1
+        apple.serial_refused = refused
+        gs, _ = self.login()
+        self.assertIn("Retrying with a new random serial number", self.statuses)
+        made = self.made()
+        self.assertEqual(len(made), 2)
+        self.assertNotEqual(made[0], made[1])
+        self.assertEqual(gs.anisette.serial, made[1])
+        self.assertEqual(self.signed_in_with(), {made[0], made[1]})
+
+    def test_20970_twice_stops_with_the_same_words(self):
+        apple = self.start()
+        apple.serial_refused = lambda serial: True
+        with self.assertRaises(gsa.WrongPassword) as caught:
+            self.login()
+        self.assertIn("before checking your password (-20970", str(caught.exception))
+        self.assertEqual(len(self.made()), 2, "one swap, no more")
+        self.assertEqual(self.statuses.count("Retrying with a new random serial number"), 1)
+
+    def test_20970_never_overrides_one_set_by_hand(self):
+        anisette.configure({"customSerialNumber": "MINE"})
+        apple = self.start()
+        apple.serial_refused = lambda serial: serial == "MINE"
+        with self.assertRaises(gsa.WrongPassword):
+            self.login()
+        self.assertEqual(set(apple.asked_with), {"MINE"})
+        self.assertNotIn("Retrying with a new random serial number", self.statuses)
+
+    def test_a_wrong_password_doesnt_swap_it(self):
+        self.start()
+        with self.assertRaises(gsa.WrongPassword):
+            self.login(password="wrong")
+        self.assertEqual(len(self.made()), 1)
+        self.assertNotIn("Retrying with a new random serial number", self.statuses)
 
     def test_one_set_by_hand_is_the_only_one_sent(self):
         anisette.configure({"customSerialNumber": "MINE"})
@@ -574,7 +642,7 @@ class SerialNumber(Case):
 
     def test_typing_it_by_hand_is_another_device(self):
         # As in 2.6.0, where it was the way past -29004: whoever did it stays signed in.
-        fields = {"customSerialNumber": anisette.SERIAL}
+        fields = {"customSerialNumber": "C02000000000"}
         self.assertTrue(anisette.configure(fields))
         self.assertEqual(anisette.client_config(), fields)
         self.assertFalse(anisette.configure(fields))
@@ -584,7 +652,9 @@ class SerialNumber(Case):
         self.patch(app_mod.p12, "pkcs12", lambda *a: b"p12")
         cert, team = mock.Mock(machine_id="M"), portal.Team("TEAM", "Me", "", True)
         a = app_mod.App()
-        self.assertEqual(a.sign_in_handoff(self.login(), team, cert).anisette_serial, anisette.SERIAL)
+        pair = self.login()
+        self.assertEqual(a.sign_in_handoff(pair, team, cert).anisette_serial, pair[0].anisette.serial)
+        self.assertSerial(pair[0].anisette.serial)
         self.setUp()
         self.start()
         self.earlier()
@@ -612,7 +682,8 @@ class ClientConfig(Case):
         for cpd in apple.cpds:
             self.assertEqual(set(cpd), {"bootstrap", "icscrec", "loc", "pbe", "prkgen", "svct", "X-Mme-Device-Id",
                                         "X-Apple-I-MD", "X-Apple-I-MD-M", SERIAL})
-            self.assertEqual((cpd["loc"], cpd[SERIAL]), ("en_US", anisette.SERIAL))
+            self.assertEqual(cpd["loc"], "en_US")
+            self.assertRegex(cpd[SERIAL], r"^C02[0-9]{9}$")
         for h in apple.headers:
             self.assertEqual(h["X-Xcode-Version"], "14.2 (14C18)")
             self.assertFalse({"X-Apple-I-Md-Rinfo", "X-Apple-Locale", "X-Apple-I-Timezone"}
@@ -772,7 +843,7 @@ class ClientConfig(Case):
         # Its serial number is the config's where that has one, in a new SideStore too.
         anisette.configure({"customSerialNumber": "MINE"})
         new = {}
-        self.assertNotIn(anisette.SERIAL, " ".join(handoff.sidestore_anisette(new)))
+        handoff.sidestore_anisette(new)
         self.assertEqual(new["customAnisetteSerialNumber"], "MINE")
 
 

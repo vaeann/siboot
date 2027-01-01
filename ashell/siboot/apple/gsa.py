@@ -27,7 +27,7 @@ URL_BAG = "https://gsa.apple.com/grandslam/GsService2/lookup"
 APP_NAME = "siboot"
 # How many anisette identities a sign-in offers Apple through one server
 # before it gives up on -29004. Apple takes the first since they're made with a
-# serial number (anisette.SERIAL). This is for when it stops taking that one:
+# a random serial number. This is for when it stops taking those:
 # it took 27 of 326 made without on 2026-12-25 (every second one the day
 # before), so twenty on each of two servers all fail about once in 30 sign-ins.
 # Each takes 3 to 4 seconds.
@@ -73,7 +73,7 @@ class Mismatch(IdentityRefused):
     """-29004, "possible environment mismatch": since December 2026 Apple
     refuses most new anisette identities made without a serial number at the
     first request, before it looks at the account. siboot makes them with one
-    (anisette.SERIAL) and offers another for each refused (`IDENTITIES`,
+    (a random one each) and offers another for each refused (`IDENTITIES`,
     `login_through`). What's left after several."""
 
     def __str__(self):
@@ -979,22 +979,46 @@ def check_online():
         raise Offline(str(e)) from e
 
 
-def login_through(gs, email, password, ask, trying, keep, flow=None):
+def login_through(gs, email, password, ask, trying, keep, flow=None, status=None):
     """`login_on`, with another anisette identity each time Apple refuses the
     one it's offered (-29004), up to IDENTITIES of them; not once a code was
     asked for, which each new one would ask for again. `trying()` before each;
-    `keep`: whether the saved sign-in's token belongs to the first."""
+    `keep`: whether the saved sign-in's token belongs to the first.
+
+    -20970 once, before any code: Apple may be refusing the serial number
+    the identity was made with (the shared C02000000000 from 2027-01-01), so
+    another identity with a fresh random one is tried, saying so through
+    `status`; a second -20970, a wrong password, or one set by hand (never
+    overridden) stops as before, with the same words."""
     asked = []
     flow = flow if flow is not None else {}
+    serial_retry = False
 
     def asking(prompt):
         asked.append(prompt)
         return ask(prompt)
 
     for n in range(1, IDENTITIES + 1):
-        trying()
+        if serial_retry:
+            serial_retry = False
+            if status:
+                status("Retrying with a new random serial number")
+        else:
+            trying()
         try:
             return login_on(gs, email, password, asking, flow)
+        except WrongPassword as e:
+            if (not str(e.args[0]).startswith("-20970") or asked or flow.get("code_sent")
+                    or "customSerialNumber" in gs.anisette.config
+                    or gs.anisette.serial_refusals >= anisette.SERIAL_TRIES
+                    or flow.get("serial_retried")):
+                raise
+            flow["serial_retried"] = True
+            serial_retry = True
+            with gs.anisette_lock:
+                gs.anisette.replace(keep, count=False)
+            gs.forget_headers()
+            log("gsa: Apple refused this sign-in (-20970); retrying once with a new random serial number")
         except Mismatch:
             # The last one is given up as well: the next sign-in needn't start with it.
             with gs.anisette_lock:
@@ -1030,7 +1054,7 @@ def login(email, password, ask, status, store_client, home="", local=None, progr
         try:
             gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home, progress, cancel)
             account = login_through(gs, email.strip().lower(), password, ask,
-                                    trying, saved_session(home) is not None, flow)
+                                    trying, saved_session(home) is not None, flow, status)
         except (WrongPassword, Stop, Cancelled):
             raise
         except LoginError as e:
@@ -1064,8 +1088,9 @@ def _login_servers(email, password, ask, status, store_client, home=""):
       after that (SideInstaller's AppleRefusals).
     * No code (NoCode): the other claim is tried; that claim is not tried
       again on other servers (Apple decides it by the client).
-    * -20101/-20970/-22406 (credentials) stop at once: more attempts with the
-      same password risk a lock.
+    * -20101/-22406 (credentials) stop at once: more attempts with the same
+      password risk a lock. -20970 is retried once with a new random serial
+      number (`login_through`), then stops the same way.
     * 429, a locked account and Apple not being reachable stop at once.
     * Once a verification code has gone out (`flow["code_sent"]`), any
       failure stops at once: switching server or identity and starting
@@ -1117,7 +1142,7 @@ def _login_servers(email, password, ask, status, store_client, home=""):
             try:
                 gs = GrandSlam(server, adv, claim, home)
                 account = login_through(gs, email, password, ask, trying, route == (server, claim) and
-                                        saved_session(home) is not None, flow)
+                                        saved_session(home) is not None, flow, status)
                 account.home = home
                 _save_route(server, claim, home)
                 with gs.anisette_lock:

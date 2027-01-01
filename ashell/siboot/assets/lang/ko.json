@@ -1052,6 +1052,7 @@
   "Restore theme": "Restore theme",
   "Resume": "계속",
   "Retry with a server": "서버로 다시 시도",
+  "Retrying with a new random serial number": "Retrying with a new random serial number",
   "Revoke": "폐기",
   "Revoke %@ (…%@)": "%@ 폐기 (…%@)",
   "Revoke %@, until %@ (…%@)": "%@ 폐기, %@까지 (…%@)",

@@ -249,10 +249,10 @@ def sidestore_anisette(prefs, sign_in=None):
     if not prefs.get("customAnisetteSerialNumber") and "customSerialNumber" not in mine:
         # SideStore has to sign in with the serial number its identity was made
         # with. One that's given none makes its own, which needs
-        # `anisette.SERIAL`; but one opened before (`firstLaunch`) may be signed
+        # a serial number; but one opened before (`firstLaunch`) may be signed
         # in with an identity made without, so it's left alone. A new one signs
         # out when it first starts.
-        serial = sign_in.anisette_serial if sign_in else "" if "firstLaunch" in prefs else anisette.SERIAL
+        serial = sign_in.anisette_serial if sign_in else "" if "firstLaunch" in prefs else anisette.random_serial()
         if serial:
             prefs["customAnisetteSerialNumber"] = serial
             changes.append("serial number %s" % serial)

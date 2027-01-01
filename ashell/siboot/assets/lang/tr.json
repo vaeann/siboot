@@ -1052,6 +1052,7 @@
   "Restore theme": "Restore theme",
   "Resume": "Sürdür",
   "Retry with a server": "Sunucuyla yeniden dene",
+  "Retrying with a new random serial number": "Retrying with a new random serial number",
   "Revoke": "İptal et",
   "Revoke %@ (…%@)": "%@ sertifikasını iptal et (…%@)",
   "Revoke %@, until %@ (…%@)": "%@ sertifikasını iptal et, bitiş: %@ (…%@)",

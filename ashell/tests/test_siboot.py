@@ -479,8 +479,8 @@ class Handoff(unittest.TestCase):
             self.assertIsNone(after(opened=opened, made_with=""), "one from 2.6.0 or older has none")
         # With no identity from siboot a new SideStore makes its own; one opened before may be signed in already.
         for made_with, asks in ((None, False), ("MADE", True), ("", True)):
-            self.assertEqual(after(made_with=made_with, asks=asks), handoff.anisette.SERIAL)
-            self.assertEqual(after(saved="", made_with=made_with, asks=asks), handoff.anisette.SERIAL)
+            self.assertRegex(after(made_with=made_with, asks=asks), r"^C02[0-9]{9}$")
+            self.assertRegex(after(saved="", made_with=made_with, asks=asks), r"^C02[0-9]{9}$")
             self.assertIsNone(after(opened=True, made_with=made_with, asks=asks))
         # One saved in SideStore stays.
         for made_with in (None, "", "MADE"):

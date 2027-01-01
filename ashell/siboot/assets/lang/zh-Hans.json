@@ -1052,6 +1052,7 @@
   "Restore theme": "恢复主题",
   "Resume": "继续",
   "Retry with a server": "改用服务器重试",
+  "Retrying with a new random serial number": "更换随机序列号重试",
   "Revoke": "吊销",
   "Revoke %@ (…%@)": "吊销 %@（…%@）",
   "Revoke %@, until %@ (…%@)": "吊销 %@，有效期至 %@（…%@）",
