@@ -89,13 +89,29 @@ def replaced(what, pattern, new, text, times=1):
     return text
 
 
-def stamped(sha, v, push=0):
+def stamped(sha, v, push=0, size=0):
     """install.sh, for the build with this SHA-256, version and beta push
     (0 off the beta channel). The push rides in install.sh so an update
     can tell a newer beta from a stale mirror's older one at the same
     version (update._offered); a script from before it was carried gets
-    the line after BRANCH."""
+    the line after BRANCH. The size rides there for the download's
+    progress bar; a script from before it was carried gets the line
+    after SHA256."""
     text = replaced("install.sh", r"^SHA256=[0-9a-f]{64}$", "SHA256=" + sha, read(INSTALL))
+    if re.search(r"^SIZE=\d+$", text, re.M):
+        text = replaced("install.sh", r"^SIZE=\d+$", "SIZE=%d" % size, text)
+    else:
+        text, n = re.subn(r"^(SHA256=\w+)$", lambda m: m.group(1) + "\nSIZE=%d" % size,
+                          text, flags=re.M)
+        if n != 1:
+            sys.exit("install.sh: %d SHA256 lines, not 1" % n)
+    if re.search(r"^SIZE_MB=[0-9.]+$", text, re.M):
+        text = replaced("install.sh", r"^SIZE_MB=[0-9.]+$", "SIZE_MB=%.1f" % (size / 1000000), text)
+    else:
+        text, n = re.subn(r"^(SIZE=\d+)$", lambda m: m.group(1) + "\nSIZE_MB=%.1f" % (size / 1000000),
+                          text, flags=re.M)
+        if n != 1:
+            sys.exit("install.sh: %d SIZE lines, not 1" % n)
     text = replaced("install.sh", r'^VERSION="[^"]+"$', 'VERSION="%s"' % v, text)
     if re.search(r"^BETA_PUSH=\d+$", text, re.M):
         return replaced("install.sh", r"^BETA_PUSH=\d+$", "BETA_PUSH=%d" % push, text)
@@ -106,8 +122,8 @@ def stamped(sha, v, push=0):
     return text
 
 
-def stamp(sha, v):
-    text = stamped(sha, v)
+def stamp(sha, v, size=0):
+    text = stamped(sha, v, 0, size)
     with open(INSTALL, "w", encoding="utf-8") as f:
         f.write(text)
 
@@ -125,7 +141,7 @@ def beta(site, v, folder):
     command = replaced("command.py", LINE, line, read(os.path.join(PACKAGE, "command.py")))
     out = os.path.join(folder, "ashell", "bin", "siboot.zip")
     sha, size = build(out, {"siboot/__init__.py": init.encode(), "siboot/command.py": command.encode()})
-    script = replaced("install.sh", LINE, line, stamped(sha, v), 2)
+    script = replaced("install.sh", LINE, line, stamped(sha, v, 0, size), 2)
     script = replaced("install.sh", r'^BASES="\$\{SIBOOT_BASE:-[^}]+\}"$', 'BASES="${SIBOOT_BASE:-%s}"' % site, script)
     script = replaced("install.sh", r"^BRANCH=\S+\n", "", script)
     for name, text in (("install.sh", script), ("ashell/install.sh", script),
@@ -153,7 +169,7 @@ def channel(branch, folder, push=None):
     out = os.path.join(folder, "ashell", "bin", "siboot.zip")
     sha, size = build(out, {"siboot/__init__.py": init.encode()})
     script = replaced("install.sh", r"^BRANCH=\S+$", "BRANCH=" + branch,
-                      stamped(sha, v, push if branch == "beta" else 0))
+                      stamped(sha, v, push if branch == "beta" else 0, size))
     script = re.sub(LINE, "https://raw.githubusercontent.com/vaeann/siboot/%s/ashell/install.sh" % branch, script)
     for name, text in (("ashell/install.sh", script),
                        ("ashell/siboot/__init__.py", init),
@@ -189,7 +205,7 @@ if __name__ == "__main__":
     else:
         sha, size = build()
         v, made = version(), OUT
-        stamp(sha, v)
+        stamp(sha, v, size)
     if check(made) != v:
         sys.exit("the zip says another version")
     print("siboot %s: %s, %d bytes\nSHA-256 %s (in install.sh)" % (v, os.path.relpath(made), size, sha))

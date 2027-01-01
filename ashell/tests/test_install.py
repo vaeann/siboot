@@ -50,9 +50,11 @@ def make_build(version=None):
         build.PACKAGE, build.OUT = saved
 
 
-def install_sh(sha):
+def install_sh(sha, size=0):
     with open(build.INSTALL, encoding="utf-8") as f:
-        return re.sub(r"^SHA256=\w+$", "SHA256=" + sha, f.read(), flags=re.M).encode()
+        text = re.sub(r"^SHA256=\w+$", "SHA256=" + sha, f.read(), flags=re.M)
+    text = re.sub(r"^SIZE=\d+$", "SIZE=%d" % size, text, flags=re.M)
+    return re.sub(r"^SIZE_MB=[0-9.]+$", "SIZE_MB=%.1f" % (size / 1000000), text, flags=re.M).encode()
 
 
 class Site:
@@ -79,7 +81,7 @@ class Site:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def publish(self, prefix, zip_bytes, sha):
-        self.files[prefix + "/ashell/install.sh"] = install_sh(sha)
+        self.files[prefix + "/ashell/install.sh"] = install_sh(sha, len(zip_bytes))
         self.files[prefix + "/ashell/bin/siboot.zip"] = zip_bytes
 
     def close(self):
@@ -113,7 +115,9 @@ class InstallLine(unittest.TestCase):
 
     def script(self):
         with open(build.INSTALL, "rb") as f:
-            return re.sub(rb"^SHA256=\w+$", b"SHA256=" + self.sha.encode(), f.read(), flags=re.M)
+            text = re.sub(rb"^SHA256=\w+$", b"SHA256=" + self.sha.encode(), f.read(), flags=re.M)
+        text = re.sub(rb"^SIZE=\d+$", b"SIZE=%d" % len(self.zip), text, flags=re.M)
+        return re.sub(rb"^SIZE_MB=[0-9.]+$", b"SIZE_MB=%.1f" % (len(self.zip) / 1000000), text, flags=re.M)
 
     def install(self, home, base):
         env = dict(self.env(home, base), SIBOOT_NO_START="1")
@@ -242,7 +246,7 @@ class InstallLine(unittest.TestCase):
                 self.assertTrue(line.isascii(), line)
                 self.assertNotIn("\\u", line)
                 self.assertNotIn("print(", line)
-            if 'check.py"' in line:
+            if 'check.py"' in line or 'dl.py"' in line:
                 writing = False
 
     def test_installs_checks_and_falls_over_to_the_next_copy(self):
@@ -253,6 +257,12 @@ class InstallLine(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("not the build", out)  # a bad copy is passed over in silence
         self.assertIn("正在下载", out)
+        # One progress line, redrawn in place: the empty bar, then
+        # backspaces over it and the full bar at 100%, no line added.
+        mb = "%.1f" % (len(self.zip) / 1000000)
+        self.assertIn("[░░░░░░░░░░]   0%% 0.0 / %s MB" % mb, out)
+        width = len("[░░░░░░░░░░]   0%% 0.0 / %s MB" % mb)
+        self.assertIn("\b" * width + "[██████████] 100%% %s / %s MB" % (mb, mb), out)
         self.assertIn("安装完成", out)
         self.assertIn("下次输入", out)
         self.assertIn("sibootv", out)

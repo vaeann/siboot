@@ -22,6 +22,8 @@
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
 SHA256=af99720fdd049d5f3bf95705564f3b0dfa7f24fd1af871e7cac71b8f318e3462
+SIZE=1384691
+SIZE_MB=1.4
 VERSION="2.6.0(21)"
 BRANCH=beta
 BETA_PUSH=2
@@ -85,16 +87,59 @@ if [ "$ok" = 1 ]; then
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
     > "$WORK/check.py"
-  printf '\033[36m↓\033[0m 正在下载\n'
+  # dl.py: curl's download piped through it to the file, one progress
+  # line redrawn in place as the bytes arrive (Ann, 2027-01-02): the
+  # shell says the words and the empty bar, dl.py backspaces over the
+  # bar and size alone and says them again fuller, so no line is added and
+  # no Chinese rides after a variable. SIZE is the build's size, put
+  # here by build.py with the SHA-256; a stale copy of another size
+  # stops at 99% or fills the bar and is passed over by check.py, and
+  # the next host's bar starts again over it.
+  printf '%s\n' \
+    'import sys' \
+    '' \
+    'path, total = sys.argv[1], int(sys.argv[2]) or 1' \
+    'full, empty = chr(0x2588), chr(0x2591)' \
+    '' \
+    'def text(pct, got):' \
+    '    n = pct * 10 // 100' \
+    '    return "[" + full * n + empty * (10 - n) + "] %3d%% %.1f / %.1f MB" % (pct, got / 1000000, total / 1000000)' \
+    '' \
+    'width = len(text(0, 0))' \
+    '' \
+    'def bar(pct, got):' \
+    '    global width' \
+    '    line = text(pct, got)' \
+    '    sys.stdout.write("\b" * width + line)' \
+    '    sys.stdout.flush()' \
+    '    width = len(line)' \
+    '' \
+    'got = shown = 0' \
+    'with open(path, "wb") as f:' \
+    '    while True:' \
+    '        piece = sys.stdin.buffer.read(65536)' \
+    '        if not piece:' \
+    '            break' \
+    '        f.write(piece)' \
+    '        got += len(piece)' \
+    '        pct = min(99, got * 100 // total)' \
+    '        if pct != shown:' \
+    '            shown = pct' \
+    '            bar(pct, got)' \
+    'if got >= total:' \
+    '    bar(100, got)' \
+    > "$WORK/dl.py"
+  printf '\033[36m↓\033[0m 正在下载 [░░░░░░░░░░]   0%% 0.0 / %s MB' "$SIZE_MB"
   # Each copy is checked, and the next host tried, by what check.py leaves
   # (the done file), not by exit statuses.
   for base in $BASES; do
     if [ ! -f "$WORK/done" ]; then
       rm -f "$WORK/siboot.zip"
-      curl -fsSL --connect-timeout 20 -o "$WORK/siboot.zip" "$base/$FILE"
+      curl -fsSL --connect-timeout 20 "$base/$FILE" | python3 "$WORK/dl.py" "$WORK/siboot.zip" "$SIZE"
       python3 "$WORK/check.py" "$WORK/siboot.zip" "$SHA256" "$WORK/done"
     fi
   done
+  printf '\n'
   if [ -f "$WORK/done" ]; then
     installed=1
     printf '\033[32m✓\033[0m \033[1m安装完成\033[0m\n'
