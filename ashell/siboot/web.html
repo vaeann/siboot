@@ -2872,10 +2872,14 @@ function drawTabbar() {
       // The bar is built once, so the badge is kept in step here: the
       // same source-update count the Sources tile shows, or none.
       let badge = b.querySelector('.count');
-      if (S.updates.length > 0) {
+      // The tab bar draws before the first state arrives (S is null
+      // while connecting): no count yet, and reading it would stop
+      // the whole page drawing, leaving only the tab bar (Ann).
+      const updates = S && S.updates ? S.updates.length : 0;
+      if (updates > 0) {
         if (!badge) { badge = h('span', {class: 'count'}); b.append(badge); }
-        badge.textContent = S.updates.length;
-        badge.setAttribute('aria-label', S.updates.length + ' updates');
+        badge.textContent = updates;
+        badge.setAttribute('aria-label', updates + ' updates');
       } else if (badge) badge.remove();
     }
   }

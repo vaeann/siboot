@@ -850,7 +850,10 @@ class Page(unittest.TestCase):
         self.assertIn(".tool-tile .count { top: 4px; right: 4px; width: 20px; height: 20px; }", page)
         self.assertIn("#tabbar button .count { top: 1px; right: auto; left: calc(50% + 5px); width: 18px; height: 18px; font-size: 11px; letter-spacing: -.5px; }", page)
         self.assertIn("b.getAttribute('data-tab') === 'tools'", page)
-        self.assertIn("badge.textContent = S.updates.length;", page)
+        # The tab bar draws before the first state arrives: reading
+        # S.updates with S null stopped the page, tab bar alone.
+        self.assertIn("const updates = S && S.updates ? S.updates.length : 0;", page)
+        self.assertIn("badge.textContent = updates;", page)
 
     def test_source_apps_add_to_install_and_packages_say_their_source(self):
         # Ann: a source app adds to Install from its page or by long
