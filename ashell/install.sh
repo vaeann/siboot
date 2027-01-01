@@ -21,7 +21,7 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=bddeaa2a380f1980445f58438ff371383a6d1ea0867b4127448d507db5d8333d
+SHA256=7a77f058d3481804024df715f5047dc777dde0d9d304565fe73291cd59f90e1c
 VERSION="2.6.0(21)"
 BRANCH=beta
 BETA_PUSH=2
@@ -32,6 +32,17 @@ DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
 ok=1
 installed=0
+# The clean terminal lines Ann picked (2027-01-01): title, one line per
+# step, no per-host lines. No Chinese after a variable in any line said
+# here: that printed as mojibake on her iPhone (2027-01-01), so a version
+# or a path rides as printf's argument or on a line of its own.
+if [ "$BETA_PUSH" != 0 ]; then
+  printf '\033[1msiboot V\033[0m %s ' "$VERSION"
+  printf '\033[1;38;5;211m内测版\033[0m %s\n' "$BETA_PUSH"
+else
+  printf '\033[1msiboot V\033[0m %s\n' "$VERSION"
+fi
+printf '\033[38;5;211m━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n'
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
   echo "siboot V 在 a-Shell 或 a-Shell mini 里运行，App Store"
   echo "免费下载。打开其中一个，把这行粘贴进去："
@@ -41,7 +52,8 @@ fi
 if [ "$ok" = 1 ]; then
   rm -rf "$WORK"
   if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
-    echo "siboot V 无法写入 $DOCS。"
+    printf '\033[31m×\033[0m \033[1m无法写入\033[0m\n'
+    echo "$DOCS"
     ok=0
   fi
 fi
@@ -50,25 +62,21 @@ if [ "$ok" = 1 ]; then
   # modules an earlier run left loaded in a-Shell's Python let go first).
   # Written with dash's own printf: a heredoc fed to cat, an a-Shell
   # command, read the terminal instead, and the line hung (2026-12-01).
-  # It says nothing itself, only leaves a status word (empty, mismatch,
-  # or installed and the version): Chinese said from here printed as
-  # mojibake on an iPhone (2026-12-30, again 2027-01-01), so the shell
-  # below says these three in English with echo.
+  # It says nothing itself: Chinese said from here printed as mojibake
+  # on an iPhone (2026-12-30, again 2027-01-01), so the shell below
+  # says each step, and a copy that does not check out is passed over
+  # in silence for the next host.
   printf '%s\n' \
     'import hashlib' \
     'import sys' \
     '' \
-    'path, want, done, status = sys.argv[1:5]' \
+    'path, want, done = sys.argv[1:4]' \
     'try:' \
     '    with open(path, "rb") as f:' \
     '        data = f.read()' \
     'except OSError:' \
     '    data = b""' \
-    'if not data:' \
-    '    result = "empty"' \
-    'elif hashlib.sha256(data).hexdigest() != want:' \
-    '    result = "mismatch"' \
-    'else:' \
+    'if data and hashlib.sha256(data).hexdigest() == want:' \
     '    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:' \
     '        del sys.modules[name]' \
     '    sys.path.insert(0, path)' \
@@ -76,43 +84,32 @@ if [ "$ok" = 1 ]; then
     '    version = update.place(path, want)' \
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
-    '    result = "installed " + version' \
-    'with open(status, "w") as f:' \
-    '    f.write(result + "\n")' \
     > "$WORK/check.py"
-  echo "正在下载 siboot V $VERSION…"
+  printf '\033[36m↓\033[0m 正在下载\n'
   # Each copy is checked, and the next host tried, by what check.py leaves
-  # (the done file), not by exit statuses; its status word is said here.
+  # (the done file), not by exit statuses.
   for base in $BASES; do
     if [ ! -f "$WORK/done" ]; then
-      rm -f "$WORK/siboot.zip" "$WORK/status"
+      rm -f "$WORK/siboot.zip"
       curl -fsSL --connect-timeout 20 -o "$WORK/siboot.zip" "$base/$FILE"
-      python3 "$WORK/check.py" "$WORK/siboot.zip" "$SHA256" "$WORK/done" "$WORK/status"
-      result=""
-      version=""
-      if [ -f "$WORK/status" ]; then
-        read result version < "$WORK/status"
-      fi
-      host=${base#*://}
-      host=${host%%/*}
-      case "$result" in
-        empty) echo "No answer from $host; trying the next." ;;
-        mismatch) echo "The copy from $host is not the build this install line carries." ;;
-        installed) echo "siboot V $version is installed." ;;
-      esac
+      python3 "$WORK/check.py" "$WORK/siboot.zip" "$SHA256" "$WORK/done"
     fi
   done
   if [ -f "$WORK/done" ]; then
     installed=1
-    echo "下次直接输入 sibootv。"
-    echo ""
+    printf '\033[32m✓\033[0m \033[1m安装完成\033[0m\n'
+    printf '\033[2m下次输入\033[0m \033[1msibootv\033[0m \033[2m打开\033[0m\n'
   else
-    echo "siboot V 下载失败。检查网络连接，"
-    echo "刚更新的话等几分钟，"
-    echo "再粘贴一次这行。"
+    printf '\033[31m×\033[0m \033[1m下载失败\033[0m\n'
+    echo "检查网络，刚更新等几分钟"
+    echo "再粘贴一次安装命令"
   fi
   rm -rf "$WORK"
 fi
 if [ "$installed" = 1 ] && [ -z "$SIBOOT_NO_START" ]; then
+  # The title above is the banner: siboot itself does not say it again.
+  SIBOOT_FROM_INSTALL=1
+  export SIBOOT_FROM_INSTALL
   python3 "$DOCS/bin/sibootv"
+  unset SIBOOT_FROM_INSTALL
 fi

@@ -95,7 +95,7 @@ sibootv update   update siboot V
 sibootv log      print the log
 sibootv --version"""
 
-BOLD, DIM, GREEN, RED, CYAN = "1", "2", "32", "31", "36"
+BOLD, DIM, GREEN, RED, CYAN, PINK = "1", "2", "32", "31", "36", "38;5;211"
 # Terminal lines are 34 columns at most: the smallest iPhone upright.
 COLUMNS = 34
 
@@ -896,14 +896,15 @@ def serve(saved, restarted, kept, page="", steps=None):
     from . import app as app_mod
     from . import bridge as bridge_mod
     from . import sidebyside, web
-    if not restarted:
-        say(style(BOLD, "siboot V %s" % VERSION) + (style(DIM, " · ") + style(DIM, "Beta build") + (style(DIM, " %d" % BETA_PUSH) if BETA_PUSH else "") if BRANCH != "main" else ""))
-        credit = "By FrizzleM · siboot V maintained by vaeann"
-        if spoken:
-            credit = language.translate(credit, spoken)
-        for line in wrapped(credit):
-            say(style(DIM, line), as_is=True)
-        say()
+    # From install.sh the title is already said there (its clean lines,
+    # Ann 2027-01-01); saying it again would double it.
+    from_install = os.environ.pop("SIBOOT_FROM_INSTALL", "") == "1"
+    if not restarted and not from_install:
+        say(style(BOLD, "siboot V") + " " + style(DIM, VERSION)
+            + (" " + style(BOLD + ";" + PINK, "Beta build")
+               + (style(BOLD + ";" + PINK, " %d" % BETA_PUSH) if BETA_PUSH else "")
+               if BRANCH != "main" else ""))
+        say(style(PINK, "━" * 24), as_is=True)
         first_start()
         local_network_first()
     port = free_port(saved.port if saved else None)
@@ -987,7 +988,8 @@ def open_page(bridge, running, restarted, moved, page=""):
     elif not bridge.present(url, ashell.context()) and (moved or not restarted):
         show_page(url)
     if not restarted:
-        say(style(GREEN, "▶") + " " + style(BOLD, "siboot V runs in this window."))
+        say(style(GREEN, "▶") + " " + style(BOLD, "siboot V runs in this window.")
+            + "  " + style(DIM, "By FrizzleM · siboot V maintained by vaeann"), as_is=True)
         if not bridge.shown():
             lines("Type quit to close it, log for its log, refresh to refresh your apps, help for the rest.", DIM)
 
