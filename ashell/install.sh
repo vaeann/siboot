@@ -21,10 +21,10 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=c792dd65899a3dfd18f0f7ff9c305e5ace1250cfe193006ab0b456a69e2935aa
+SHA256=bddeaa2a380f1980445f58438ff371383a6d1ea0867b4127448d507db5d8333d
 VERSION="2.6.0(21)"
 BRANCH=beta
-BETA_PUSH=3
+BETA_PUSH=2
 FILE=ashell/bin/siboot.zip
 BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://cdn.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastly.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://gcore.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastgit.cc/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://gh-proxy.com/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH}"
 
@@ -51,10 +51,9 @@ if [ "$ok" = 1 ]; then
   # Written with dash's own printf: a heredoc fed to cat, an a-Shell
   # command, read the terminal instead, and the line hung (2026-12-01).
   # It says nothing itself, only leaves a status word (empty, mismatch,
-  # or installed and the version): a-Shell's printf mangles the Chinese
-  # it is handed, UTF-8 and \u escapes alike, so check.py printed
-  # mojibake on an iPhone (2026-12-30, again 2027-01-01). The shell
-  # below says the Chinese with echo, whose bytes arrive intact.
+  # or installed and the version): Chinese said from here printed as
+  # mojibake on an iPhone (2026-12-30, again 2027-01-01), so the shell
+  # below says these three in English with echo.
   printf '%s\n' \
     'import hashlib' \
     'import sys' \
@@ -97,9 +96,9 @@ if [ "$ok" = 1 ]; then
       host=${base#*://}
       host=${host%%/*}
       case "$result" in
-        empty) echo "$host 没有响应，换下一个。" ;;
-        mismatch) echo "$host 上的包和这条安装命令带的版本对不上。" ;;
-        installed) echo "siboot V $version 已安装。" ;;
+        empty) echo "No answer from $host; trying the next." ;;
+        mismatch) echo "The copy from $host is not the build this install line carries." ;;
+        installed) echo "siboot V $version is installed." ;;
       esac
     fi
   done

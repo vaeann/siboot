@@ -205,7 +205,7 @@ class InstallLine(unittest.TestCase):
         self.assertIn("curl -fsSL %s/install.sh | sh" % site.url, out)
         out = subprocess.run(["/bin/dash"], input=script, capture_output=True, timeout=60,
                              env=dict(env, SIBOOT_NO_START="1")).stdout.decode()
-        self.assertIn("siboot V 2.6.0-beta.1 已安装。", out)
+        self.assertIn("siboot V 2.6.0-beta.1 is installed.\n", out)
         self.assertIn("siboot V 2.6.0-beta.1 is the newest.", siboot_says("update"))
         sha = publish("2.6.0-beta.2")
         self.assertIn("Updated to 2.6.0-beta.2.", siboot_says("update"))
@@ -225,11 +225,10 @@ class InstallLine(unittest.TestCase):
             for bad in ("<<", "$(", "`"):
                 self.assertNotIn(bad, line)
             self.assertNotRegex(line, r"^\s*(exit|cd)\b")
-        # check.py is written by printf, which mangles Chinese in a-Shell,
-        # UTF-8 and \u escapes alike (Ann's iPhone printed mojibake for
-        # 已安装, 2026-12-30 and again 2027-01-01): its lines stay ASCII,
-        # carry no escapes, and print nothing. It leaves a status word
-        # and the shell says the Chinese with echo.
+        # Chinese said by check.py printed as mojibake on Ann's iPhone
+        # (2026-12-30, again 2027-01-01): its lines stay ASCII, carry no
+        # escapes, and print nothing. It leaves a status word and the
+        # shell says these three in English with echo.
         writing = False
         for line in code:
             if "printf '%s" in line:
@@ -247,8 +246,8 @@ class InstallLine(unittest.TestCase):
         r = self.install(home, self.site.url + "/bad " + self.site.url)
         out = r.stdout.decode()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("%s 上的包和这条安装命令带的版本对不上。" % self.site.url[7:], out)
-        self.assertIn("siboot V %s 已安装。" % build.version(), out)
+        self.assertIn("The copy from %s is not the build this install line carries.\n" % self.site.url[7:], out)
+        self.assertIn("siboot V %s is installed.\n" % build.version(), out)
         self.assertIn("下次直接输入 sibootv。", out)
         docs = os.path.join(home, "Documents")
         self.assertFalse(os.path.exists(os.path.join(docs, ".siboot", "install")))
@@ -265,7 +264,7 @@ class InstallLine(unittest.TestCase):
         empty = tempfile.mkdtemp(prefix="siboot-home-")
         os.makedirs(os.path.join(empty, "Documents"))
         r = self.install(empty, self.site.url + "/bad " + self.site.url + "/none")
-        self.assertIn("%s 没有响应，换下一个。" % self.site.url[7:], r.stdout.decode())
+        self.assertIn("No answer from %s; trying the next.\n" % self.site.url[7:], r.stdout.decode())
         self.assertIn("siboot V 下载失败。", r.stdout.decode())
         self.assertFalse(os.path.exists(os.path.join(empty, "Documents", "bin", "sibootv")))
 
