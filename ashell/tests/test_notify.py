@@ -97,6 +97,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(items, [])
 
 
+    def test_a_kept_catch_up_recounts_its_apps(self):
+        # Queued for two apps, one deleted before it rings: the kept
+        # catch-up keeps its time but says the one app left.
+        items = notify.plan([(at(2, 6), "LiveContainer"),
+                             (at(2, 7), "SideStore")], [24, 6],
+                            now=NOW, first_enable=True)
+        again = notify.plan([(at(2, 6), "LiveContainer")], [24, 6],
+                            now=NOW + 600, keep=items)
+        catch = next(i for i in again if i["lead"] == 0)
+        self.assertEqual((catch["count"], catch["names"]),
+                         (1, ["LiveContainer"]))
+
+
 class Words(unittest.TestCase):
     def setUp(self):
         state.save_settings({"language": "zh-Hans"})
@@ -205,6 +218,9 @@ class PicksAndPermission(unittest.TestCase):
         self.assertEqual([i["id"] for i in old],
                          [i for i in cleared if i in
                           ("siboot-v-expiry-100-12h", "siboot-v-expiry-100-6h")])
+        # A delivered test notification is taken back too, so its old
+        # names and count don't stay in Notification Center.
+        self.assertIn(notify.TEST_ID, cleared)
         self.assertEqual(queued, [i["id"] for i in items])
         self.assertEqual([i["id"] for i in done], queued)
         self.assertEqual([i["id"] for i in notify.scheduled()], queued)
@@ -225,6 +241,72 @@ class PicksAndPermission(unittest.TestCase):
             notify.permission, notify.sync, app_mod.ashell.is_ashell = old
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[0], seen[1])
+
+
+class OpeningCheck(unittest.TestCase):
+    def bare_app(self):
+        app = app_mod.App.__new__(app_mod.App)
+        app.lock = threading.RLock()
+        app.i = {"apps": [], "notify": {"permission": "not_asked",
+                                        "next": None}}
+        app.local = threading.local()
+        app.headless = False
+        app.busy = lambda: False
+        app.session = object()
+        return app
+
+    def test_gone_apps_are_forgotten_on_opening(self):
+        from siboot import customize, install
+        entries = [install.Installed(bundle_id="a.one", name="One"),
+                   install.Installed(bundle_id="a.two", name="Two")]
+        saved = (install.installed, install.save,
+                 customize.of_installed, customize.forget_installed_icon,
+                 app_mod.services.installed_apps)
+        forgotten = []
+        install.installed = lambda: list(entries)
+        install.save = lambda kept: entries.__setitem__(
+            slice(None), kept)
+        customize.of_installed = lambda bid: type(
+            "C", (), {"forget": lambda self: forgotten.append(bid)})()
+        customize.forget_installed_icon = lambda bid: None
+        app_mod.services.installed_apps = lambda s: [
+            {"CFBundleIdentifier": "a.one"}]
+        app = self.bare_app()
+        app.device_for_tool = lambda: object()
+        app.mobile = type("M", (), {
+            "begin": lambda self, name, quiet=False: object(),
+            "finish": lambda self, action: None})()
+        replanned = []
+        app.notify_reschedule = lambda: replanned.append(True)
+        try:
+            app.opening_check()
+        finally:
+            (install.installed, install.save, customize.of_installed,
+             customize.forget_installed_icon,
+             app_mod.services.installed_apps) = saved
+        self.assertEqual([e.bundle_id for e in entries], ["a.one"])
+        self.assertEqual(forgotten, ["a.two"])
+        self.assertEqual(replanned, [True])
+
+    def test_an_unreachable_iphone_forgets_nothing(self):
+        from siboot import install
+        entries = [install.Installed(bundle_id="a.one", name="One")]
+        saved = install.installed, install.save
+        install.installed = lambda: list(entries)
+        install.save = lambda kept: self.fail("nothing may be saved")
+        app = self.bare_app()
+        app.device_for_tool = lambda: (_ for _ in ()).throw(
+            RuntimeError("no route"))
+        app.mobile = type("M", (), {
+            "begin": lambda self, name, quiet=False: object(),
+            "finish": lambda self, action: None})()
+        replanned = []
+        app.notify_reschedule = lambda: replanned.append(True)
+        try:
+            app.opening_check()
+        finally:
+            install.installed, install.save = saved
+        self.assertEqual(replanned, [True])
 
 
 if __name__ == "__main__":

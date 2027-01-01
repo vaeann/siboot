@@ -6,6 +6,7 @@ or LocalDevVPN), the addresses this iPhone reaches itself at with no VPN
 
 import re
 import socket
+import struct
 import subprocess
 
 from .. import state
@@ -323,3 +324,88 @@ def links_of(text):
 
 def links():
     return links_of(run_ifconfig()[0])
+
+
+# Ann: the connection state follows the network near-live without a full
+# probe every few seconds -- watch only the interface list (cheap, no
+# packets), and run the full check when it changes: the hotspot bridge
+# appearing or sleeping away, Wi-Fi joining or leaving, mobile data, the
+# loopback tunnel. Only these interfaces can move the state.
+_WATCHED = re.compile(r"(en|bridge|pdp_ip|utun|ipsec)\d+$")
+
+
+def _watch_key(entries):
+    return tuple(sorted(e for e in entries if _WATCHED.fullmatch(e[0])))
+
+
+def watch_key_of(text):
+    """The watched slice of `ifconfig`'s output: (interface, up, address,
+    peer) for each address on a watched interface, sorted. Two equal keys
+    mean nothing the connection state reads has moved."""
+    entries = []
+    for i in parse_ifconfig(text):
+        up = "UP" in i["flags"]
+        entries += [(i["name"], up, e["addr"], e["peer"] or "") for e in i["inet"]]
+        entries += [(i["name"], up, a.split("%")[0], "") for a in i["inet6"]]
+    return _watch_key(entries)
+
+
+def _sockaddr_text(at):
+    """An IPv4/IPv6 sockaddr's address text at `at`, or None. Darwin's
+    layout: length, family, then the address (IPv4 at +4, IPv6 at +8)."""
+    import ctypes
+    if not at:
+        return None
+    family = ctypes.string_at(at + 1, 1)[0]
+    if family == socket.AF_INET:
+        return socket.inet_ntop(socket.AF_INET, ctypes.string_at(at + 4, 4))
+    if family == socket.AF_INET6:
+        return socket.inet_ntop(socket.AF_INET6, ctypes.string_at(at + 8, 16))
+    return None
+
+
+def _watch_key_native():
+    """`watch_key_of`'s key from getifaddrs: no subprocess, no packets.
+    None when it can't be read here (not Darwin, or nothing watched came
+    back -- then ifconfig, proven on the device, answers instead)."""
+    import ctypes
+    try:
+        lib = ctypes.CDLL(None)
+        head = ctypes.c_void_p()
+        if lib.getifaddrs(ctypes.byref(head)) != 0 or not head.value:
+            return None
+    except (OSError, AttributeError):
+        return None
+    try:
+        entries, at = [], head.value
+        while at:
+            # struct ifaddrs: next, name, flags, addr, netmask, dstaddr, data
+            nxt, name_at, flags, addr, _mask, dst = struct.unpack_from(
+                "QQIxxxxQQQ", ctypes.string_at(at, 48))
+            name = ctypes.string_at(name_at).decode("utf-8", "replace") if name_at else ""
+            text = _sockaddr_text(addr)
+            if name and text:
+                entries.append((name, bool(flags & 0x1), text, _sockaddr_text(dst) or ""))
+            at = nxt
+        return _watch_key(entries) or None
+    except (OSError, ValueError, struct.error):
+        return None
+    finally:
+        lib.freeifaddrs(head)
+
+
+_native_watch = None      # None untried, False unavailable here
+
+
+def watch_key():
+    """The interface list's watched slice now, or None when neither
+    getifaddrs nor ifconfig could read it."""
+    global _native_watch
+    if _native_watch is not False:
+        key = _watch_key_native()
+        if key is not None:
+            _native_watch = True
+            return key
+        _native_watch = False
+    text = run_ifconfig()[0]
+    return watch_key_of(text) if text.strip() else None

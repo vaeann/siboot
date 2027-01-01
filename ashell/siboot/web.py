@@ -930,6 +930,9 @@ def action(app, r, web):
                 return {"ok": True, "on": on, "message": "" if on else why}
             if r.get("manual") is True:
                 return dict(ok=True, **app.check_connection())
+            if r.get("watch") is True:
+                app.watch_network(r.get("backup") is True)
+                return ok
             app.check_network(r.get("backup") is True)
             return ok
         if a == "mobile_note":

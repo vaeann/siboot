@@ -716,6 +716,22 @@ class Way(unittest.TestCase):
         self.app.check_network()
         self.until(lambda s: s["device"]["reach"] == "network", "off Wi-Fi")
 
+    def test_the_light_watch_checks_only_when_the_list_moves(self):
+        # Ann: 1.5-second interface-list watch on the status pages -- the
+        # first look is the baseline, an unchanged list asks nothing, a
+        # moved one runs the full check once.
+        from siboot.pairing import netinfo
+        self.app = app_mod.App()
+        keys = iter([(("bridge100", True, "172.20.10.1", ""),)] * 2 + [()])
+        self.patch(netinfo, "watch_key", lambda: next(keys))
+        asked = []
+        self.patch(self.app, "check_network", lambda backup=False: asked.append(backup))
+        self.app.watch_network(backup=True)
+        self.app.watch_network(backup=True)
+        self.assertEqual(asked, [])
+        self.app.watch_network(backup=True)
+        self.assertEqual(asked, [True])
+
     def test_check_connection_dials_both_ways_and_says(self):
         """Ann: the check really verifies (StartSession), it doesn't just
         knock on 62078: verified is ready, no address is network, a network

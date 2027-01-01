@@ -227,6 +227,17 @@ a { color: var(--accent); text-decoration: none; }
 .entry-value { flex: 0 1 auto; min-width: 0; max-width: 45%; color: var(--secondary);
                font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry-head .chev { flex: none; color: var(--muted); }
+/* Ann: the iPhone entry's state is pinned to the right edge and never
+   jumps while loading -- no width cap, no ellipsis, no spinner taking
+   room. A state change crossfades in place (see update()): the old
+   words fade out over the new ones, right edges aligned. */
+.entry-head.iphone-head .entry-value { flex: none; max-width: none; overflow: visible;
+                                       text-overflow: clip; position: relative;
+                                       text-align: right; }
+.iphone-head .fade-value { display: block; white-space: nowrap; }
+.iphone-head .fade-ghost { position: absolute; right: 0; top: 50%;
+                           transform: translateY(-50%); white-space: nowrap;
+                           pointer-events: none; }
 /* Settings, one set of measures (Ann): every card the same padding and
    the same gap to the next, labels black at 17, values at 15, notes
    13/1.45 flush with the card edge. Control kinds keep their own
@@ -1381,6 +1392,19 @@ function morph(parent, next) {
 
 function update(o, n) {
   if (n._own) return;             // something else draws in it
+  // A fade-value's words changed: keep the old ones as a ghost over
+  // the new, fading out while the new fade in, and glide the box
+  // width so the right edge never jumps (Ann's seamless refresh).
+  let ghost = null, fromW = 0;
+  if (!reduced && o.nodeType === 1 && o.classList.contains('fade-value') &&
+      o.parentElement && o.textContent !== n.textContent) {
+    fromW = o.parentElement.getBoundingClientRect().width;
+    ghost = o.cloneNode(true);
+    ghost.classList.add('fade-ghost');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost._leaving = true;        // morph leaves it to its animation
+    o.parentElement.appendChild(ghost);
+  }
   if (o.nodeType !== 1) {
     if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue;
     return;
@@ -1396,6 +1420,16 @@ function update(o, n) {
   }
   o._on = n._on;
   morph(o, Array.from(n.childNodes));
+  if (ghost) {
+    const box = o.parentElement, toW = box.getBoundingClientRect().width;
+    if (Math.abs(toW - fromW) > 1)
+      box.animate([{width: fromW + 'px'}, {width: toW + 'px'}],
+                  {duration: 300, easing: EASE});
+    o.animate([{opacity: 0}, {opacity: 1}], {duration: 300, easing: EASE});
+    const a = ghost.animate([{opacity: 1}, {opacity: 0}],
+                            {duration: 300, easing: EASE, fill: 'forwards'});
+    a.onfinish = a.oncancel = () => ghost.remove();
+  }
 }
 
 function columnar(el) {
@@ -5576,8 +5610,9 @@ function settingsBody() {
           secondary('Use', useAnisette)),
         h('div', {class: 'rows'}, pageRow('Client config', Object.keys(clientSaved()).length ? 'Custom' : 'Default',
           () => openSettings('anisette'), {note: 'What siboot V tells Apple it is'}))]),
-    card(entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d)), ui.iphoneOpen,
-        () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
+    card(entryHead('phone', 'iPhone',
+        h('span', {class: 'fade-value ' + reachStatus(d)[1]}, reachText(d)),
+        ui.iphoneOpen, () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }, 'iphone-head'),
       iphoneMore,
       // Folded shut, the developer-mode result stays in sight under
       // the entry instead of hidden in the fold.
@@ -6618,7 +6653,16 @@ render();
 poll();
 ping();
 act('check', null, true);
-setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
+// Ann: only the pages that show the connection state watch the network --
+// Install and Settings. Every 1.5 s the interface list alone is read
+// (no packets); a change runs the full check at once, so the hotspot
+// sleeping away flips the state near-live. The 30-second full check stays
+// as the backstop for what the list can't see. Other pages ask neither.
+const statusPage = () => ui.route === 'install' || ui.route === 'settings';
+setInterval(() => { if (S && !document.hidden && statusPage() && !busy())
+  act('check', {watch: true, backup: ui.route === 'settings'}, true); }, 1500);
+setInterval(() => { if (S && !document.hidden && statusPage() && !busy())
+  act('check', ui.route === 'settings' ? {backup: true} : null, true); }, 30000);
 // While Loopback's steps are open, it's checked often: they close once it answers.
 setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', {backup: true}, true); }, 3000);
 })();

@@ -150,6 +150,11 @@ def plan(entries, leads, now=None, first_enable=False, keep=()):
                   and i.get("at", 0) > now
                   and any(i.get("expires") == e and e - now > 2 * 3600
                           for e, _ in batches)), None)
+    if catch is not None:
+        # Kept for its time, not its words: an app deleted since it was
+        # queued must not stay in the names or the count.
+        names = next(names for e, names in batches if e == catch["expires"])
+        catch["count"], catch["names"] = len(names), _shown(names)
     if catch is None and first_enable and batches:
         expires, names = batches[0]
         if 2 * 3600 < expires - now <= 24 * 3600:
@@ -403,7 +408,7 @@ def sync(items):
     """The queued reminders become `items`: the old plan is taken back
     first. Returns the items actually queued."""
     with _lock:
-        old = [i["id"] for i in scheduled()] + list(OLD_TEST_IDS)
+        old = [i["id"] for i in scheduled()] + [TEST_ID] + list(OLD_TEST_IDS)
         queued = []
 
         def work(o, center):

@@ -928,7 +928,15 @@ class Page(unittest.TestCase):
         self.assertIn("pairedRow(d),", page)
         self.assertIn("onclick: () => go('tools/pairing')", page)
         self.assertIn("reachRow(d),", page)
-        self.assertIn("entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d))", page)
+        # Ann: the iPhone entry's state is pinned right and never jumps
+        # while loading -- no spinner slot, no ellipsis cap; a change
+        # crossfades in place (fade-value plus its fading ghost).
+        self.assertIn("entryHead('phone', 'iPhone',", page)
+        self.assertIn("'iphone-head')", page)
+        self.assertIn(".entry-head.iphone-head .entry-value { flex: none; max-width: none; overflow: visible;", page)
+        self.assertIn("class: 'fade-value ' + reachStatus(d)[1]", page)
+        self.assertIn(".iphone-head .fade-ghost { position: absolute; right: 0;", page)
+        self.assertNotIn("load-slot", page)
         self.assertNotIn("reach-help", page)
         self.assertIn("class: 'row status-check tappable'", page)
         self.assertIn("disabled: ui.checking, 'data-k': 'Connection'", page)
@@ -1280,6 +1288,18 @@ class Page(unittest.TestCase):
             zh = json.load(f)
         self.assertEqual(zh["1 file"], "1 个文件")
         self.assertEqual(zh["%@ files"], "%@ 个文件")
+
+    def test_iphone_status_names_are_anns_short_ones(self):
+        # Ann: the iPhone summary reads 开热点免回环 / 蜂窝回环 /
+        # 配对文件非本机, not the longer old names.
+        with open(os.path.join(helpers.ROOT, "siboot", "assets", "lang", "zh-Hans.json"),
+                  encoding="utf-8") as f:
+            zh = json.load(f)
+        self.assertEqual(zh["Direct needs hotspot"], "开热点免回环")
+        self.assertEqual(zh["Loopback needs Airplane Mode"], "蜂窝回环")
+        self.assertEqual(zh["Pairing file is not for this iPhone"], "配对文件非本机")
+        for old in ("免回环需开热点", "回环需飞行模式", "配对文件不是这台的"):
+            self.assertNotIn(old, zh.values())
 
     def test_pairing_guides_name_pair_with_siboot_v(self):
         # Ann: Settings lists “Pair with siboot V” (Side by Side:

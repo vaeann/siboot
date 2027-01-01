@@ -693,6 +693,19 @@ class WifiInterface(unittest.TestCase):
         self.assertFalse(netinfo.links().wifi)
         self.assertIsNone(netinfo.discover()["wifi"])
 
+    def test_watch_key_moves_only_with_the_network(self):
+        # Ann: the light watch -- the hotspot bridge sleeping away or the
+        # loopback tunnel going must move the key; unrelated interfaces
+        # (awdl and friends) must not.
+        key = netinfo.watch_key_of(EN2)
+        self.assertIn(("bridge100", True, "172.20.10.1", ""), key)
+        self.assertIn(("utun4", True, "10.7.1.1", "10.7.0.1"), key)
+        no_hotspot = EN2.replace("bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+                                 "\tinet 172.20.10.1 netmask 0xfffffff0 broadcast 172.20.10.15\n", "")
+        self.assertNotEqual(netinfo.watch_key_of(no_hotspot), key)
+        noisy = EN2 + "awdl0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n\tinet6 fe80::1%awdl0 prefixlen 64\n"
+        self.assertEqual(netinfo.watch_key_of(noisy), key)
+
     def test_the_routed_address_first_then_en0(self):
         text = EN2.replace("en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n",
                            "en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n\tinet 10.0.0.5 netmask 0xffffff00\n")

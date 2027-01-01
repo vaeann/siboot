@@ -462,9 +462,10 @@ class App:
             pass
         self.rescue_custom()
         if ashell.is_ashell():
-            # Refresh reminders are replanned on opening, from the local
-            # records alone; off the phone there is no center to ask.
-            threading.Thread(target=self.notify_reschedule, daemon=True,
+            # On opening, once: apps deleted from the Home Screen are
+            # forgotten and the reminders replanned without them (Ann).
+            # Off the phone there is no center to ask.
+            threading.Thread(target=self.opening_check, daemon=True,
                              name="notify").start()
 
     @staticmethod
@@ -491,6 +492,58 @@ class App:
             return self.listed[2], self.listed[3]
 
     # ------------------------------------------------- refresh reminders
+
+    def forget_gone(self, on_device, only=None):
+        """Records of apps no longer on the iPhone, forgotten: deleted
+        from the Home Screen or by another tool, they would otherwise
+        stay in My apps and in the reminders' names and count. An empty
+        `on_device` proves nothing and forgets nothing. `only` limits
+        the forgetting to those bundle ids (a refresh of one app).
+        Returns the forgotten bundle ids."""
+        if not on_device:
+            return []
+        gone = [e.bundle_id for e in install.installed()
+                if e.bundle_id not in on_device
+                and (only is None or e.bundle_id in only)]
+        if gone:
+            log("apps: gone from the iPhone, so forgotten: %s" % ", ".join(gone))
+            install.save([e for e in install.installed()
+                          if e.bundle_id not in gone])
+            for bundle_id in gone:
+                customize.of_installed(bundle_id).forget()
+                customize.forget_installed_icon(bundle_id)
+            with self.lock:
+                self.i["apps"] = None
+        return gone
+
+    def opening_check(self):
+        """Once on opening (Ann): are the recorded apps still on the
+        iPhone? One deleted from the Home Screen is forgotten and the
+        reminders replanned without its name. Quiet throughout -- no
+        popup asks for a hotspot or Loopback for this; where the
+        iPhone can't be reached as things are, the records stand and
+        the reminders are replanned from them alone, as before."""
+        try:
+            recorded = {e.bundle_id for e in install.installed()}
+            # Only where a tunnel can open as things are: dialling
+            # otherwise can search a minute for an endpoint that isn't
+            # there, holding the session lock against the user's task.
+            if recorded and not self.busy() and (self.session is not None
+                    or self.direct_ready() or self.backup_on()):
+                self.local.quiet = True
+                action = self.mobile.begin("Checking apps", quiet=True)
+                try:
+                    session = self.device_for_tool()
+                    on_device = [_text(a, "CFBundleIdentifier")
+                                 for a in services.installed_apps(session)]
+                    # Only what was recorded at opening: an app being
+                    # installed meanwhile isn't in the list just read.
+                    self.forget_gone(on_device, only=recorded)
+                finally:
+                    self.mobile.finish(action)
+        except Exception as e:
+            log("apps: the opening check couldn't read the iPhone (%s)" % e)
+        self.notify_reschedule()
 
     def notify_reschedule(self, first_enable=False, ask=False):
         """Settings › Refresh reminders: the queued notifications are
@@ -1033,6 +1086,28 @@ class App:
                     self._looking = False
 
         threading.Thread(target=look, daemon=True, name="route").start()
+
+    def watch_network(self, backup=False):
+        """Ann: pages that show the connection state ask this every second
+        or two; pages without one don't ask at all. Only the interface
+        list is read (netinfo.watch_key: no packets, no dialling) and the
+        full check runs when it changes -- the hotspot bridge sleeping
+        away flips the state in a second or two instead of at the
+        30-second check, which stays as the backstop for what the list
+        can't see (a tunnel that's there but doesn't answer). The first
+        look, and one after a gap away from those pages, only sets the
+        baseline: entering the page already checked in full."""
+        if self.busy():
+            return
+        key = netinfo.watch_key()
+        if key is None:
+            return
+        now = time.monotonic()
+        with self.lock:
+            was, at = getattr(self, "_watch_key", None), getattr(self, "_watch_at", 0)
+            self._watch_key, self._watch_at = key, now
+        if was is not None and key != was and now - at <= 10:
+            self.check_network(backup=backup)
 
     def refresh_device(self, record=None):
         """The page's device again from `record` (the saved one by default),
@@ -3022,6 +3097,10 @@ class App:
                            "original_id": record.original_id if record else "",
                            "icon": customize.installed_icon(bid, record.ipa) if record else "",
                            "profiles": own_profiles})
+        # An app deleted from the Home Screen is forgotten here too,
+        # so its record leaves My apps and the reminders below.
+        self.forget_gone([_text(a, "CFBundleIdentifier") for a in apps])
+        kept = install.installed()
         listed.sort(key=lambda a: (a["expires"], a["name"]))
         # The device's own expiry is the true one (refreshed elsewhere,
         # say): write it back to the record the reminders read.
@@ -3057,13 +3136,9 @@ class App:
             on_device = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(session)]
         except Exception:
             on_device = []
-        gone = [e.bundle_id for e in entries if on_device and e.bundle_id not in on_device]
+        gone = self.forget_gone(on_device,
+                                only={e.bundle_id for e in entries})
         if gone:
-            log("refresh: gone from the iPhone, so forgotten: %s" % ", ".join(gone))
-            install.save([e for e in install.installed() if e.bundle_id not in gone])
-            for bundle_id in gone:
-                customize.of_installed(bundle_id).forget()
-                customize.forget_installed_icon(bundle_id)
             entries = [e for e in entries if e.bundle_id not in gone]
         done, failed, resigned = [], [], []
         groups = self.signers(entries)
