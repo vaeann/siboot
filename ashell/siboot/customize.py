@@ -371,6 +371,35 @@ def _icon_cache(bundle_id, ipa_path):
     return state.path(os.path.join("icons", "%s-%s.png" % (_safe(bundle_id), mark.hexdigest()[:16])))
 
 
+def _cached_icons(bundle_id):
+    """This app's cached icon files. The name is matched whole, so an app
+    whose identifier merely starts with this one's keeps its own."""
+    folder = state.path("icons")
+    pattern = re.compile(re.escape(_safe(bundle_id)) + r"-[0-9a-f]{16}\.png\Z")
+    try:
+        return [os.path.join(folder, n) for n in os.listdir(folder) if pattern.match(n)]
+    except OSError:
+        return []
+
+
+def _keep_one_icon(bundle_id, keep=None):
+    """One cached icon per app, never a pile: a newer IPA extracts to a new
+    name, and the older copies go. `keep` is the current one; without it
+    the newest stays, for when the IPA itself is gone."""
+    cached = _cached_icons(bundle_id)
+    if keep is None:
+        try:
+            keep = max(cached, key=os.path.getmtime)
+        except ValueError:
+            return
+    for path in cached:
+        if path != keep:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 def installed_icon(bundle_id, ipa_path):
     """An installed app's icon for My apps, as a data URI, or "": the icon it
     was customized with, else its own from the IPA siboot kept (extracted
@@ -378,19 +407,20 @@ def installed_icon(bundle_id, ipa_path):
     big IPA isn't reopened on every load)."""
     changed = of_installed(bundle_id).icon(120)
     if changed:
+        _keep_one_icon(bundle_id)
         return "data:image/png;base64," + base64.b64encode(changed).decode()
     if not ipa_path or not os.path.isfile(ipa_path):
         # The kept IPA may be deleted from Downloads; its icon stays.
-        folder, prefix = state.path("icons"), _safe(bundle_id) + "-"
         try:
-            cached = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(prefix)]
-            with open(max(cached, key=os.path.getmtime), "rb") as f:
+            newest = max(_cached_icons(bundle_id), key=os.path.getmtime)
+            with open(newest, "rb") as f:
                 data = f.read()
         except (OSError, ValueError):
             return ""
+        _keep_one_icon(bundle_id, newest)
         return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
+    cache = _icon_cache(bundle_id, ipa_path)
     try:
-        cache = _icon_cache(bundle_id, ipa_path)
         with open(cache, "rb") as f:
             data = f.read()
     except OSError:
@@ -401,23 +431,18 @@ def installed_icon(bundle_id, ipa_path):
         try:
             state.write_private(cache, data)
         except OSError:
-            pass
+            return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
+    _keep_one_icon(bundle_id, cache)
     return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
 
 
 def forget_installed_icon(bundle_id):
     """Drops an installed app's cached icons, for when it's forgotten."""
-    folder = state.path("icons")
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return
-    for name in names:
-        if name.startswith(_safe(bundle_id) + "-"):
-            try:
-                os.remove(os.path.join(folder, name))
-            except OSError:
-                pass
+    for path in _cached_icons(bundle_id):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def contents(path):

@@ -329,6 +329,31 @@ class Page(Case):
         os.remove(path)
         self.assertEqual(customize.installed_icon("com.b.TEAM", path), "")
 
+    def test_cached_icons_never_pile_up(self):
+        """One cached icon per app: a newer IPA's replaces the older copies
+        instead of joining them, and a same-prefix app keeps its own."""
+        icons = {"CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["I60x60"]}}}
+        path = os.path.join(scratch("icon-pile"), "A.ipa")
+        folder = state.path("icons")
+        os.makedirs(folder, exist_ok=True)
+        stray = os.path.join(folder, "com.pile.TEAM-0123456789abcdef.png")
+        neighbour = os.path.join(folder, "com.pile.TEAM-x-0123456789abcdef.png")
+        for p in (stray, neighbour):
+            with open(p, "wb") as f:
+                f.write(png(120))
+        make_ipa(path, app_files(info=icons, more=[(APP + "I60x60@2x.png", png(120), 0o644)]))
+        self.assertTrue(customize.installed_icon("com.pile.TEAM", path))
+        mine = [n for n in os.listdir(folder) if n.startswith("com.pile.TEAM-")]
+        self.assertEqual(len(mine), 2)          # the current one, and the neighbour's
+        self.assertFalse(os.path.exists(stray))
+        self.assertTrue(os.path.exists(neighbour))
+        # A newer copy again: still one of its own.
+        make_ipa(path, app_files(info=icons, more=[(APP + "I60x60@2x.png", png(120) + b"new", 0o644)]))
+        self.assertTrue(customize.installed_icon("com.pile.TEAM", path))
+        mine = [n for n in os.listdir(folder)
+                if n.startswith("com.pile.TEAM-") and n != os.path.basename(neighbour)]
+        self.assertEqual(len(mine), 1)
+
     def test_choices_are_kept_for_the_app(self):
         """By its own identifier: a newer copy has them, but for the version
         set for the older one; another app doesn't."""
