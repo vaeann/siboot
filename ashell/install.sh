@@ -87,34 +87,32 @@ if [ "$ok" = 1 ]; then
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
     > "$WORK/check.py"
-  # dl.py: curl's download piped through it to the file, one progress
-  # line redrawn in place as the bytes arrive (Ann, 2027-01-02): the
-  # shell says the words and the empty bar, dl.py backspaces over the
-  # bar and size alone and says them again fuller, so no line is added and
-  # no Chinese rides after a variable. SIZE is the build's size, put
-  # here by build.py with the SHA-256; a stale copy of another size
-  # stops at 99% or fills the bar and is passed over by check.py, and
-  # the next host's bar starts again over it.
+  # dl.py: curl's download piped through it to the file, the two
+  # progress lines redrawn in place as the bytes arrive (Ann,
+  # 2027-01-02): the size on the words' line, the bar under it. The
+  # shell says the words and the empty bar; dl.py rewrites the bar
+  # line, steps up to rewrite the size alone (11 columns in, past
+  # the arrow, a space, the four words and a space), and steps back
+  # down, so no line is added and no Chinese rides after a variable.
+  # SIZE is the build's size, put here by build.py with the SHA-256;
+  # a stale copy of another size stops at 99% or fills the bar and
+  # is passed over by check.py, and the next host's lines start
+  # again over them.
   printf '%s\n' \
     'import sys' \
     '' \
     'path, total = sys.argv[1], int(sys.argv[2]) or 1' \
     'full, empty = chr(0x2588), chr(0x2591)' \
     '' \
-    'def text(pct, got):' \
-    '    n = pct * 10 // 100' \
-    '    return "[" + full * n + empty * (10 - n) + "] %3d%% %.1f / %.1f MB" % (pct, got / 1000000, total / 1000000)' \
-    '' \
-    'width = len(text(0, 0))' \
-    '' \
     'def bar(pct, got):' \
-    '    global width' \
-    '    line = text(pct, got)' \
-    '    sys.stdout.write("\b" * width + line)' \
+    '    n = pct * 10 // 100' \
+    '    line = " [" + full * n + empty * (10 - n) + "] %3d%%" % pct' \
+    '    size = "%.1f / %.1f MB" % (got / 1000000, total / 1000000)' \
+    '    sys.stdout.write("\r" + line + "\033[1A\r\033[11C" + size + "\033[1B\r")' \
     '    sys.stdout.flush()' \
-    '    width = len(line)' \
     '' \
     'got = shown = 0' \
+    'bar(0, 0)' \
     'with open(path, "wb") as f:' \
     '    while True:' \
     '        piece = sys.stdin.buffer.read(65536)' \
@@ -129,7 +127,7 @@ if [ "$ok" = 1 ]; then
     'if got >= total:' \
     '    bar(100, got)' \
     > "$WORK/dl.py"
-  printf '\033[36m↓\033[0m 正在下载 [░░░░░░░░░░]   0%% 0.0 / %s MB' "$SIZE_MB"
+  printf '\033[36m↓\033[0m 正在下载 0.0 / %s MB\n [░░░░░░░░░░]   0%%' "$SIZE_MB"
   # Each copy is checked, and the next host tried, by what check.py leaves
   # (the done file), not by exit statuses.
   for base in $BASES; do

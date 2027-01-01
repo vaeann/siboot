@@ -257,12 +257,12 @@ class InstallLine(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("not the build", out)  # a bad copy is passed over in silence
         self.assertIn("正在下载", out)
-        # One progress line, redrawn in place: the empty bar, then
-        # backspaces over it and the full bar at 100%, no line added.
+        # Two progress lines, redrawn in place (Ann, 2027-01-02): the
+        # size on the words' line, the bar under it, then the full
+        # bar at 100% and the size stepped up to and rewritten.
         mb = "%.1f" % (len(self.zip) / 1000000)
-        self.assertIn("[░░░░░░░░░░]   0%% 0.0 / %s MB" % mb, out)
-        width = len("[░░░░░░░░░░]   0%% 0.0 / %s MB" % mb)
-        self.assertIn("\b" * width + "[██████████] 100%% %s / %s MB" % (mb, mb), out)
+        self.assertIn("正在下载 0.0 / %s MB\n [░░░░░░░░░░]   0%%" % mb, out)
+        self.assertIn("\r [██████████] 100%%\033[1A\r\033[11C%s / %s MB\033[1B\r" % (mb, mb), out)
         self.assertIn("安装完成", out)
         self.assertIn("下次输入", out)
         self.assertIn("sibootv", out)
