@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import helpers  # noqa: E402
 from helpers import identity, macho, make_ipa, scratch  # noqa: E402
 from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, mobiledata, sources, state, web  # noqa: E402
-from siboot.apple import gsa, portal  # noqa: E402
+from siboot.apple import anisette, gsa, portal  # noqa: E402
 from siboot.device import jit, services  # noqa: E402
 from siboot.pairing import identity as pairing_identity, netinfo  # noqa: E402
 from siboot.sign import bundle, p12  # noqa: E402
@@ -707,6 +707,112 @@ class Page(unittest.TestCase):
         self.assertIsNone(web.certificate_link("data=%%%"))
         self.assertEqual(web.percent_decode("a%2Bb%zz%4"), b"a+b%zz%4")
 
+    def test_an_error_popup_and_a_note_wait_their_turn(self):
+        """Ann: progress in its button, errors a popup. The popup has
+        its own slot: a note and a new task don't overwrite it, a
+        second error queues behind it, and reading it clears neither
+        the install's card nor the note behind it."""
+        app = app_mod.App()
+        app.i["run"]["error"] = "install stopped"
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: (_ for _ in ()).throw(
+            app_mod.Failure("first"))))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertEqual(app.snapshot()["error_popup"], {"title": "Reading", "error": "first"})
+        app.note("certs", "Use SideStore's certificate", result="done")
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: (_ for _ in ()).throw(
+            app_mod.Failure("second"))))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        app.dismiss("error")
+        self.assertEqual(app.snapshot()["error_popup"]["error"], "second")
+        app.dismiss("error")
+        snap = app.snapshot()
+        self.assertIsNone(snap["error_popup"])
+        self.assertEqual(snap["task"]["result"], "done")       # the note, not dropped
+        self.assertEqual(snap["run"]["error"], "install stopped")
+        app.dismiss("task")
+        self.assertEqual(app.snapshot()["run"]["error"], "install stopped")
+        # An unread note isn't overwritten by a new task either: it
+        # waits, and is said when the task ends.
+        app.note("location", "Route", result="arrived")
+        self.assertTrue(app.spawn_task("portal", "Reading", lambda a: "read"))
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertEqual(app.snapshot()["task"]["result"], "read")
+        app.dismiss()                       # the default: the task alone
+        self.assertEqual(app.snapshot()["task"]["result"], "arrived")
+        self.assertEqual(app.snapshot()["run"]["error"], "install stopped")
+
+    def test_cancelling_a_refresh_is_silent(self):
+        app = app_mod.App()
+        started = threading.Event()
+        def job(a):
+            started.set()
+            for _ in range(500):
+                a.check_cancel()
+                time.sleep(0.01)
+        self.assertTrue(app.spawn_task("portal", "Reading", job))
+        self.assertTrue(started.wait(2))
+        app.cancel_task()
+        self.assertIsNone(app.snapshot()["task"])
+        for _ in range(200):
+            if not app.busy():
+                break
+            time.sleep(0.01)
+        self.assertIsNone(app.snapshot()["task"])
+        self.assertIsNone(app.snapshot()["error_popup"])
+
+    def test_progress_and_errors_stay_where_they_were_started(self):
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertNotIn("taskBox('signing')", page)     # no signing task any more
+        self.assertIn("ui.side.picker, ui.side.net, ui.keptOpen, S.downloads", page)
+        self.assertIn("...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])", page)
+        self.assertIn("!ui.iphoneOpen && taskBox('settings')", page)
+        self.assertIn("S.error_popup", page)
+        self.assertIn("act('cancel_task')", page)
+        self.assertIn("t.title === 'Reading the developer portal'", page)   # only reading hides in the button
+        self.assertIn("'task running stuck'", page)                          # a change stays in reach
+        self.assertIn("!S.error_popup && h('p', {class: 'error'}, error)", page)
+        self.assertIn("!r.running && r.error && !stopped && !ui.runPopup", page)
+
+    def test_the_account_card_swaps_its_middle_whole(self):
+        """Ann: signed out, three features (personal signing, device
+        pairing, sideloading) in a card as tall as signed in; the
+        three rows arrive together once the team is read, never the
+        email first with the rest fading in under it."""
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        order = [page.index("feature('%s'" % kind) for kind in ("signing", "pair", "sideload")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn(".acct-body { height: 146px; }", page)
+        self.assertIn("else if (progress) shown = ui.acctShown;", page)
+        self.assertIn("'data-k': 'acct-' + shown.email", page)
+        # One pane at a time, in flow: the cross-fading absolute panes
+        # left the three rows overlapping when the leaving pane's
+        # animation was cancelled and it was never removed (Ann).
+        self.assertIn(".acct-pane { height: 100%; }", page)
+        self.assertNotIn("classList.contains('acct-pane')", page)
+        # The first feature's class must not be 'sign': the road page's
+        # limit-sign circle (.sign) squeezed that row into a 44px
+        # red-ringed disc and centred its text over the next row --
+        # the overlap in Ann's screenshots, not the pane swap.
+        self.assertIn(".acct-feature.signing {", page)
+        self.assertNotIn("feature('sign',", page)
+        self.assertNotIn(".acct-feature.sign {", page)
+        # Ann: the three rows centred as one block; the first icon is
+        # an iOS-style signature, not a person.
+        self.assertIn("grid-template-columns: minmax(0, max-content)", page)
+        self.assertIn("M3.2 19.4h17.6", page)
+        self.assertNotIn("M14 10.7a3.4 3.4", page)
+
     def test_the_page_sets_text_never_markup(self):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
@@ -723,7 +829,7 @@ class Page(unittest.TestCase):
         self.assertIn('id="collapse-all"', page)
         self.assertIn("ui.route === 'settings' && ui.portal === null && !ui.about", page)
         self.assertIn("settingsUnfolded() && window.scrollY > 160", page)
-        self.assertIn("ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = false", page)
+        self.assertIn("ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = ui.notifyOpen = false", page)
         self.assertIn("ui.log = null", page)
         self.assertIn("window.scrollTo({top: 0", page)
         self.assertIn("bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 18px)", page)
@@ -734,6 +840,26 @@ class Page(unittest.TestCase):
         self.assertIn('d="M6 4l6 5.5 6-5.5M6 20l6-5.5 6 5.5"', page)
         # The disc stays 52px; the chevrons sit smaller inside it.
         self.assertIn("#collapse-all .icon { width: 19px; height: 19px;", page)
+
+    def test_check_device_row_changes_state_in_place(self):
+        # Ann: checking showed a second "Checking device connection"
+        # row over the fading "Check device connection", then "Check
+        # complete" over "Checking", then a blank row. The morph key
+        # changed with the label, so each state was inserted as a new
+        # row while the old one folded away. One stable key, one row.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("'data-k': 'check-device'", page)
+        self.assertNotIn("'data-k': ui.checking", page)
+        # The direct-with-backup note under the status rows is gone
+        # (Ann), not rendered as an empty line.
+        self.assertNotIn("until it is set up, Loopback software is still used", page)
+        self.assertIn("d.direct ? (d.backup ? null", page)
+        self.assertIn("deviceNote && meta(deviceNote)", page)
+        # Ann: when the check lands the three refreshed rows must not
+        # deepen in colour -- no checked tint on them, ever.
+        self.assertNotIn(".row.status-check.checked", page)
+        self.assertNotIn("ui.checkDone ? ' checked'", page)
 
     def test_an_unfolded_entry_title_keeps_the_folded_margins(self):
         # Ann: unfolding a Settings entry moved its title down -- the
@@ -748,27 +874,80 @@ class Page(unittest.TestCase):
             page = f.read()
         self.assertIn(".card:has(> .entry-head),\n"
                       ".card:has(> .log-head) { padding: 8px 16px 20px; margin-block: -4px; }", page)
-        self.assertIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
-                      '.card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }', page)
+        self.assertIn('.card:has(> .entry-head[aria-expanded="false"]) { padding-bottom: 8px; }', page)
         self.assertNotIn('.card:has(> .entry-head[aria-expanded="false"]),\n'
                          '.card:has(> .log-head[aria-expanded="false"]) { padding: 8px 16px;', page)
 
-    def test_the_connection_state_has_a_help_mark(self):
-        # Ann: a ? after the short connection state opens what it means,
-        # one explanation per state, closed with Got it. The folded entry
-        # keeps just the short state.
+    def test_unused_profiles_fold_away_by_default(self):
+        # Ann: the unused profiles list runs long (every extension and
+        # older copy), so it folds like a Settings group -- the head
+        # carries the count and chevron, and the note and rows only
+        # show once unfolded.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
+        self.assertIn("unusedOpen: false", page)
+        self.assertIn("entryHead('file', 'Unused profiles', String(S.unused.length), ui.unusedOpen,", page)
+        self.assertIn("ui.unusedOpen && meta('Made for App IDs", page)
+        self.assertIn("ui.unusedOpen && h('div', {class: 'rows'}, S.unused.map(unused))", page)
+        self.assertNotIn("sectionTitle('file', 'Unused profiles')", page)
+
+    def test_sideloaded_apps_fold_away_by_default(self):
+        # Ann: the sideloaded apps list folds like Unused profiles --
+        # the head "All sideloaded apps on this iPhone" carries the
+        # count and chevron, rows only show once unfolded.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("appsOpen: false", page)
+        self.assertIn("entryHead('apps', 'All sideloaded apps on this iPhone', String(apps.length), ui.appsOpen,", page)
+        self.assertIn("ui.appsOpen && (apps.length ? h('div', {class: 'rows'}, apps.map(row))", page)
+        # Both folds must be in the tools body signature, or toggling
+        # them re-renders to the same signature and nothing moves.
+        self.assertIn("ui.search, ui.appsOpen, ui.unusedOpen,", page)
+
+    def test_sideloaded_apps_count_down_past_sixty_days(self):
+        # Ann: a TestFlight app's subtitle counts down like siboot V's
+        # own ("67 days 5 hours ... · TestFlight"), never "Until <date>", even
+        # past 60 days; unused profiles keep the date.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("expiry(a.expires, 'countdown')", page)
+        self.assertIn("mode !== 'countdown' && days > 60", page)
+        self.assertIn("expiry(p.expires, 'date')", page)
+
+    def test_the_connection_state_row_opens_its_explanation(self):
+        # Ann: three of the four status rows are tappable whole, each
+        # with the same muted chevron -- Paired jumps to Tools ›
+        # Pairing, Connection opens what the state means (one
+        # explanation per state, closed with Got it; the ? is gone),
+        # Backup connection opens Loopback's steps and its button
+        # below is gone. Developer Mode isn't tappable but keeps the
+        # empty chevron column, so the values share one right edge.
+        # The folded entry keeps just the short state.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("pairedRow(d),", page)
+        self.assertIn("onclick: () => go('tools/pairing')", page)
         self.assertIn("reachRow(d),", page)
-        self.assertIn("entryHead('phone', 'iPhone', reachText(d)", page)
-        self.assertIn("class: 'reach-help'", page)
-        self.assertIn("icon('help')", page)
+        self.assertIn("entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d))", page)
+        self.assertNotIn("reach-help", page)
+        self.assertIn("class: 'row status-check tappable'", page)
+        self.assertIn("disabled: ui.checking, 'data-k': 'Connection'", page)
+        self.assertIn("chevSlot(!ui.checking)", page)
+        self.assertIn("chevSlot(onclick && !ui.checking)", page)
+        self.assertIn("d.vpn == null || (d.direct && !d.vpn) ? 'muted'", page)
+        self.assertNotIn("secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal)", page)
+        self.assertIn(".iphone-more .chev-slot { flex: none; width: 21px;", page)
+        self.assertIn("color: var(--muted); }", page)
         # SF questionmark.circle proportions, redrawn: round outline,
         # centred hook into a short stem, solid dot.
         self.assertIn("help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"
                       "M9.4 9.3a2.6 2.5 0 1 1 2.6 2.5v1.9M12 16.6v.01'", page)
         self.assertIn("primary('Got it', closeLocal)", page)
         self.assertEqual(page.count("seconds idle"), 1)
+        # Ann: every settings value sits at 15px, labels black at 17.
+        self.assertIn(".settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }", page)
+        self.assertIn(".settings-card .row .k { color: var(--text); }", page)
+        self.assertNotIn("reach-row", page)
 
     def test_the_log_actions_are_icon_only(self):
         # Ann: refresh/copy/delete in the log head lose the button frame,
@@ -776,11 +955,30 @@ class Page(unittest.TestCase):
         # spinning refresh and the delete confirm stay.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn(".log-actions .btn.small { width: 36px; min-height: 36px; padding: 0; border: 0; background: none;",
+        self.assertIn(".log-actions .btn.small { width: 44px; min-height: 44px; padding: 0; border: 0; background: none;",
                       page)
         self.assertIn(".log-actions .btn.small.danger { color: var(--negative); }", page)
         self.assertIn("cls: ui.logLoading ? 'spinning' : ''", page)
         self.assertIn("localPopup({title: 'Delete the log?'", page)
+
+    def test_settings_one_set_of_measures(self):
+        # Ann: the settings page's 28 mismatches, style only -- one
+        # card padding/gap, black 17 labels, 15 values, 13/1.45 notes,
+        # 44 buttons, one chevron size, grey checking and grey
+        # loopback-off while direct works.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn(".card.settings-card { padding: 16px; }", page)
+        self.assertIn("for (const el of cards) el.classList.add('settings-card');", page)
+        self.assertIn(".settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }", page)
+        self.assertIn(".meta { color: var(--secondary); font-size: 13px; line-height: 1.45; }", page)
+        self.assertIn(".subhead { font-size: 15px; font-weight: 600; color: var(--text);", page)
+        self.assertIn("h('span', {class: 'muted'}, 'Checking…')", page)
+        self.assertIn("min-height: 44px; padding: 6px 4px", page)   # notify pills
+        self.assertIn(".btn.notify-test { width: 100%; min-height: 44px;", page)
+        self.assertIn("class: 'check-slot'", page)
+        self.assertIn(".entry-head.nav .chev { color: var(--accent); }", page)
+        self.assertNotIn("ui.dlOpen && !all.length && meta('No downloads yet.')", page)
 
     def test_my_apps_shows_each_apps_own_icon(self):
         # Ann: My apps shows the app's own icon, not the default download
@@ -798,11 +996,101 @@ class Page(unittest.TestCase):
         # straight away, no chevron, and collapse-all leaves it alone.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("card(sectionTitle('power', raw('siboot V ' + S.version))", page)
+        self.assertIn("card(sectionTitle('power', raw('siboot V ' + S.version)", page)
         self.assertNotIn("aboutOpen", page)
         self.assertIn("secondary('Check for updates', () => act('update'), {disabled: busy()}),\n"
-                      "        secondary('Add to Home Screen'", page)
+                      "        secondary('Desktop start', desktopStartPopup),", page)
         self.assertIn("secondary('Quit siboot V', quitPopup", page)
+
+    def test_version_choice_shows_the_current_channel_version(self):
+        # Ann, option C: folded, Version choice says only the current
+        # channel and its version on the right -- the newest by default,
+        # read while folded; unreadable shows nothing, and a version
+        # picked by hand is shown as it is without reading.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';", page)
+        self.assertIn("said && h('span', {class: 'meta said version'}, said)", page)
+        # Against the chevron, not centred by space-between (Ann's shot).
+        self.assertIn(".section-toggle .said.version { margin-left: auto;", page)
+        self.assertIn("act('load_latest', null, true)", page)
+        app = self.app
+        try:
+            app.choose_build(catalog.SIDESTORE, catalog.STABLE)
+            with unittest.mock.patch.object(
+                    catalog, "latest",
+                    return_value=catalog.Release("3.8.16", "https://example.test/x.ipa", "v3.8.16")) as latest:
+                app.load_latest()
+                for _ in range(100):
+                    if app.snapshot()["latest"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(app.snapshot()["latest"],
+                                 {"key": "sidestore|stable", "version": "3.8.16"})
+                app.load_latest()       # already read: not asked again
+                self.assertEqual(latest.call_count, 1)
+            app.choose_build(catalog.SIDESTORE, catalog.NIGHTLY)
+            self.assertIsNone(app.snapshot()["latest"])
+            with unittest.mock.patch.object(catalog, "latest",
+                                            side_effect=catalog.CatalogError("no")):
+                app.load_latest()
+                for _ in range(100):
+                    if app.snapshot()["latest"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(app.snapshot()["latest"],
+                                 {"key": "sidestore|nightly", "version": None})
+            with app.lock:
+                app.i["choice"]["version"] = catalog.Release("3.8.15", "https://example.test/y.ipa", "v3.8.15")
+                app.i["latest"] = None
+            with unittest.mock.patch.object(catalog, "latest") as latest:
+                app.load_latest()
+                latest.assert_not_called()
+        finally:
+            app.choose_build(catalog.SIDEINSTALLER, catalog.STABLE)
+
+    def test_anisette_servers_are_probed_on_unfolding(self):
+        # Ann: unfolding Settings › Anisette server asks each server
+        # whether it answers, in parallel, on its own row; unfolding
+        # again within five minutes doesn't ask again, "Check again"
+        # does, and generated-on-this-iPhone asks nothing.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("act('anisette_probe', null, true)", page)
+        self.assertIn("Date.now() - ui.aniProbeAsked.at >= 300000", page)
+        self.assertIn("act('anisette_probe', {force: true}, true)", page)
+        self.assertIn("ms >= 1000 ? 'slow' : 'ok'", page)
+        app = self.app
+        answers = {anisette.SERVERS[0]: 320, anisette.SERVERS[1]: None}
+        try:
+            with unittest.mock.patch.object(anisette, "local_enabled", return_value=False), \
+                    unittest.mock.patch.object(anisette, "chosen", return_value=None), \
+                    unittest.mock.patch.object(anisette, "probe",
+                                               side_effect=lambda u: answers.get(u, 900)) as probe:
+                app.probe_anisette()
+                for _ in range(200):
+                    shown = app.snapshot()["anisette_probe"]
+                    if shown and not shown["checking"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(len(shown["results"]), len(anisette.SERVERS))
+                self.assertEqual(shown["results"][anisette.SERVERS[0]], 320)
+                self.assertIsNone(shown["results"][anisette.SERVERS[1]])
+                app.probe_anisette()    # unfolded again: five minutes not up
+                self.assertEqual(probe.call_count, len(anisette.SERVERS))
+                app.probe_anisette(force=True)
+                for _ in range(200):
+                    if not app.snapshot()["anisette_probe"]["checking"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(probe.call_count, 2 * len(anisette.SERVERS))
+            with unittest.mock.patch.object(anisette, "local_enabled", return_value=True), \
+                    unittest.mock.patch.object(anisette, "probe") as probe:
+                app.probe_anisette(force=True)
+                probe.assert_not_called()
+        finally:
+            with app.lock:
+                app.i["anisette_probe"] = None
 
     def test_requirement_card_buttons_are_centred(self):
         # Ann: the requirement cards centre their buttons across the
@@ -828,7 +1116,9 @@ class Page(unittest.TestCase):
         self.assertNotIn("icon: 'hotspot'", page)
         self.assertIn("note('link', 'warning', 'Direct needs hotspot'", page)
         self.assertIn("'Direct needs hotspot': ['link', 'warning']", page)
-        self.assertIn("popup({icon: 'link', tone: 'warning', title: 'Never show again'", page)
+        self.assertIn("popup({icon: 'link', tone: 'warning', title: 'Turn off this reminder'", page)
+        self.assertIn("Turn this off and the tip will no longer show. To bring it back, turn on", page)
+        self.assertNotIn("Close this and the tip will never show again", page)
         self.assertIn("popup({icon: 'link', tone: 'warning', title: HOTSPOT_MISSING[0]", page)
         self.assertIn("q.stage === 'hotspot' ? 'link'", page)
         self.assertIn("primary('Turn on Personal Hotspot', turnOnHotspot, {small: true, icon: 'wifi', disabled: ui.hotspotTurning})", page)
@@ -855,16 +1145,29 @@ class Page(unittest.TestCase):
         self.assertIn("primary('Add shortcut', () => openLink(HOTSPOT_SHORTCUT))", page)
         self.assertNotIn("Get the Control Hotspot shortcut", page)
         self.assertIn("knobSwitch('Turn Personal Hotspot on automatically', !!(S.settings || {}).auto_hotspot,", page)
-        # Ann: no countdown wait or its setting; the hotspot step in
-        # the install steps is the notice, ? for why, Cancel of its own.
+        # Ann (A): the hotspot card's buttons share the row evenly at
+        # 44 tall, a hairline above the automatic switch row; other
+        # note cards keep their centred buttons.
+        self.assertIn("'req note' + (extra ? ' hotspot-note' : '')", page)
+        self.assertIn(".req.note.hotspot-note .btns { flex-wrap: nowrap; }", page)
+        self.assertIn(".req.note.hotspot-note .btns .btn { flex: 1 1 0; min-width: 0; min-height: 44px;", page)
+        self.assertIn("border-top: 1px solid var(--hairline); padding-top: 12px; }", page)
+        # Ann: the old flow restored -- no countdown wait or its
+        # setting, and no hotspot step in the install steps either;
+        # the shortcut runs at once at Open the device link, or the
+        # manual popup asks. No ? and no Cancel of its own anywhere.
         self.assertNotIn("hotspot_delay", page)
         self.assertNotIn("Wait before turning it on", page)
-        self.assertIn("function hotspotStep()", page)
-        self.assertIn("'Turning on Personal Hotspot'", page)
-        self.assertIn("icon: 'help', title: 'Turning on Personal Hotspot'", page)
-        self.assertIn("'Needed with no VPN; cancelling uses Loopback instead'", page)
-        self.assertIn("act('hotspot_cancel')", page)
-        self.assertIn("st !== 'done' && h('button', {class: 'linkish step-cancel'", page)
+        self.assertNotIn("hotspotStep", page)
+        self.assertNotIn("'Turning on Personal Hotspot'", page)
+        self.assertNotIn("hotspot_steps", page)
+        self.assertNotIn("step-help", page)
+        self.assertNotIn("'Needed with no VPN'", page)
+        self.assertNotIn("act('hotspot_cancel')", page)
+        self.assertNotIn("step-cancel", page)
+        # One shared step list draws this iPhone's install and theirs.
+        self.assertIn("function installSteps(steps) {", page)
+        self.assertEqual(page.count("installSteps(r.steps)"), 2)
         self.assertIn("(S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement)", page)
         # “I understand” on the hotspot card writes the same dismissal
         # the reminder card uses, the card stays away while it holds,
@@ -884,12 +1187,18 @@ class Page(unittest.TestCase):
         self.assertIn("if (hotspotTipOff() || ui.noteDismissed === 'Direct needs hotspot') return null;", page)
         self.assertIn("title === 'Direct needs hotspot' && hotspotTipOff() ? null : NOTE_LOOK[title]", page)
         self.assertIn("switchNoteRow('Turn on hotspot tip', null, 'hotspot_tip')", page)
+        # Ann: Device IP is the switches box's last row, not a box of
+        # its own below it.
+        self.assertIn("d.backup && pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp))),", page)
+        self.assertNotIn("d.backup && h('div', {class: 'rows'},\n        pageRow('Device IP'", page)
         self.assertIn("(S.settings || {}).hotspot_tip]), statusNote)", page)
         self.assertIn("(S.settings || {}).hotspot_tip]), requirement)", page)
         with open(os.path.join(helpers.ROOT, "siboot", "state.py"), encoding="utf-8") as f:
             self.assertIn('"hotspot_tip": True', f.read())
         self.assertIn("note('wifi', 'warning', 'Join Wi-Fi',", page)
-        self.assertIn("'To connect without Loopback, set up a direct connection first.'", page)
+        self.assertIn("'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, '", page)
+        self.assertNotIn("siboot V connects to this iPhone over Wi-Fi. Join a network, then try again.", page)
+        self.assertNotIn("To connect without Loopback, set up a direct connection first.", page)
         self.assertIn("ui.noteDismissed = 'Loopback not connected'; render();", page)
         self.assertIn("if (ui.noteDismissed === 'Loopback not connected') return null;", page)
 
@@ -941,8 +1250,9 @@ class Page(unittest.TestCase):
         # not plain “Auto” — that word stays for the language picker.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("entryHead('lock', 'Anisette server', S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate'", page)
-        self.assertIn("meta('Auto rotate tries each server in turn.')", page)
+        self.assertIn("entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'", page)
+        self.assertIn("switchNoteRow('Generate anisette on this iPhone'", page)
+        self.assertIn("'Auto rotate tries each server in turn.'", page)
         self.assertIn("radio('Auto rotate', !S.anisette", page)
         self.assertIn("h('option', {value: ''}, 'Auto')", page)
 
@@ -953,7 +1263,7 @@ class Page(unittest.TestCase):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("h('span', {class: 'entry-title'}, 'Running log')", page)
-        self.assertIn("ui.log == null && h('span', {class: 'entry-value'}, 'View run history')", page)
+        self.assertIn("h('span', {class: 'entry-value'}, 'View run history')", page)
         self.assertIn("'aria-label': 'Running log'", page)
         self.assertNotIn("h('span', {class: 'entry-title'}, 'Log')", page)
 
@@ -976,7 +1286,7 @@ class Page(unittest.TestCase):
         # “Pair with siboot V (Side by Side)”), so every guide —
         # Picture in Picture included — says that, never the old
         # name without the V. The record rows read short (Ann):
-        # 免回环可用 / 免回环不可用 / 回环可用 / 待验证 / 不是本机
+        # 免回环可用 / 免回环不可用 / 回环可用 / 记录待验证 / 不是本机记录
         # (Ann: a standalone 直连 label is unclear; 免回环直连 stays
         # in explanatory sentences, and the button is 设置免回环),
         # labels keep 记录, badge stays on the same line.
@@ -988,11 +1298,36 @@ class Page(unittest.TestCase):
         self.assertNotIn("Pair with siboot (Side by Side)", page)
         self.assertNotIn("Pair with siboot again", page)
         self.assertNotIn("Pair with siboot at", page)
-        self.assertIn("'Direct connection available', 'Direct connection not supported'", page)
-        self.assertIn("'Loopback available', 'No VPN connection'", page)
-        self.assertIn("'Not this iPhone'", page)
-        self.assertIn("'Still to verify'", page)
-        self.assertIn(".row.record-row .k { flex: none; white-space: nowrap; }", page)
+        self.assertIn("'Direct connection available', 'Direct connection not supported',", page)
+        self.assertIn("'Record still to verify', directLocal)", page)
+        self.assertIn("'Loopback available', 'No VPN connection',", page)
+        # Ann: RemotePairing pending says 需开回环验证 (turn on
+        # Loopback to verify); Lockdown pending stays 记录待验证.
+        self.assertIn("'Turn on Loopback to verify', () => loopbackLocal(true),", page)
+        # Ann: Loopback's popup reads by entry -- a connection card
+        # just turning it on (打开回环, no record, no direct pitch),
+        # the RemotePairing record row explaining the record first
+        # (本机回环, with Import pairing file). The old iOS-only and
+        # have-a-computer texts are gone.
+        self.assertIn("title: record ? 'Backup connection' : 'Turn on Loopback'", page)
+        self.assertIn("record && importPairingButton({})", page)
+        self.assertIn("'Turn on Loopback to connect to this iPhone. Loopback is turned on", page)
+        self.assertNotIn("iOS only lets siboot V connect", page)
+        self.assertNotIn("Have a computer? With a pairing file made there", page)
+        self.assertNotIn("WHY_LOOPBACK", page)
+        # Ann: with Lockdown verified, RemotePairing pending is no
+        # orange warning -- grey badge.
+        self.assertIn("verdictOf(d, 'lockdown') === 'verified')];", page)
+        self.assertIn(".record-mark.quiet { color: var(--muted); }", page)
+        self.assertIn('"Not this iPhone\'s record"', page)
+        # Ann: each record row carries the blue question mark after
+        # its name and the whole row opens that record's setup popup
+        # (Lockdown direct, RemotePairing Loopback), pressed like
+        # Settings' tappable rows; no chevron, badge unchanged.
+        self.assertIn("h('span', {class: 'k'}, name, icon('help', 'record-help'))", page)
+        self.assertIn(".row.record-row .k { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }", page)
+        self.assertIn(".row.record-row:active { background: var(--control); }", page)
+        self.assertIn(".row.record-row .record-help { width: 17px; height: 17px; color: #0a84ff; }", page)
         self.assertIn(".row.record-row .record-mark { flex: none; margin-left: 0; }", page)
         self.assertNotIn("No direct connection", page)
         with open(os.path.join(helpers.ROOT, "siboot", "assets", "lang", "zh-Hans.json"),
@@ -1004,8 +1339,13 @@ class Page(unittest.TestCase):
         self.assertNotIn("设置直连", zh)
         self.assertNotIn("直连可用", zh)
         self.assertIn('"Loopback available": "回环可用"', zh)
-        self.assertIn('"Still to verify": "待验证"', zh)
-        self.assertIn('"Not this iPhone": "不是本机"', zh)
+        self.assertIn('"Record still to verify": "记录待验证"', zh)
+        self.assertIn('"Turn on Loopback to verify": "需开回环验证"', zh)
+        self.assertIn('打开回环就能连接这台 iPhone。回环在免费的 WireGuard App 里打开，'
+                      '只在这台 iPhone 上运行，只传输 siboot V 的连接，不会经过你的上网流量。', zh)
+        self.assertIn('回环在免费的 WireGuard App 里打开，只在这台 iPhone 上运行，'
+                      '只传输 siboot V 的连接，不会经过你的上网流量。', zh)
+        self.assertIn("\"Not this iPhone's record\": \"不是本机记录\"", zh)
         self.assertIn('"Lockdown record": "Lockdown 记录"', zh)
         self.assertIn('"RemotePairing record": "RemotePairing 记录"', zh)
         self.assertNotIn("不能免回环直连", zh)
@@ -1185,11 +1525,12 @@ class Page(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("pip close ok", done.stdout)
 
-    def test_connection_notes_only_on_install_expiry_everywhere(self):
+    def test_connection_notes_and_expiry_only_on_install(self):
         # Ann: a reminder card like the install page's requirement
         # cards. The six connection states that need something done
-        # show on the Install page only; apps expiring soon show on
-        # every page except My apps (where “Refresh now” lands). One
+        # and apps expiring soon show on the Install page only —
+        # Ann: the expiry card squeezed the Tools grid, so no other
+        # page shows it (My apps' list already says it). One
         # at a time, gone when the state is good. “I understand”
         # closes it for that state only — another state shows again, a
         # restart shows it again, and there is no never-show. It stays
@@ -1205,7 +1546,8 @@ class Page(unittest.TestCase):
         self.assertIn("ui.noteDismissed = title; render();", page)
         self.assertIn("secondary('I understand'", page)
         self.assertIn("if (!S || S.run.running || ui.route === 'myapps') return null;", page)
-        self.assertIn("if (ui.route !== 'install') return expiryNote();", page)
+        self.assertIn("if (ui.route !== 'install') return null;", page)
+        self.assertNotIn("return expiryNote();\n  const look", page)
         self.assertIn("if (requirement()) return null;", page)
         # Ann: unpaired, pairing is the only prompt — requirement()
         # returns before its Join Wi-Fi / Turn on Loopback / Couldn't
@@ -1223,7 +1565,7 @@ class Page(unittest.TestCase):
         # is picked in statusNote: hotspot or direct setup).
         self.assertIn("'Pair first': ['Go pair', () => go('tools/pairing')]", page)
         self.assertIn("'Loopback is off': ['Set up Loopback', () => loopbackLocal()]", page)
-        self.assertIn("'Check pairing file': ['Pair again', () => go('tools/pairing')]", page)
+        self.assertIn("'Check pairing file': ['Go pair', () => go('tools/pairing')]", page)
         self.assertNotIn("'Direct needs hotspot': ['", page.split("const NOTE_JUMP")[1].split("};")[0])
         # The seventh card: apps expiring within two days (or expired)
         # in the local install records, behind a bad connection, with
@@ -1234,16 +1576,17 @@ class Page(unittest.TestCase):
         self.assertIn("ui.expiryDismissed = soon; render();", page)
         self.assertIn("expiringApps(), ui.expiryDismissed", page)
         # Ann: every page's skeleton carries the note slot under its
-        # header/title — expiry everywhere — except My apps, whose
+        # header/title — filled on Install alone — except My apps, whose
         # skeleton has no note slot at all. Install keeps the
         # requirement card in the same place, right after it. The
         # slot is filled once, generically, wherever it exists.
-        # Ann: when an update and another note both show, the update
-        # card is the topmost card, the notes under it — on Install
-        # and on Settings, the two pages that carry it.
+        # Ann: the automatic update card shows on Install alone,
+        # above the notes there; Settings carries no update slot,
+        # only its Check for updates button at the bottom.
         self.assertIn("['top', 'header', 'update', 'note', 'req', 'app'", page)
         self.assertIn("['top', 'title', 'note', 'grid']", page)
-        self.assertIn("['top', 'header', 'update', 'note', 'body', 'footer']", page)
+        self.assertIn("['top', 'header', 'note', 'body', 'footer']", page)
+        self.assertNotIn("['top', 'header', 'update', 'note', 'body', 'footer']", page)
         self.assertIn("else if (r === 'myapps') skeleton(['top', 'header', 'body'], dir);", page)
         self.assertIn("else skeleton(['top', 'header', 'note', 'body'], dir);", page)
         self.assertNotIn("'top', 'note'", page)
@@ -1278,7 +1621,7 @@ class Page(unittest.TestCase):
         const directLocal = () => 'direct', turnOnHotspot = () => 'hotspot', checkConnection = () => {};
         const loopbackLocal = () => {}, hotspotTipOff = () => false;
         const importPairingButton = o => ({label: (o || {}).label || 'Import pairing file'}), knobSwitch = () => ({}), h = () => ({});
-        const neverHotspotTip = () => {}, PAIRING_FILE = '', WHY_LOOPBACK = 'why', TRY_OTHER = 'try';
+        const neverHotspotTip = () => {}, PAIRING_FILE = '', TRY_OTHER = 'try';
         const primary = (label, onclick, o) => ({label, onclick, o});
         const secondary = (label, onclick, o) => ({label, onclick, o});
         const noteCard = (ic, tone, title, text, buttons, extra, close) =>
@@ -1297,7 +1640,7 @@ class Page(unittest.TestCase):
         let card = statusNote();
         assert.strictEqual(card.title, 'Loopback needs Airplane Mode');
         assert.ok(card.text.endsWith(
-          'Set up a direct connection, and Personal Hotspot connects without Loopback.'));
+          'Set up a direct connection, and Personal Hotspot connects without Airplane Mode.'));
         assert.deepStrictEqual(labels(card), ['Set up direct connection', 'I understand']);
         assert.strictEqual(card.buttons[0].o.icon, 'bolt');
         assert.strictEqual(requirement(), null);
@@ -1315,8 +1658,10 @@ class Page(unittest.TestCase):
         setup({paired: true, reach: 'network', mobile: true, direct: false});
         card = requirement();
         assert.strictEqual(card.title, 'Join Wi-Fi');
-        assert.ok(card.text.endsWith(
-          'To connect without Loopback, set up a direct connection first.'));
+        assert.strictEqual(card.text,
+          'On cellular only, siboot V cannot connect to this iPhone: there is no direct-connection record, ' +
+          'and Loopback is off. Join Wi-Fi and turn on Loopback, or tap “Set up direct connection” to import ' +
+          'a record, then turn on Personal Hotspot to connect.');
         assert.deepStrictEqual(labels(card), ['Set up direct connection', 'I understand']);
         assert.strictEqual(statusNote(), null);
         // Understood: neither card repeats the state, expiry shows.
@@ -1331,7 +1676,11 @@ class Page(unittest.TestCase):
         setup({paired: true, reach: 'network', mobile: true, direct: true});
         assert.strictEqual(requirement().title, 'Direct needs hotspot');
         setup({paired: true, reach: 'loopback', mobile: false, direct: false});
-        assert.deepStrictEqual(labels(requirement()),
+        card = requirement();
+        assert.strictEqual(card.text,
+          'You’re on Wi-Fi, but Loopback is off and there’s no direct-connection record. ' +
+          'Turn on Loopback to connect; import a direct-connection record and you won’t need Loopback after that.');
+        assert.deepStrictEqual(labels(card),
                                ['Set up Loopback', 'Set up direct connection']);
         setup({paired: true, reach: 'failed', mobile: false, direct: false, backup: true});
         card = requirement();
@@ -1350,6 +1699,12 @@ class Page(unittest.TestCase):
         card = requirement();
         assert.strictEqual(card.title, 'Pairing file is not for this iPhone');
         assert.deepStrictEqual(labels(card), ['Import this iPhone’s pairing file', 'I understand']);
+        // Ann: cellular with the hotspot on said "Wi-Fi direct".
+        setup({paired: true, reach: 'direct', direct: true, direct_via: 'hotspot'});
+        assert.strictEqual(reachStatus(S.device)[0], 'Hotspot direct');
+        assert.ok(reachStatus(S.device)[2].startsWith('Personal Hotspot is on'));
+        setup({paired: true, reach: 'direct', direct: true, direct_via: 'wifi'});
+        assert.strictEqual(reachStatus(S.device)[0], 'Wi-Fi direct');
         console.log('cellular cards ok');
         """
         done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
@@ -1399,6 +1754,28 @@ class Page(unittest.TestCase):
         self.assertNotIn("'Choose from downloads'", page)
         self.assertIn("kids.push(packageRow(b), cancelSelection())", page)
         self.assertIn("act('custom_clear')", page)
+        # Ann's video: picking a local IPA with the Downloaded list open
+        # collapsed in a jump -- the list was hidden by the upload state,
+        # its button vanished (Local IPA widened), and the fold (300ms)
+        # fought the slide below it (440ms) under the dismissing picker.
+        # Now picking closes it explicitly, the fold is the one animation
+        # below it, and it starts only once the picker sheet is gone.
+        # Ann: while sending, the two buttons merge into one full-width
+        # row (Sending + name + % was cramped at half width); tapping it
+        # is blocked without a disabled look.
+        # Ann then moved the fold earlier: tapping Local IPA with the
+        # list open folds it (300ms) before the file picker opens, so
+        # returning from the picker -- picked or cancelled -- has
+        # nothing left to collapse; no dismissal wait in upload().
+        self.assertIn("if (!ui.keptOpen) return;", page)
+        self.assertIn("ui.keptOpen = false;\n                    ui.uploadPending = true;", page)
+        self.assertIn("reduced ? 0 : 320);", page)
+        self.assertIn("ui.keptOpen && keptList()", page)
+        self.assertNotIn("(ui.keptOpen || ui.uploadPending) && keptList()", page)
+        self.assertIn("!up && keptButton()", page)
+        self.assertIn("if (up || ui.uploadPending) return e.preventDefault();", page)
+        self.assertIn("'data-k': 'kept-list'", page)
+        self.assertIn("'.update-card, .note-card, .rows[data-k=\"kept-list\"]'", page)
 
     def test_the_update_card_unfolds_in_place(self):
         # Ann: the update card looked like it flew in from the top. It now
@@ -1418,11 +1795,31 @@ class Page(unittest.TestCase):
         self.assertIn("n.animate(frames, {duration: 380, easing: EASE});", page)
         # Ann: while the check/update runs and once it has finished, the
         # What's new / Update buttons hide instead of sitting greyed; a
-        # failure (t.error) brings them back for another try. The one
-        # banner serves the Install and Settings tabs alike.
+        # failure (t.error) brings them back for another try. The banner
+        # is filled on the Install tab alone; Settings and About keep
+        # their Check for updates buttons.
         self.assertIn("const hideBtns = t && (t.running || (!t.error && t.result));", page)
         self.assertIn("!hideBtns && h('div', {class: 'btns right'}", page)
-        self.assertEqual(page.count("updateBanner)"), 2)
+        self.assertEqual(page.count("updateBanner)"), 1)
+        self.assertEqual(page.count("secondary('Check for updates'"), 2)
+        # Refresh reminders (Ann, option A): its own folded group above
+        # Appearance and language, the test button inside it alone; the
+        # temporary one under Check for updates is gone.
+        self.assertNotIn("Test native notification", page)
+        self.assertEqual(page.count("act('notify_test')"), 1)
+        self.assertLess(page.index("notifyCard(),"), page.index("lookCard(),"))
+        self.assertIn("notifyOpen: false", page)
+        # Ann, option A: no orange badge behind the bell -- the same
+        # theme-coloured line icon as the other Settings groups.
+        self.assertNotIn("icon-badge", page)
+        self.assertIn("entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,", page)
+        # Ann: the next reminder is one row -- the label on the left,
+        # the time and count on the right, ellipsised on narrow
+        # screens instead of squeezing the label.
+        self.assertIn("h('div', {class: 'notify-next-label'}, 'Next reminder')", page)
+        self.assertIn("h('span', {class: 'meta notify-next-value'}", page)
+        self.assertIn(".notify-next-label { flex: none; white-space: nowrap; }", page)
+        self.assertIn("text-overflow: ellipsis; white-space: nowrap; text-align: right; }", page)
 
     def test_coming_back_to_install_checks_the_connection_at_once(self):
         # Ann: coming back to Install checks the connection at once
@@ -1444,8 +1841,8 @@ class Page(unittest.TestCase):
             page = f.read()
         self.assertIn(".task .line { display: flex; gap: 10px; align-items: flex-start; }", page)
         self.assertIn(".task.running .line { align-items: center; }", page)
-        self.assertIn("class: tool === 'portal' ? 'task running centered' : 'task running'", page)
-        self.assertIn("h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},", page)
+        self.assertIn("class: 'task running stuck'", page)
+        self.assertIn("h('div', {class: 'line'}, spinner(hot === 'active'), h('div', {class: 'grow text'},", page)
         self.assertIn("stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})", page)
 
     def test_the_top_note_card_fades_in_and_out_in_place(self):
@@ -1491,6 +1888,21 @@ class Page(unittest.TestCase):
                 a.loopback_first("livecontainer", {})
         self.assertIn("mobile data", str(cm.exception))
         self.assertNotIn("mobile_data_wireguard", str(cm.exception))
+        # Ann again: the Loopback popup's Check again toasted raw
+        # "no_vpn" -- check_loopback returned the code itself as the
+        # toast's message, the one path the first fix missed. Every
+        # route code now comes back as a sentence, and the waiting
+        # popup's line goes through route_message too.
+        for code, said in ((app_mod.session_mod.NO_VPN, "Loopback isn't on yet."),
+                           (app_mod.session_mod.WIREGUARD_TAKEN, "another app answers it")):
+            with unittest.mock.patch.object(app_mod.session_mod, "override_endpoint", lambda: False), \
+                    unittest.mock.patch.object(app_mod.session_mod, "vpn_up", lambda **kw: False), \
+                    unittest.mock.patch.object(app_mod.session_mod, "not_up_why", lambda: code):
+                message = a.check_loopback()
+            self.assertIn(said, message)
+            self.assertNotIn(code, message)
+        with open(os.path.join(os.path.dirname(app_mod.__file__), "app.py"), encoding="utf-8") as f:
+            self.assertIn("else session_mod.route_message(why)", f.read())
 
     def test_the_apple_id_email_is_masked_where_shown(self):
         # Ann: after signing in, the email on the Settings Apple ID card is
@@ -2058,6 +2470,75 @@ class Page(unittest.TestCase):
         self.assertTrue(link.startswith("sidestore://certificate?callback_template=http%3A%2F%2F127.0.0.1%3A"))
         self.assertIn("%24%28BASE64_CERT%29", link)
 
+    def test_dragging_a_package_row_follows_the_finger(self):
+        # Ann: a long press on the edit-packages list only highlighted
+        # the text and the row wouldn't move. The row now follows the
+        # finger (translateY), selection and the callout are refused,
+        # the listeners sit on the window so moving the row in the DOM
+        # can't drop the drag, holding the row lifts it too, and the
+        # list isn't redrawn under the finger.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn(".row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;\n"
+                      "           transition: background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s; }",
+                      page)
+        self.assertIn("row.style.transform = `translateY(${dy}px)`;", page)
+        self.assertIn("window.addEventListener('pointermove', move);", page)
+        self.assertNotIn("setPointerCapture(e.pointerId);\n        row.classList.add('dragging');", page)
+        self.assertIn("onpointerdown: hold, oncontextmenu: e => e.preventDefault()", page)
+        self.assertIn("if (!ui.pkgDragging) fill('body'", page)
+        self.assertIn("if (after.join() !== before.join()) act('package_order', {builds: after});", page)
+        # Ann's video: the displaced rows jumped in one frame and read
+        # as a ghost over the dragged row, and the swap was judged by
+        # painted positions, so a glide still running moved the
+        # centres and the rows flashed back and forth. Slots now come
+        # from the DOM order and heights, neighbours glide to their
+        # new slots, a patch glide never touches the list mid-drag,
+        # and letting go settles instead of snapping. The dragged row
+        # still jittered after that: the global .row transform
+        # transition lagged it behind the finger and slid the swap's
+        # jump, so package rows carry no transform transition (the
+        # exact rule asserted above).
+        self.assertIn("const heights = new Map(rows().map(x => [x, x.offsetHeight]));", page)
+        self.assertIn("x._pkgGlide = x.animate(", page)
+        self.assertIn("if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;", page)
+        self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
+
+    def test_edit_packages_is_the_native_navigation_layout(self):
+        # Ann, option A: Edit/Done top right as in iOS's own lists; at
+        # rest no minus, drag handle, pencil or address subtitle crowds
+        # the name, and one's own row opens its form whole-row.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("ui.pkgEditing ? 'Done' : 'Edit'", page)
+        self.assertIn("class: 'page-title pkg-title'}, 'Install packages'", page)
+        self.assertIn("if (ui.pkgEditing)", page)
+        self.assertIn("onclick: () => { if (!off) openForm(b); }", page)
+        # One's own row is a div at rest and in Edit alike: as a button
+        # at rest the patcher saw it leave and a new row arrive, and
+        # the two overlapped on every Edit/Done (Ann's video).
+        self.assertIn("class: 'row pkg tappable', role: 'button'", page)
+        self.assertNotIn("h('button', {class: 'row pkg'", page)
+        self.assertIn("secondary('Add',", page)
+        self.assertNotIn("pkg-edit", page)
+        # Editing hides the Custom badge and the minus/handle tap
+        # areas eat the row's padding and gap, so names keep room.
+        self.assertIn("!b.builtin && !ui.pkgEditing && h('span', {class: 'badge'}, 'Custom')", page)
+        self.assertIn(".pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px -12px;", page)
+        self.assertIn(".pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -12px;", page)
+        self.assertNotIn("Built-in packages can be hidden and restored later.", page)
+        self.assertNotIn("source(b) && h('div', {class: 'meta ellipsis'}", page)
+        # Custom .ipa has no locked row here (Ann); it stays in the picker.
+        self.assertIn("S.builds.filter(b => b.key !== 'custom').map(row)", page)
+        self.assertNotIn("row pkg locked", page)
+        # Ann: editing one's own package, then Edit and deleting it,
+        # left its form behind and Save said it wasn't one she added.
+        # Entering Edit closes the form, deleting the package being
+        # edited closes it too, and Save on a gone package just says so.
+        self.assertIn("if (ui.pkgEditing) ui.pkg = {open: false, editing: null", page)
+        self.assertIn("if (ui.pkg.editing === b.key)", page)
+        self.assertIn("toast('That package is gone.', true)", page)
+
 
 # ---------------------------------------------------------------- the install run
 
@@ -2495,16 +2976,19 @@ class Tools(unittest.TestCase):
     def task(self, siboot, tool, job):
         self.assertTrue(siboot.spawn_task(tool, "t", job))
         for _ in range(200):
-            t = siboot.snapshot()["task"]
+            snap = siboot.snapshot()
+            t = snap["task"]
             if t and not t["running"]:
                 return t
+            if t is None and snap["error_popup"]:
+                return {"error": snap["error_popup"]["error"], "result": ""}
             time.sleep(0.05)
         self.fail("the task didn't end")
 
     def test_refresh_all(self):
         siboot = app_mod.App()
         t = self.task(siboot, "apps", lambda a: a.refresh())
-        self.assertEqual((t["error"], t["result"]), ("", "Refreshed Quick, Slow."))
+        self.assertEqual((t["error"], t["result"]), ("", "Full refresh done."))
         self.assertEqual(len(self.profiles), 1, "the quick refresh: a new profile, nothing signed")
         self.assertEqual(len(self.signed), 1, "the other one signed again from its IPA")
         kept = {e.bundle_id: e for e in install.installed()}
@@ -2600,8 +3084,8 @@ class Tools(unittest.TestCase):
             os.remove(state.path("running"))
         except OSError:
             pass
-        self.assertEqual(self.command("refresh"), (0, "Refreshed Quick, Slow.\n"))
-        self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
+        self.assertEqual(self.command("refresh"), (0, "Full refresh done.\n"))
+        self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Quick refresh done.\n"))
         self.assertEqual(self.command("refresh", "com.not.mine")[0], 1)
         self.assertEqual(self.command("refresh", "a", "b")[0], 2)
 
@@ -2632,13 +3116,13 @@ class Tools(unittest.TestCase):
         server.start()
         try:
             main.Running(port, key).save()
-            self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Refreshed Quick.\n"))
-            self.assertEqual(siboot.snapshot()["task"]["result"], "Refreshed Quick.")
+            self.assertEqual(self.command("refresh", "com.example.quick.TEAM123456"), (0, "Quick refresh done.\n"))
+            self.assertEqual(siboot.snapshot()["task"]["result"], "Quick refresh done.")
             # Typed in siboot's own window: the same refresh, answered there too.
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertTrue(main.typed(main.Running(port, key), "siboot refresh"))
-            self.assertIn(out.getvalue(), ("Refreshed Quick, Slow.\n", "Refreshed Slow, Quick.\n"))
+            self.assertEqual(out.getvalue(), "Full refresh done.\n")
         finally:
             server.stop()
             os.remove(state.path("running"))
@@ -2743,6 +3227,8 @@ class Tools(unittest.TestCase):
         t = self.task(siboot, "settings", lambda a: a.developer_mode(False))
         self.assertEqual((t["result"], asked), ("Developer Mode is now in Settings › Privacy & Security.",
                                                 [services.SHOW_DEVELOPER_MODE]))
+        t = self.task(siboot, "settings", lambda a: a.developer_mode(True))
+        self.assertEqual((t["result"], asked[-1]), ("", services.TURN_ON_DEVELOPER_MODE))
         t = self.task(siboot, "jit", lambda a: a.load_jit_apps())
         self.assertEqual(siboot.snapshot()["jit_apps"], [])
 

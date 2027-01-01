@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_signin as signin  # noqa: E402
 from test_tools import Case  # noqa: E402
 from helpers import identity, rmtree  # noqa: E402
-from siboot import app as app_mod, install, state  # noqa: E402
+from siboot import app as app_mod, install, state
+from siboot.redact import masked_team  # noqa: E402
 from siboot.apple import accounts, anisette, gsa, portal  # noqa: E402
 from siboot.device import services  # noqa: E402
 
@@ -84,14 +85,14 @@ class SignedIn(Case):
         self.siboot = app_mod.App()
         self.logins = []
 
-        def login(email, password, ask, status, client, home):
+        def login(email, password, ask, status, client, home, **_kw):
             if password != "right":
                 raise gsa.WrongPassword("Apple rejected the email or password")
             self.logins.append((email, home))
             return None, gsa.Account(email, xcode_token="t", xcode_expiry_ms=FRESH, home=home)
 
         self.patch(gsa, "login", login)
-        self.patch(gsa, "resume", lambda keep=None, home="": (None, gsa.Account.load(home)))
+        self.patch(gsa, "resume", lambda keep=None, home="", **_kw: (None, gsa.Account.load(home)))
         self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(
             teams=lambda: [ANN if apple[1].email.startswith("ann") else BOB]))
 
@@ -116,7 +117,12 @@ class Page(SignedIn):
 
     def test_add_switch_and_sign_out(self):
         self.assertEqual(self.shown(), ("ann@example.com", [("ann@example.com", ANN.id)]))
-        self.assertEqual(self.add()["result"], "Signed in as bob@example.com.")
+        added = self.add()
+        self.assertEqual(added["result"], "Signed in as bo*@example.com.")
+        # An account task, not a settings one: its progress is said in
+        # the account card's button, and nothing of it sits in the
+        # iPhone card (Ann).
+        self.assertEqual(added["tool"], "account")
         both = [("ann@example.com", ANN.id), ("bob@example.com", BOB.id)]
         self.assertEqual(self.shown(), ("bob@example.com", both))
         self.assertEqual(self.siboot.snapshot()["account"]["free"], False)
@@ -148,7 +154,8 @@ class Page(SignedIn):
         self.act("account_use", email="ann@example.com")
         self.assertEqual(reads, [], "ann's team is saved")
         self.assertEqual(self.act("account_use", email="bob@example.com"), {"ok": True})
-        self.assertEqual(self.ended()["error"], "")
+        read = self.ended()
+        self.assertEqual((read["error"], read["tool"]), ("", "account"))
         self.assertEqual(reads, ["bob@example.com"])
         self.assertEqual(self.shown(), ("bob@example.com",
                                         [("ann@example.com", ANN.id), ("bob@example.com", BOB.id)]))
@@ -161,8 +168,48 @@ class Page(SignedIn):
         self.assertEqual(self.siboot.snapshot()["account"]["team"], BOB.id)
 
     def test_a_wrong_password_changes_nothing(self):
-        self.assertIn("rejected", self.add(password="wrong")["error"])
+        task = self.add(password="wrong")
+        self.assertIn("rejected", task["error"])
+        # The error is a popup, not the settings card's task box (Ann).
+        self.assertTrue(task["error_popup"])
         self.assertEqual(self.shown(), ("ann@example.com", [("ann@example.com", ANN.id)]))
+
+    def test_cancelling_a_sign_in_is_silent(self):
+        """Ann: progress in the button, a popup for errors alone -- a
+        cancellation leaves nothing behind, no popup and no box."""
+        self.assertEqual(self.act("account_add"), {"ok": True})
+        self.answer(None)
+        self.assertIsNone(self.ended())
+
+    def test_signing_in_is_said_in_the_button_not_a_popup(self):
+        """Ann: the stage is the account task's status, which the
+        account card's button says (local stages and the server's
+        alike); there is no sign-in progress popup in the snapshot."""
+        seen = []
+
+        def login(email, password, ask, status, client, home, **kw):
+            kw["progress"]("Provisioning on this iPhone")
+            snap = self.siboot.snapshot()
+            seen.append(("signin_progress" in snap, snap["task"]["status"]))
+            kw["progress"]("")
+            seen.append(self.siboot.snapshot()["task"]["status"])
+            status("Signing in to Apple (attempt 2)")
+            seen.append(self.siboot.snapshot()["task"]["status"])
+            return None, gsa.Account(email, xcode_token="t", adsid="1")
+
+        self.patch(gsa, "login", login)
+        self.add()
+        self.assertEqual(seen, [(False, "Provisioning on this iPhone"),
+                                "Signing in to Apple",
+                                "Signing in to Apple (attempt 2)"])
+
+    def test_an_account_error_is_a_popup(self):
+        """Not only a sign-in's: reading the teams after it failing is
+        the error popup too, under the task's own title."""
+        self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(teams=lambda: []))
+        task = self.add()
+        self.assertEqual(task["error"], "This Apple ID has no developer team.")
+        self.assertEqual((task["error_popup"], task["error_title"]), (True, "Signing in"))
 
     def test_another_one_typed_at_a_sign_in_is_added(self):
         """Before, it took over the first one's files, and its team."""
@@ -211,7 +258,7 @@ class Refresh(SignedIn):
         self.assertEqual(self.shown()[0], "ann@example.com")
 
     def test_one_that_cant_sign_in_doesnt_stop_the_others(self):
-        def resume(keep=None, home=""):
+        def resume(keep=None, home="", **_kw):
             if home:
                 raise gsa.Unreachable("no answer")
             return None, gsa.Account.load(home)
@@ -227,7 +274,7 @@ class Refresh(SignedIn):
         self.act("sign_out", email="bob@example.com")
         self.patch(install, "sign", lambda *a, **kw: self.fail("signed for another team"))
         error = self.refresh()["error"]
-        self.assertIn("Refreshed 3 of 4. Two: it's signed for team %s. Add that team's Apple ID" % BOB.id, error)
+        self.assertIn("Refreshed 3 of 4. Two: it's signed for team %s. Add that team's Apple ID" % masked_team(BOB.id), error)
 
 
 class Identities(signin.Case):

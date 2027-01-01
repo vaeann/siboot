@@ -14,8 +14,8 @@ import threading
 import time
 import traceback
 
-from . import (VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
-               loopback, maps, mobiledata, owncert, planner, report, routes, sidebyside, sources, state, update)
+from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
+               autostart, loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
 from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -55,8 +55,8 @@ TOO_MANY_APPS = {"title": "Three sideloaded apps already", "action": ["Show side
     "iPhone Storage.",
     "Then tap Install again."]}
 # The imported certificate that installs sign with can't (owncert).
-SIGNING_GUIDE = {"title": "Your certificate can't sign this", "action": ["Open Settings › Signing", "#settings"], "steps": [
-    "In Settings, under Signing, import another certificate and profile, or pick your Apple ID.",
+SIGNING_GUIDE = {"title": "Your certificate can't sign this", "action": ["Open Tools › Certificates", "#tools/certs"], "steps": [
+    "In Tools › Certificates, import another certificate and profile, or pick your Apple ID.",
     "Then tap Install again."]}
 SIDESTORE_NEEDS_GROUP = ("SideStore can't be signed with your certificate: its profile has no SideStore app group, and "
                          "SideStore won't start without one.")
@@ -120,7 +120,8 @@ def unpaired_device():
     pairing file's name when siboot connects with one imported. `reach`: how
     it's reached now (reach_of), None before the first look."""
     return dict({"paired": False, "name": "", "udid": "", "file_udid": "", "model": "", "ios": "", "devmode": None,
-                 "vpn": None, "via": None, "mobile": None, "imported": "", "reach": None}, **ways_of(None))
+                 "vpn": None, "via": None, "mobile": None, "imported": "", "reach": None,
+                 "direct_via": None}, **ways_of(None))
 
 
 def ways_of(record):
@@ -153,7 +154,7 @@ def device_of(record, was=None):
              model=record.peer.model if record is not None else "",
              imported=(record.imported or "") if record is not None else "", **ways_of(record))
     if was:
-        d.update({n: was.get(n) for n in ("vpn", "via", "mobile", "ios", "devmode", "reach")})
+        d.update({n: was.get(n) for n in ("vpn", "via", "mobile", "ios", "devmode", "reach", "direct_via")})
     return d
 
 
@@ -176,6 +177,19 @@ def reach_of(direct, failed, backup, wifi, opens_directly, verdict=None):
     if not opens_directly:
         return LOOPBACK if wifi else NETWORK
     return FAILED_HERE if direct or wifi else NETWORK
+
+
+def direct_via_of(ways):
+    """Which network a direct reach rides, for the page's words: "hotspot"
+    or "wifi". The endpoint that actually opened last wins while it's
+    still among `ways`; otherwise the first of them, which is the order
+    they're dialled in (Wi-Fi before Personal Hotspot). None with no way
+    at all. Ann: on cellular with the hotspot on, the page said Wi-Fi."""
+    if not ways:
+        return None
+    opened = session_mod.direct_opened()
+    way = opened if opened in ways else ways[0]
+    return "hotspot" if way.iface.startswith("bridge") else "wifi"
 
 
 def not_paired():
@@ -275,17 +289,37 @@ def display_name(d):
 USUAL = ("application-identifier", "com.apple.developer.team-identifier", "keychain-access-groups", "get-task-allow")
 
 
+def profile_source(p, rights, made, expires):
+    """Where an app came from, as its profile tells it: TestFlight's
+    beta entitlement, an enterprise profile's all-devices flag, and a
+    device list whose profile lasts a free Apple ID's week or a paid
+    developer's longer span. Anything else is left unsaid."""
+    if rights.get("beta-reports-active") is True:
+        return "testflight"
+    if p.get("ProvisionsAllDevices") is True:
+        return "enterprise"
+    devices = p.get("ProvisionedDevices")
+    if not isinstance(devices, list) or not any(isinstance(d, str) and d for d in devices):
+        return ""
+    ttl = p.get("TimeToLive")
+    days = ttl if isinstance(ttl, (int, float)) and not isinstance(ttl, bool) else \
+        (expires - made) / 86400 if made and expires > made else 0
+    return "free" if 0 < days <= 7 else "paid" if days > 7 else ""
+
+
 def profile_facts(p):
     """What Tools › Sideloaded apps says of a profile on the iPhone."""
     rights = p.get("Entitlements") if isinstance(p.get("Entitlements"), dict) else {}
+    made, expires = install._unix(p.get("CreationDate")), install._unix(p.get("ExpirationDate"))
     return {"app_id": _text(rights, "application-identifier"), "name": _text(p, "AppIDName") or _text(p, "Name"),
             "team": _text(p, "TeamName"), "team_id": next((t for t in p.get("TeamIdentifier") or [] if isinstance(t, str)), ""),
-            "uuid": _text(p, "UUID"), "made": install._unix(p.get("CreationDate")),
-            "expires": install._unix(p.get("ExpirationDate")), "can": sorted(k for k in rights if k not in USUAL)}
+            "uuid": _text(p, "UUID"), "made": made, "expires": expires,
+            "source": profile_source(p, rights, made, expires),
+            "can": sorted(k for k in rights if k not in USUAL)}
 
 
 def steps_for(build):
-    name = catalog.SHORT[build]
+    name = catalog.short_of(build)
     titles = {"network": "Check the connection", "pair": "Get pairing file", "connect": "Open the device link",
               "signin": "Use your certificate" if owncert.chosen() else "Sign in to Apple ID",
               "download": "Use your imported IPA" if build == catalog.CUSTOM
@@ -398,7 +432,9 @@ class App:
         self.listed = None          # `listing`'s last answer, and what it was made from
         self.crashes = []           # crash logs read from the iPhone (report.crash)
         self.mobile = mobiledata.Mode(self, Cancelled)
-        self.hotspot_decline = threading.Event()   # the hotspot step's own Cancel (not the task's)
+        self._icon_fetching = set()     # user packages whose icon is being read a piece at a time
+        self.pending_notes = []     # notes waiting for the task slot (note)
+        self.pending_error_popups = []  # error popups waiting to be read
         self.developer = devportal.Developer(self)
         self.customizer = customize.Editor(self)
         self.location = location.Location(self)
@@ -406,12 +442,14 @@ class App:
         self.i = {
             "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
-            "account": {"email": "", "team": "", "team_name": "", "free": None},
-            "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
-            "question": None, "hotspot_step": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
+            "account": {"email": "", "team": "", "team_name": "", "free": None, "local": False},
+            "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None, "error_popup": None,
+            "anisette_probe": None,
+            "question": None, "next_id": 0, "pairing": None, "versions": None, "latest": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
+            "notify": {"permission": "not_asked", "next": None},
         }
         record = flow.load_record()
         if record is not None:
@@ -423,6 +461,11 @@ class App:
         except OSError:
             pass
         self.rescue_custom()
+        if ashell.is_ashell():
+            # Refresh reminders are replanned on opening, from the local
+            # records alone; off the phone there is no center to ask.
+            threading.Thread(target=self.notify_reschedule, daemon=True,
+                             name="notify").start()
 
     @staticmethod
     def _run(build):
@@ -447,23 +490,82 @@ class App:
                 self.listed = apps, ios, sources.shown(apps, *ios), self.listed[3] + 1 if self.listed else 1
             return self.listed[2], self.listed[3]
 
+    # ------------------------------------------------- refresh reminders
+
+    def notify_reschedule(self, first_enable=False, ask=False):
+        """Settings › Refresh reminders: the queued notifications are
+        made to match the local records (installed.json's expiries, no
+        refresh needed) and the picked lead times. Called on opening,
+        after an install, refresh, delete or reload, and when the
+        account, certificate, picks or language change. Never raises:
+        a reminder failing must not fail the thing that triggered it."""
+        try:
+            settings = state.settings()
+            permission = notify.request() if ask else notify.permission()
+            if not settings["notify_expiry"] or permission != "allowed":
+                if permission == "denied" and settings["notify_expiry"]:
+                    state.save_settings({"notify_expiry": False})
+                if ashell.is_ashell():
+                    notify.sync([])
+                with self.lock:
+                    self.i["notify"] = {"permission": permission, "next": None}
+                return permission
+            items = notify.plan([(e.expires, e.name) for e in install.installed()],
+                                settings["notify_leads"],
+                                first_enable=first_enable, keep=notify.scheduled())
+            queued = notify.sync(items) if ashell.is_ashell() else items
+            nxt = next((i for i in queued if i["at"] > time.time()), None)
+            with self.lock:
+                self.i["notify"] = {"permission": permission,
+                                    "next": ({"at": nxt["at"], "count": nxt["count"]}
+                                             if nxt else None)}
+            return permission
+        except Exception as e:
+            log("notify: replanning failed (%s)" % e)
+            return "unavailable"
+
+    def notify_set(self, on):
+        """The expiry-reminder switch. Going on asks for permission the
+        first time; refused, the switch goes back off and the page says
+        the system has it off. Returns (ok, message)."""
+        was = state.settings()["notify_expiry"]
+        state.save_settings({"notify_expiry": bool(on)})
+        permission = self.notify_reschedule(first_enable=bool(on) and not was,
+                                            ask=bool(on))
+        if on and permission == "denied":
+            return False, ("Notifications are off for %s. Turn them on in Settings."
+                           % ashell.app_name())
+        if on and permission != "allowed":
+            state.save_settings({"notify_expiry": False})
+            return False, "Native notifications need a-Shell."
+        return True, ""
+
     def snapshot(self):
         entries = install.installed()
-        downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.NAMES[k["build"]],
+        downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.name_of(k["build"]),
                       "build": k.get("build"), "channel": k.get("channel"), "origin": k.get("origin") or "",
                       "version": k.get("version"), "size": k.get("size")} for p, k in catalog.all_kept()]
         if self.awake is not None and not state.settings()["keepalive"]:
             self._let_sleep()           # the Background keep-alive switch going off stops a hold at once
         with self.lock:
             i = self.i
-            choice = i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE, "version": None}
-            builds = [{"key": b, "name": catalog.NAMES[b], "short": catalog.SHORT[b],
-                       "channels": catalog.channels(b, i["madeira_stable"] is True)} for b in catalog.ALL]
+            shown = catalog.visible_packages(i["madeira_stable"] is True)
+            choice = i["choice"]
+            if choice is None or choice["build"] not in [b["key"] for b in shown]:
+                first = shown[0]
+                choice = {"build": first["key"], "channel": first["channels"][0], "version": None}
+            builds = [dict(b, icon=catalog.package_icon(b["key"])) for b in shown]
+            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]))
+                             for b in catalog.hidden_packages(i["madeira_stable"] is True)]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
                 versions = {"key": key, "list": [r.json() for r in listed]} if isinstance(listed, list) else \
                     {"key": key, "error": listed}
+            # The current channel's newest version, for the Version choice
+            # card's right side while it's folded (Ann, option C): read on
+            # its own, so folding doesn't wait on the whole version list.
+            latest = {"key": i["latest"][0], "version": i["latest"][1]} if i["latest"] is not None else None
             apps, apps_at = self.listing()
             have = on_iphone(apps, entries, i["apps"])
             # The customize button shows only while the very package the
@@ -481,13 +583,14 @@ class App:
             if i["custom"] and os.path.isfile(i["custom"]["path"]):
                 customizable.append(catalog.CUSTOM)
             return {
-                "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
+                "version": VERSION, "channel": BRANCH, "beta_push": BETA_PUSH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
-                "builds": builds, "custom": i["custom"], "customized": self.customizer.changed(),
+                "builds": builds, "hidden_builds": hidden_builds,
+                "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
-                "task": i["task"],
-                "question": i["question"], "hotspot_step": i["hotspot_step"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
+                "task": i["task"], "error_popup": i["error_popup"],
+                "question": i["question"], "pairing": i["pairing"], "versions": versions, "latest": latest, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
@@ -499,8 +602,12 @@ class App:
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "signing": owncert.listed(i["device"]["udid"]),
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
+                "anisette_probe": ({"checking": i["anisette_probe"]["checking"],
+                                    "results": dict(i["anisette_probe"]["results"])}
+                                   if i["anisette_probe"] else None),
                 "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
+                "notify": dict(i["notify"]), "auto_start": autostart.status(),
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
                 "crashes": i["crashes"], "location": self.location.shown(), "side": self.side.shown(),
             }
@@ -627,13 +734,35 @@ class App:
 
     def note(self, tool, title, error="", result=""):
         """What a tool has to say with no task to show it in (SideStore's
-        answer while siboot was busy, a route's end): shown unless a task is
-        running."""
+        answer while siboot was busy, a route's end). Never over a
+        running task or an error popup nobody has acknowledged yet
+        (Ann: errors are popups, and a popup stays until it is read):
+        it waits its turn instead of being dropped."""
         log("%s: %s" % (tool, error or result))
+        said = {"tool": tool, "title": title, "status": "", "progress": None, "running": False,
+                "error": error, "result": result, "file": None,
+                "note": True}
         with self.lock:
-            if not (self.i["task"] and self.i["task"]["running"]):
-                self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": False,
-                                  "error": error, "result": result}
+            t = self.i["task"]
+            if (t and (t["running"] or t.get("note"))) or self.i["error_popup"]:
+                self.pending_notes.append(said)
+            else:
+                self.i["task"] = said
+
+    def _stash_note(self):
+        """An unread note back to the front of its queue, before a new
+        task or install takes the slot: it is said after, not dropped.
+        Caller holds the lock."""
+        t = self.i["task"]
+        if t and t.get("note"):
+            self.pending_notes.insert(0, t)
+            self.i["task"] = None
+
+    def _promote_note(self):
+        """The next waiting note into the task slot, once it's free.
+        Caller holds the lock."""
+        if self.i["task"] is None and not self.i["error_popup"] and self.pending_notes:
+            self.i["task"] = self.pending_notes.pop(0)
 
     def stopped(self):
         """Whether the install or task of this thread was cancelled."""
@@ -737,19 +866,20 @@ class App:
         if not quiet and tool != "certs":
             self._stay_awake()
         with self.lock:
+            self._stash_note()
             self.i["task"] = {"tool": tool, "title": title, "status": "", "progress": None, "running": True,
-                              "error": "", "result": ""}
-            self.i["hotspot_step"] = None
-        self.hotspot_decline.clear()
+                              "error": "", "result": "", "file": None}
 
         def run():
             started = time.time()
             self.local.cancel, self.worker = cancel, threading.get_ident()
             self.local.quiet = quiet
+            self.local.tool, self.local.title = tool, title
+            self.local.signin_error = None
             mobile = self.mobile.begin(title, quiet, alone=alone)
             try:
                 log("task: %s" % title)
-                result, error = self._call(job)
+                result, error, error_title, silent = self._call(job)
                 self.mobile.finish(mobile)
                 hold = held.last()
                 if error and hold and hold.at > started:
@@ -758,18 +888,44 @@ class App:
                     if self.job != number or cancel.is_set():
                         log("task: ended after its cancel: %s" % title)
                         return
-                    if error and quiet:
+                    if error and (quiet or silent):
                         log("task: not run on mobile data: %s" % title if mobile.skipped else
-                            "task: failed, and nobody asked for it: %s" % error)
+                            "task: %s: %s" % ("cancelled" if silent else
+                                              "failed, and nobody asked for it", error))
                         self.i["task"] = None
+                        self._promote_note()
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
                     if error is None:
+                        if isinstance(result, dict) and result.get("file"):
+                            # An exported file (certificate, profile) goes
+                            # to the page alone: the log keeps its name,
+                            # never its contents, which a problem report
+                            # would otherwise carry out whole.
+                            t["file"] = result["file"]
+                            result = result.get("result") or result["file"].get("name") or ""
                         log("task: done: %s" % (result or ""))
-                        t["result"] = result or ""
+                        t["result"] = result if isinstance(result, str) else ""
                     else:
                         log("task: failed: %s" % error)
+                        if error_title:
+                            # A sign-in's error, and every account,
+                            # portal, certificate, entitlement and
+                            # app-refresh error, is a popup, not a box
+                            # in a card (Ann). It has its own slot,
+                            # queued behind one still unread: a new
+                            # task, a note or leaving the page never
+                            # overwrites it, and reading it clears
+                            # nothing else. Progress is said where it
+                            # was started, never a popup.
+                            popup = {"title": error_title, "error": error}
+                            if self.i["error_popup"]:
+                                self.pending_error_popups.append(popup)
+                            else:
+                                self.i["error_popup"] = popup
+                            self.i["task"] = None
+                            return
                         t["error"] = error
                     self.i["task"] = t
             finally:
@@ -780,11 +936,29 @@ class App:
         return True
 
     def _call(self, job):
-        """(result, None) or (None, error in words)."""
+        """(result, None, "", False), or (None, error in words, the error
+        popup's title or "", whether the end is silent). A sign-in's own
+        error and every account, portal, certificate, entitlement and
+        app-refresh error belong in a popup (Ann), under "Sign-in
+        failed" or the task's own title; cancelling one of those is
+        silent, no popup and no box left behind."""
         try:
-            return job(self), None
+            try:
+                return job(self), None, "", False
+            except gsa.LocalFailed as e:
+                if getattr(self.local, "tool", "") != "apps":
+                    raise
+                if not self._server_after_local(e):
+                    raise Cancelled("Refresh cancelled.") from e
+                return job(self), None, "", False
+        except Cancelled as e:
+            return None, words(e), "", getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps")
         except Exception as e:
-            return None, words(e)
+            if getattr(self.local, "signin_error", None) is e:
+                return None, words(e), "Sign-in failed", False
+            if getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps"):
+                return None, words(e), getattr(self.local, "title", ""), False
+            return None, words(e), "", False
 
     def cancel_task(self):
         """Stops the tool task that runs (a pairing waiting for Settings, JIT
@@ -793,7 +967,11 @@ class App:
             t = self.i["task"]
             if t and t["running"]:
                 log("task: cancelled: %s" % t["title"])
-                t.update(running=False, progress=None, error="Cancelled.")
+                if t["tool"] in ("account", "portal", "certs", "entitlements", "apps"):
+                    self.i["task"] = None   # cancelling these is silent (Ann)
+                    self._promote_note()
+                else:
+                    t.update(running=False, progress=None, error="Cancelled.")
                 self._stop()
                 if t["tool"] == "side":
                     self.side.again()
@@ -802,13 +980,22 @@ class App:
         if not self.i["run"]["running"]:
             self._close_questions()
 
-    def dismiss(self):
+    def dismiss(self, what=None):
+        """`what`: "task" (a task box read; the default), "error" (an
+        error popup read) or "run" (the install's finished card).
+        Reading one never clears another unread."""
         with self.lock:
+            if what == "error":
+                self.i["error_popup"] = self.pending_error_popups.pop(0) if self.pending_error_popups else None
+                self._promote_note()
+                return
+            if what == "run":
+                if not self.i["run"]["running"]:
+                    self.i["run"]["done"] = self.i["run"]["error"] = None
+                return
             if self.i["task"] and not self.i["task"]["running"]:
                 self.i["task"] = None
-            if not self.i["run"]["running"]:
-                self.i["run"]["done"] = self.i["run"]["error"] = None
-                self.i["hotspot_step"] = None
+                self._promote_note()
 
     # ------------------------------------------------------------ the device
 
@@ -832,10 +1019,18 @@ class App:
         and is logged."""
         if self.busy():
             return
+        with self.lock:
+            if getattr(self, "_looking", False):
+                return      # one look at a time: the page asks every 3 s
+            self._looking = True
 
         def look():
-            if backup or not self.direct_ready():
-                self.note_route(session_mod.route())
+            try:
+                if backup or not self.direct_ready():
+                    self.note_route(session_mod.route())
+            finally:
+                with self.lock:
+                    self._looking = False
 
         threading.Thread(target=look, daemon=True, name="route").start()
 
@@ -873,8 +1068,10 @@ class App:
         return verdicts
 
     def check_connection(self):
-        """设置页「检查连接」手动检查：免回环真连验本机（StartSession）、
-        回环开着时远程记录 pair-verify，两行状态更新后把结果给页面报一句。"""
+        """设置页「检查设备连接」手动检查：免回环真连验本机（StartSession）、
+        回环开着时远程记录 pair-verify，状态更新后页面刷回对应行，不报一句。
+        Ann: 显示开发者模式入口并进来——没确认已开启时，连接验通顺带查
+        开发者模式，没开启就把入口显示出来；已开启记住，后面点不再查。"""
         record = flow.load_record()
         with self.lock:
             backup = self.i["device"]["backup"]
@@ -895,8 +1092,20 @@ class App:
         else:
             direct = "pending" if session_mod.direct_endpoints() else "network"
         self.note_reach(bool(on))
-        log("检查连接：免回环 %s，本机回环 %s" % (direct, loopback))
-        return {"direct": direct, "loopback": loopback, "via": via, "verification": verdicts}
+        with self.lock:
+            devmode = self.i["device"]["devmode"]
+        # Only on a route just proved: no route, no hotspot/loopback popup
+        # from a check. Already on is remembered and never rechecked here.
+        if devmode is not True and record is not None and (direct == "ready" or loopback == "on"):
+            try:
+                self.developer_mode(False)
+            except Exception as e:
+                log("检查设备连接：开发者模式没查成（%s）" % e)
+            with self.lock:
+                devmode = self.i["device"]["devmode"]
+        log("检查设备连接：免回环 %s，本机回环 %s，开发者模式 %s" % (direct, loopback, devmode))
+        return {"direct": direct, "loopback": loopback, "via": via, "verification": verdicts,
+                "devmode": devmode}
 
     def direct_ready(self):
         """Whether this iPhone is reached with no VPN as things are, kept for
@@ -910,7 +1119,7 @@ class App:
         if not ways or session_mod.direct_failed(ways):
             return False
         with self.lock:
-            self.i["device"].update(reach=DIRECT, mobile=False)
+            self.i["device"].update(reach=DIRECT, mobile=False, direct_via=direct_via_of(ways))
         return True
 
     def note_route(self, why):
@@ -936,7 +1145,8 @@ class App:
         reach = reach_of(bool(ways), session_mod.direct_failed(ways), carries and backup,
                          links.wifi or not links.known, opens, verdict)
         with self.lock:
-            self.i["device"]["reach"] = reach
+            self.i["device"].update(reach=reach,
+                                    direct_via=direct_via_of(ways) if reach == DIRECT else None)
         return reach
 
     def backup_on(self, tries=1):
@@ -956,10 +1166,15 @@ class App:
 
     def check_loopback(self):
         """Turn on Loopback's Check again: one quick try, then the whole
-        route check when it answers. Why not, or None."""
+        route check when it answers. Why not, in words for the page's
+        toast (never a route code: Ann saw raw "no_vpn" there), or ''."""
         if not session_mod.override_endpoint() and not session_mod.vpn_up(tries=1, quiet=True):
-            return self.note_route(session_mod.not_up_why())
-        return self.note_route(session_mod.route())
+            why = self.note_route(session_mod.not_up_why())
+        else:
+            why = self.note_route(session_mod.route())
+        if why == session_mod.NO_VPN:
+            return "Loopback isn't on yet."
+        return session_mod.route_message(why)
 
     def snapshot_device(self):
         with self.lock:
@@ -977,9 +1192,10 @@ class App:
             if session_mod.vpn_up(tries=1, quiet=True):
                 log("device: Loopback answers, after %.0f s (%s)" % (time.monotonic() - started,
                                                                      session_mod.loopback_kind() or "an app siboot V can't tell"))
+                self.set_network_title(False)
                 return True
             why = session_mod.not_up_why()
-            return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
+            return WAITING_LOOPBACK if why == session_mod.NO_VPN else session_mod.route_message(why)
 
         self.hold(dict(kind="loopback", title="Turn on Loopback"), poll, cancelled)
 
@@ -989,7 +1205,9 @@ class App:
         on: a popup says what to turn on, another network first, and closes
         by itself as soon as there's something new to try: an address siboot
         didn't just dial, or the backup. Its Try again dials the same ones.
-        The addresses to dial then, [] when it's the backup that came on.
+        The addresses to dial then, [] when it's the backup that came on, or
+        when Wi-Fi went off under it and it's mobile data alone now (the
+        hotspot is _dial's next move then).
         Where nothing can be asked (a page's own load, `siboot refresh`
         without the page), NoRoute says it."""
         backup = ways_of(record)["backup"]
@@ -1010,9 +1228,20 @@ class App:
             if new:
                 log("device: on %s after %.0f s" % (netinfo.network_name(new[0].iface), waited))
                 found.extend(new + [w for w in now if w in tried])
+                self.set_network_title(True)
                 return True
             if backup and self.backup_on():
                 log("device: the backup connection is on after %.0f s" % waited)
+                self.set_network_title(False)
+                return True
+            action = self.mobile.action()
+            if not now and netinfo.links().mobile_only \
+                    and not (action is not None and action.hotspot_declined):
+                # Ann: Wi-Fi turned off under this popup, after its old
+                # address was dialled in vain -- mobile data alone now, so
+                # leave the wait and let _dial turn the hotspot on (or ask
+                # for it) instead of waiting here for another network.
+                log("device: mobile data alone now; the hotspot instead of waiting here")
                 return True
             stage = FAILED_HERE if tried else NETWORK
             if not tried and not now and netinfo.links().wifi:
@@ -1084,17 +1313,27 @@ class App:
             s = self.session
             kept = False
             if s is not None:
-                try:
-                    dm = bounded(lambda: services.developer_mode(s), 10, session_mod.NO_ROUTE)
-                    with self.lock:
-                        self.i["device"]["devmode"] = dm
-                    self.set_network_title(getattr(s, "direct", None) is not None)
-                    return s
-                except Exception:
-                    log("device: the kept tunnel doesn't answer; opening a new one")
+                if getattr(s, "direct", None) is not None and not session_mod.direct_endpoints() \
+                        and netinfo.links().mobile_only:
+                    # Ann: Wi-Fi turned off under a kept direct tunnel -- its
+                    # address is gone, so don't spend the probe's 10 seconds
+                    # asking it; close it and go straight to the hotspot.
+                    log("device: mobile data alone and no direct address; closing the kept direct tunnel")
                     s.close()
                     self.session = None
                     kept = True
+                else:
+                    try:
+                        dm = bounded(lambda: services.developer_mode(s), 10, session_mod.NO_ROUTE)
+                        with self.lock:
+                            self.i["device"]["devmode"] = dm
+                        self.set_network_title(getattr(s, "direct", None) is not None)
+                        return s
+                    except Exception:
+                        log("device: the kept tunnel doesn't answer; opening a new one")
+                        s.close()
+                        self.session = None
+                        kept = True
             record = flow.load_record()
             if record is None:
                 raise NotPairedYet(not_paired())
@@ -1169,12 +1408,16 @@ class App:
                 verify.mark(record, verify.LOCKDOWN, verify.REFUSED)
                 self.stop_not_this_iphone(record)
             if s is not None:
-                with self.lock:
-                    if self.i["hotspot_step"] == PENDING:
-                        self.i["hotspot_step"] = None
                 return s
             if said is not None:
                 raise said
+            if ways and self.mobile.can_ask() and not session_mod.direct_endpoints() \
+                    and netinfo.links().mobile_only:
+                # Ann: Wi-Fi turned off while its old address was being
+                # dialled -- that address is gone and it's mobile data
+                # alone now, so the hotspot below, not a wait for another
+                # network that would never turn it on.
+                ways = []
             if not ways and netinfo.links().mobile_only and self.mobile.can_ask():
                 # Ann: direct first. Mobile data alone and nowhere to dial
                 # from, the loopback on or not: Personal Hotspot's bridge is
@@ -1196,66 +1439,25 @@ class App:
                 return self._dial_loopback(record, kept)
             ways = self.wait_for_way(record, ways)
 
-    def _hotspot_step(self, state):
-        """The hotspot step shown in the install steps (and a refresh's
-        task box) while Personal Hotspot is turned on automatically:
-        active while it opens, done once its bridge is there, None when
-        it isn't part of this run any more. Ann: no countdown wait any
-        more; the step itself is the notice, with its own Cancel."""
-        with self.lock:
-            self.i["hotspot_step"] = state
-
-    def decline_hotspot(self):
-        """The hotspot step's Cancel: not the task's. The shortcut wait
-        ends and the backup connection takes over, Mobile Data Mode
-        offer and all, as cancelling the hotspot popup always did."""
-        self.hotspot_decline.set()
-
-    def _hotspot_ahead(self):
-        """The hotspot step from the task's start, when it is coming:
-        automatic hotspot on, mobile data alone, no bridge yet, a
-        lockdown record to dial with. Ann: opening is too fast for a
-        Cancel that only appears while it opens, so the step and its
-        Cancel show from the start; cancelling early marks it skipped
-        and the backup connection is used instead."""
-        record = flow.load_record()
-        if (state.settings()["auto_hotspot"] and self.mobile.can_ask()
-                and netinfo.links().mobile_only and not session_mod.direct_endpoints()
-                and record is not None and flow.opens_directly(record)
-                and verify.state_of(record, verify.LOCKDOWN) != verify.REFUSED):
-            self._hotspot_step(PENDING)
-
     def _auto_hotspot(self):
         """Turn Personal Hotspot on automatically, on mobile data alone
-        with no bridge yet: at once, no countdown -- the install steps
-        show it opening, with a Cancel of its own. (Those addresses,
-        False), or ([], True) when it failed -- shortcut missing, or no
-        bridge in time -- so the manual popup that follows can say the
-        shortcut is missing; (None, False) when its Cancel was tapped:
-        the backup connection then, not the manual popup. Open only,
-        never closed again: iOS lets an idle hotspot sleep by itself."""
-        if self.hotspot_decline.is_set():
-            log("device: the hotspot step was cancelled before it came; the backup connection instead")
-            self._hotspot_step(None)
-            return None, False
+        with no bridge yet: at once, no countdown and no popup (Ann:
+        the old flow, minus its countdown window; no hotspot step in
+        the install steps either). (Those
+        addresses, False), or ([], True) when it failed -- shortcut
+        missing, or no bridge in time -- so the manual popup that
+        follows can say the shortcut is missing. Open only, never
+        closed again: iOS lets an idle hotspot sleep by itself."""
         log("device: mobile data alone, no hotspot bridge; turning Personal Hotspot on automatically")
-        self._hotspot_step(ACTIVE)
-        ways = self._hotspot_shortcut(decline=self.hotspot_decline)
-        if ways is None:
-            log("device: the hotspot step was cancelled; the backup connection instead")
-            self._hotspot_step(None)
-            return None, False
+        ways = self._hotspot_shortcut()
         if ways:
-            self._hotspot_step(DONE)
             return ways, False
         log("device: no hotspot bridge after turning it on automatically; the manual popup instead")
         return [], True
 
-    def _hotspot_shortcut(self, decline=None):
+    def _hotspot_shortcut(self):
         """Run the Control Hotspot shortcut and wait for a bridge
-        address to dial from: those addresses, [] when none came, or
-        None when `decline` was set while waiting (the hotspot step's
-        Cancel).
+        address to dial from: those addresses, or [] when none came.
         openurl can report not opened while the shortcut still ran and
         the hotspot came on (seen on device, and the page switching
         away and back too fast to catch): an address appearing is the
@@ -1266,8 +1468,6 @@ class App:
         opened = self.open_app("shortcuts://run-shortcut?name=%E6%8E%A7%E5%88%B6%E7%83%AD%E7%82%B9")
         for _ in range(60 if opened else 10):
             self.check_cancel()
-            if decline is not None and decline.is_set():
-                return None
             ways = session_mod.direct_endpoints()
             if ways:
                 log("device: %s is there now; connecting with no VPN" % netinfo.network_name(ways[0].iface))
@@ -1301,11 +1501,15 @@ class App:
         from, or None when its Cancel was tapped: the backup connection
         then, as if direct hadn't been tried. Cancelling the whole run
         still raises Cancelled."""
+        # Ann: the header still said Wi-Fi direct here -- it isn't refreshed
+        # while a task runs, so say what this check found: hotspot needed.
+        self.note_reach(False)
+        action = self.mobile.action()
+        if action is not None and action.hotspot_declined:
+            return None
         missing = False
         if state.settings()["auto_hotspot"]:
             ways, missing = self._auto_hotspot()
-            if ways is None:
-                return None
             if ways:
                 return ways
         log("device: mobile data alone, no hotspot bridge; asking for Personal Hotspot")
@@ -1333,10 +1537,8 @@ class App:
             if self.stopped():
                 raise
             log("device: the hotspot popup was cancelled; the backup connection instead")
-            self._hotspot_step(None)
+            self.mobile.hotspot_declined()
             return None
-        if found:
-            self._hotspot_step(DONE)
         return found
 
     def _open_direct(self, record, ways):
@@ -1355,12 +1557,12 @@ class App:
             except session_mod.OpenError as e:
                 log("device: no connection over %s (%s) with no VPN: %s" % (network, way.iface, e))
                 continue
-            session_mod.direct_ended(True)
+            session_mod.direct_ended(True, [way])
             verify.mark(record, verify.LOCKDOWN, verify.VERIFIED, getattr(s, "udid", "") or "")
             self.refresh_device(record)
             self.mobile.leave("Connected over %s with no VPN" % network)
             with self.lock:
-                self.i["device"].update(reach=DIRECT, mobile=False)
+                self.i["device"].update(reach=DIRECT, mobile=False, direct_via=direct_via_of([way]))
             return s
         if ways:
             session_mod.direct_ended(False, ways)
@@ -1372,9 +1574,7 @@ class App:
         alone: it asks for Airplane Mode first (`mobile.prepare`), and once
         more when mobile data came back between the route check and the dial.
         `kept`: the tunnel kept from Airplane Mode has closed."""
-        with self.lock:
-            if self.i["hotspot_step"] == PENDING:
-                self.i["hotspot_step"] = None
+        self.set_network_title(False)
         for attempt in (1, 2):
             self.ensure_loopback()
             self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
@@ -1542,7 +1742,12 @@ class App:
         used, listed = accounts.in_use(), []
         for a in accounts.saved():
             team = saved_team(a.home) or ("", "", None)
-            listed.append({"email": a.email, "team": team[0], "team_name": team[1], "free": team[2]})
+            route = gsa.saved_route(a.home)
+            listed.append({"email": a.email, "team": team[0], "team_name": team[1], "free": team[2],
+                           # The switch list's badge (Ann): local only when the
+                           # saved route says so; no route (an old account)
+                           # reads remote, as resume treats it.
+                           "local": bool(route and route[0] == "local")})
         self.i["accounts"] = listed
         self.i["account"] = next((dict(a) for a in listed if used and a["email"] == used.email),
                                  {"email": "", "team": "", "team_name": "", "free": None})
@@ -1560,14 +1765,25 @@ class App:
             if saved is not None:
                 self.status("Signing in with the saved sign-in")
                 try:
-                    return self._signed_in(gsa.resume(self._save_account, saved.home))
+                    return self._signed_in(gsa.resume(
+                        self._save_account, saved.home,
+                        progress=lambda stage: self.local_progress(stage) if stage
+                        else self.status("Signing in with the saved sign-in"),
+                        cancel=getattr(self.local, "cancel", None)))
                 except (gsa.Offline, gsa.Unreachable, Cancelled):
                     raise           # a password wouldn't get there either
+                except gsa.LocalFailed as e:
+                    # A locally signed-in account resumes locally; when
+                    # that fails the user picks a server, never a silent
+                    # switch (the sign-in then asks for the password).
+                    if not self._retry_with_server(e):
+                        raise Cancelled("Sign-in cancelled.") from e
+                    return self._sign_in(saved.email, account is not None, local=False)
                 except Exception as e:
                     log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
             return self._sign_in(saved.email if saved else "", account is not None)
 
-    def _sign_in(self, email, only=False):
+    def _sign_in(self, email, only=False, local=None):
         """Asks for a password and signs in: as `email` alone with `only`,
         else as whichever Apple ID is typed, which is the one in use from
         then on. With `apple_lock`."""
@@ -1581,7 +1797,7 @@ class App:
         if not email or not password:
             raise Cancelled("Sign-in cancelled.")
 
-        gs, account = self.login(email, password, accounts.home_for(email))
+        gs, account = self.login(email, password, accounts.home_for(email), local=local)
         try:
             self._save_account(account)
             if not only:
@@ -1635,12 +1851,78 @@ class App:
                 if self.i["question"] and self.i["question"]["id"] == qid:
                     self.i["question"] = None
 
-    def login(self, email, password, home):
+    def local_progress(self, stage):
+        """Local anisette's stages, on the task's status line alone
+        (Ann: the stage is said in the button it was started from --
+        Settings' sign-in button, the portal's refresh button -- and
+        a popup is for errors and questions only). "" (generation
+        done) falls back to the plain signing-in stage while a
+        sign-in is still under way."""
+        if stage:
+            self.show(stage)
+        elif getattr(self.local, "signing_in", False):
+            self.show("Signing in to Apple")
+
+    def login(self, email, password, home, local=None):
         """(GrandSlam, Account): signs in with Apple, from the folder `home`,
         asking for a verification code when Apple does. Nothing of it is
-        saved here."""
+        saved here. The stage is on the task's status line from the
+        start, whichever anisette route, said in the button it was
+        started from; a code question is a popup while it waits. A
+        failure (not the user's cancel) is remembered on this thread,
+        so the task it ends is shown as an error popup instead of its
+        task box (`_call`)."""
+        self.local.signing_in = True
+        self.local.signin_error = None
+        self.show("Signing in to Apple")
         try:
-            return gsa.login(email, password, self.ask_code, self.status, sources.client(), home)
+            return self._login(email, password, home, local=local)
+        except Cancelled:
+            raise
+        except Exception as e:
+            self.local.signin_error = e
+            raise
+        finally:
+            self.local.signing_in = False
+
+    def _retry_with_server(self, e):
+        """The local route failed: ask, never fall back silently. The
+        popup says where it stopped in plain words; detail in the log."""
+        log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
+        where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
+                 "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
+                 "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
+                     e.stage, "It stopped before Apple was asked.")
+        return self.choose("Generating anisette on this iPhone failed",
+                           where, ["Retry with a server"]) == "Retry with a server"
+
+    def _server_after_local(self, e):
+        """Local generation failed mid-work -- a fresh token let the
+        account in, and installing or refreshing was the first to need
+        anisette data. Ask (never switch silently); on yes, sign that
+        account in through a server, so the caller can run its work
+        again. False when the user says no."""
+        if not self._retry_with_server(e):
+            return False
+        with self.apple_lock:
+            pair, used = self.apple_pair, accounts.in_use()
+            email = pair[1].email if pair else (used.email if used else "")
+            self.apple_pair = None
+            self._sign_in(email, only=True, local=False)
+        return True
+
+    def _login(self, email, password, home, local=None):
+        try:
+            return gsa.login(email, password, self.ask_code, self.status,
+                             sources.client(), home, local=local,
+                             progress=self.local_progress,
+                             cancel=getattr(self.local, "cancel", None))
+        except gsa.LocalFailed as e:
+            if not self._retry_with_server(e):
+                raise Cancelled("Sign-in cancelled.") from e
+            self.show("Signing in to Apple")
+            return gsa.login(email, password, self.ask_code, self.status,
+                             sources.client(), home, local=False)
         except gsa.Cancelled:
             raise Cancelled("Sign-in cancelled.")
 
@@ -1667,7 +1949,8 @@ class App:
             self._show_accounts()
             self._apple_changed()
             saved = saved_team(account.home)
-            return not (saved and saved[2] is not None)
+        self.notify_reschedule()
+        return not (saved and saved[2] is not None)
 
     def read_team(self):
         """The Apple ID in use's team, read from Apple and saved, for its
@@ -1747,7 +2030,9 @@ class App:
         with gs.anisette_lock:
             a = gs.anisette
             identifier, adi_pb, server, serial = a.keychain_id, a.adi_pb, a.server, a.serial
-        if not adi_pb:
+        if not adi_pb or server == "local":
+            # A locally minted identity cannot travel to SideStore; never
+            # write it into the handoff. It signs in itself there.
             return None
         servers = anisette.same_kind(server)
         try:
@@ -1768,7 +2053,7 @@ class App:
     # ------------------------------------------------------------ Signing with a certificate of the user's own
 
     def own_certificate(self, build=None):
-        """The imported certificate installs sign with (Settings › Signing), or
+        """The imported certificate installs sign with (Tools › Certificates), or
         None for the Apple ID; Failure when it can't sign for this iPhone, or
         can't sign `build`."""
         try:
@@ -1778,11 +2063,11 @@ class App:
         if own is not None and build == catalog.SIDESTORE and not own.signs_sidestore():
             log("signing: the profile “%s” grants no app group SideStore accepts" % own.profile_name)
             raise Failure(SIDESTORE_NEEDS_GROUP, dict(SIGNING_GUIDE, steps=[
-                "In Settings, under Signing, pick your Apple ID.", "Then tap Install again."]))
+                "In Tools › Certificates, pick your Apple ID.", "Then tap Install again."]))
         return own
 
     def import_signing(self, files, password):
-        """Settings › Signing › Import certificate. `files`: [(name, bytes)],
+        """Tools › Certificates › Import certificate. `files`: [(name, bytes)],
         what's been picked so far. What's still to pick ({"needs": …}), that
         it takes a password ({"password": why}), or {} once it's imported."""
         try:
@@ -1796,20 +2081,6 @@ class App:
             log("signing: not imported: %s" % e)
             raise Failure(str(e))
         return self._sign_as(pair)
-
-    def order_certificate(self, link):
-        """Settings › Signing › From sideinstaller.net: the certificate of an
-        order there."""
-        self.mobile.require_internet("download")
-        log("signing: a certificate bought on sideinstaller.net: downloading it")
-        try:
-            archive, profile, passwords = owncert.from_order(link)
-            self.check_cancel()
-            pair = owncert.inspect(archive, passwords + [""], profile)
-        except owncert.CertificateError as e:
-            raise Failure(str(e))
-        self._sign_as(pair)
-        return "Installs sign with it now."
 
     def _sign_as(self, pair):
         owncert.keep(pair)
@@ -1825,11 +2096,14 @@ class App:
     # ------------------------------------------------------------ Install
 
     def choose_build(self, build, channel):
+        if build not in [b["key"] for b in catalog.visible_packages()]:
+            build = catalog.visible_packages()[0]["key"]
         with self.lock:
             offered = catalog.channels(build, self.i["madeira_stable"] is True)
             channel = channel if channel in offered else offered[0]
             self.i["choice"] = {"build": build, "channel": channel, "version": None}
             self.i["versions"] = None
+            self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(build)
         if build == catalog.MADEIRA:
@@ -1838,6 +2112,68 @@ class App:
                 with self.lock:
                     self.i["madeira_stable"] = released
             threading.Thread(target=ask_github, daemon=True).start()
+
+    def _packages_changed(self):
+        """After the install list changed: a choice that's gone or hidden
+        falls back to the first one shown, and the steps say its name."""
+        shown = catalog.visible_packages()
+        with self.lock:
+            choice = self.i["choice"]
+            if choice is None or choice["build"] not in [b["key"] for b in shown]:
+                first = shown[0]
+                self.i["choice"] = {"build": first["key"], "channel": first["channels"][0], "version": None}
+            self.i["versions"] = None
+            self.i["latest"] = None
+            if not self.i["run"]["running"]:
+                self.i["run"] = self._run(self.i["choice"]["build"])
+
+    def add_package(self, name, kind, address):
+        """Install › Edit install packages › Add: checked where it comes
+        from, added, and picked."""
+        try:
+            entry = catalog.add_package(name, kind, address)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        with self.lock:
+            self.i["choice"] = {"build": entry["key"], "channel": entry["channels"][0], "version": None}
+            self.i["versions"] = None
+            self.i["latest"] = None
+            if not self.i["run"]["running"]:
+                self.i["run"] = self._run(entry["key"])
+        self.fetch_package_icons([entry["key"]])
+        return "Added %s." % entry["name"]
+
+    def edit_package(self, key, name, kind, address):
+        """Install › Edit install packages › a package of the user's,
+        edited: checked again, and a pick of it whose channel is gone
+        falls back to the first one it still has."""
+        try:
+            entry = catalog.edit_package(key, name, kind, address)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        with self.lock:
+            choice = self.i["choice"]
+            if choice and choice["build"] == key and choice["channel"] not in entry["channels"]:
+                choice["channel"] = entry["channels"][0]
+                choice["version"] = None
+        self._packages_changed()
+        self.fetch_package_icons([key])
+        return "Saved %s." % entry["name"]
+
+    def remove_package(self, key):
+        catalog.remove_package(key)
+        self._packages_changed()
+
+    def restore_package(self, key):
+        catalog.restore_package(key)
+        self._packages_changed()
+
+    def reorder_packages(self, keys):
+        try:
+            catalog.reorder_packages(keys)
+        except catalog.CatalogError as e:
+            raise Failure(str(e))
+        self._packages_changed()
 
     def choose_version(self, index):
         with self.lock:
@@ -1850,8 +2186,10 @@ class App:
 
     def _choice(self):
         with self.lock:
-            return dict(self.i["choice"] or {"build": catalog.SIDEINSTALLER, "channel": catalog.STABLE,
-                                             "version": None})
+            if self.i["choice"] is not None:
+                return dict(self.i["choice"])
+            first = catalog.visible_packages()[0]
+            return {"build": first["key"], "channel": first["channels"][0], "version": None}
 
     def load_versions(self):
         c = self._choice()
@@ -1869,6 +2207,29 @@ class App:
                 self.i["versions"] = (key, listed)
 
         threading.Thread(target=load, daemon=True, name="versions").start()
+
+    def load_latest(self):
+        """The newest version on the picked channel, for the folded
+        Version choice card. A version picked by hand needs no reading,
+        and one that can't be read is simply not shown."""
+        c = self._choice()
+        if c["build"] == catalog.CUSTOM or c["version"] is not None:
+            return
+        key = "%s|%s" % (c["build"], c["channel"])
+        with self.lock:
+            if self.i["latest"] is not None and self.i["latest"][0] == key:
+                return
+            ios = self.i["device"]["ios"] or "27.0"
+
+        def load():
+            try:
+                version = catalog.latest(c["build"], c["channel"], ios).version
+            except catalog.CatalogError:
+                version = None
+            with self.lock:
+                self.i["latest"] = (key, version)
+
+        threading.Thread(target=load, daemon=True, name="latest").start()
 
     def set_custom(self, path, origin=None):
         """Keeps an IPA as Custom. One that just came in (downloads/Custom.part)
@@ -2010,9 +2371,12 @@ class App:
         return dest
 
     def set_network_title(self, direct):
-        """Step 1's title for the route taken: connecting with no VPN when
-        direct, the VPN on the loopback. Only while an install runs, so a
-        tool's dial doesn't rewrite a finished run's steps."""
+        """Step 1's title for the route found: connecting with no VPN when
+        direct, the VPN on the loopback. Set as soon as a check finds
+        which one it is (Ann: during the run, not only at its end or
+        after Cancel), and again if the dial falls back to the other.
+        Only while an install runs, so a tool's dial doesn't rewrite a
+        finished run's steps."""
         with self.lock:
             if not self.i["run"]["running"]:
                 return
@@ -2022,6 +2386,13 @@ class App:
 
     def set_step(self, key, st):
         with self.lock:
+            # Only a running install moves its steps. After Cancel the
+            # worker can still finish a dial it was in the middle of;
+            # without this it marked pair/connect done behind the
+            # cancelled card (Ann: four checkmarks after cancelling
+            # while the hotspot was still opening).
+            if not self.i["run"]["running"]:
+                return
             for s in self.i["run"]["steps"]:
                 if s["key"] == key:
                     s["state"] = st
@@ -2037,20 +2408,23 @@ class App:
             raise Failure(BUSY)
         number, cancel = started_job
         self._stay_awake()
-        name = custom["name"] if c["build"] == catalog.CUSTOM else catalog.SHORT[c["build"]]
+        name = custom["name"] if c["build"] == catalog.CUSTOM else catalog.short_of(c["build"])
         with self.lock:
             self.i["run"] = dict(self._run(c["build"]), build=c["build"], name=name, running=True)
+            self._stash_note()
             self.i["task"] = None
-            self.i["hotspot_step"] = None
-        self.hotspot_decline.clear()
-        self._hotspot_ahead()
 
         def run():
             self.local.cancel, self.worker = cancel, threading.get_ident()
             mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
             try:
                 try:
-                    done, error, guide = self.install_run(c, custom), None, None
+                    try:
+                        done, error, guide = self.install_run(c, custom), None, None
+                    except gsa.LocalFailed as e:
+                        if not self._server_after_local(e):
+                            raise Cancelled("Install cancelled.") from e
+                        done, error, guide = self.install_run(c, custom), None, None
                 except Failure as e:
                     done, error, guide = None, str(e), e.guide
                 except Exception as e:
@@ -2075,6 +2449,7 @@ class App:
                                 break
                         r["error"], r["guide"] = error, guide
                     self.i["question"], self.i["pairing"] = None, None
+                    self._promote_note()
             finally:
                 self._let_sleep()
                 self.busy_lock.release()
@@ -2091,6 +2466,7 @@ class App:
                         s["state"] = PENDING
                 self._stop()
             self.i["pairing"] = None
+            self._promote_note()
         self._close_questions()
         log("install: cancelled")
 
@@ -2103,7 +2479,7 @@ class App:
         None)"""
         self.mobile.require_internet("download")
         ios = ios or "27.0"
-        self.status("Finding the newest %s" % catalog.NAMES[build])
+        self.status("Finding the newest %s" % catalog.name_of(build))
         release = c["version"]
         if release is None:
             try:
@@ -2112,20 +2488,107 @@ class App:
                 kept = catalog.kept_path(build, c["channel"])
                 k = catalog.kept(kept)
                 if k:
-                    log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
+                    log("install: %s; installing the kept %s %s" % (e, catalog.name_of(build), k.get("version")))
                     return kept, None
                 if catalog.BETA and build == catalog.SIDEINSTALLER:
+                    raise Failure(str(e))
+                entry = catalog.package(build)
+                if entry is not None and entry["kind"] == "link":
                     raise Failure(str(e))
                 raise Failure("%s Where GitHub is blocked: %s" % (e, blocked or (
                     # Its own connection takes no VPN, or the install waits for the user's: that one stays on.
                     "connect the VPN that reaches GitHub, and tap Install again."
                     if self.snapshot_device()["direct"] or self.pauses_for_vpn()
                     else "turn Loopback off, connect the VPN that reaches GitHub, and tap Install. siboot V gets %s "
-                         "first, then asks for Loopback." % catalog.SHORT[build])))
+                         "first, then asks for Loopback." % catalog.short_of(build))))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
-        name = catalog.SHORT[build]
+        name = catalog.short_of(build)
         path = catalog.download(build, c["channel"], release, dest, self.downloading("%s · " % name))
+        if catalog.is_user(build):
+            self._package_icon(build, path)
         return path, release
+
+    def _package_icon(self, build, ipa):
+        """A user package's icon, from its IPA once downloaded, kept for
+        the picker; none when the IPA holds no loose PNG icon. A link
+        package's version is read out of the same IPA with it."""
+        try:
+            data, version = customize.ipa_icon_and_version(ipa)
+            if data:
+                state.write_private(catalog.package_icon_path(build), data)
+            catalog.set_package_version(build, version)
+        except Exception as e:
+            log("install: no icon for %s (%s)" % (catalog.name_of(build), e))
+
+    def fetch_package_icons(self, keys=None):
+        """Icons for packages of the user's that have none yet, read out
+        of their IPA a piece at a time in the background (Ann): adding
+        one, editing one onto a new source, and each start for the ones
+        added before this existed. A link package's version rides along
+        in the same reading, so one with an icon but no version yet is
+        read too. The whole IPA is never downloaded for this; a failure
+        leaves the placeholder, and the icon a later download extracts
+        replaces whatever this found."""
+        if keys is None:
+            keys = [p["key"] for p in catalog.packages() if not p["builtin"]]
+        with self.lock:
+            todo = [k for k in keys if k not in self._icon_fetching
+                    and catalog.is_user(k) and self._package_needs_reading(k)]
+            self._icon_fetching.update(todo)
+        if not todo:
+            return
+
+        def fetch():
+            for key in todo:
+                try:
+                    self._fetch_package_icon(key)
+                finally:
+                    with self.lock:
+                        self._icon_fetching.discard(key)
+
+        threading.Thread(target=fetch, daemon=True, name="package-icons").start()
+
+    def _package_needs_reading(self, key):
+        entry = catalog.package(key)
+        return entry is not None and not entry["builtin"] and \
+            (not catalog.package_icon(key)
+             or (entry["kind"] == "link" and not entry.get("version")))
+
+    def _fetch_package_icon(self, key):
+        tried = None
+        while True:
+            entry = catalog.package(key)
+            if entry is None or not self._package_needs_reading(key):
+                return
+            source = (entry["kind"], entry["repo"], entry["url"],
+                      entry["asset"], entry["nightly_asset"])
+            if source == tried:
+                return          # this source already failed; no retrying it
+            tried = source
+            try:
+                release = catalog.latest(key, entry["channels"][0], self.this_ios()[0])
+                with http.RangeFile(release.url, catalog.client(20)) as remote:
+                    data, version = customize.ipa_icon_and_version(remote)
+            except Exception as e:
+                log("packages: no icon for %s (%s)" % (entry["name"], e))
+                continue
+            if not data and not version:
+                log("packages: no icon for %s (no loose PNG icon in its IPA)" % entry["name"])
+                continue
+            if not data:
+                log("packages: no icon for %s (no loose PNG icon in its IPA)" % entry["name"])
+            # Only while it's still the same package from the same
+            # source: an edit or a download that landed meanwhile wins
+            # (an icon already there is never overwritten here).
+            now = catalog.package(key)
+            if now is not None and \
+                    (now["kind"], now["repo"], now["url"], now["asset"], now["nightly_asset"]) == source:
+                if data and not catalog.package_icon(key):
+                    try:
+                        state.write_private(catalog.package_icon_path(key), data)
+                    except OSError as e:
+                        log("packages: no icon for %s (%s)" % (entry["name"], e))
+                catalog.set_package_version(key, version)
 
     def pauses_for_vpn(self):
         """Whether an install over Loopback waits for the user to switch VPNs
@@ -2158,11 +2621,37 @@ class App:
     def connection_first(self, record):
         """An install's first step with a pairing file that needs no VPN: Wi-Fi
         or Personal Hotspot on, or else the backup connection; its popup
-        waits for one of them. Whether it opens is step 3's (`_dial`)."""
-        if session_mod.override_endpoint() or self.direct_ready() or session_mod.direct_endpoints():
+        waits for one of them. Whether it opens is step 3's (`_dial`).
+        On mobile data alone this step neither turns the hotspot on nor
+        waits for Wi-Fi (Ann: opening it the moment Install is tapped is
+        too early): the pairing file is local, so the hotspot -- turned
+        on automatically, or asked for -- belongs to step 3, Open the
+        device link, the first step that actually dials. `_dial` there
+        asks, and cancelling it leaves the backup (or, with no backup,
+        the Connect Wi-Fi wait) at that step instead. Ann: step 1's
+        title becomes the connection this check found as soon as it
+        finds it, not only once the run ends or is cancelled."""
+        if session_mod.override_endpoint():
+            self.set_network_title(False)
             return
-        if not (ways_of(record)["backup"] and self.backup_on(tries=2)):
-            self.wait_for_way(record, [])
+        if self.direct_ready() or session_mod.direct_endpoints():
+            self.set_network_title(True)
+            return
+        if netinfo.links().mobile_only and self.mobile.can_ask():
+            # Ann: the header still said Wi-Fi direct after Wi-Fi was
+            # turned off -- a running install doesn't refresh it, so this
+            # check updates it: hotspot needed, until the bridge dials.
+            self.note_reach(False)
+            self.set_network_title(True)
+            return
+        backup = ways_of(record)["backup"]
+        if backup and self.backup_on(tries=2):
+            self.set_network_title(False)
+            return
+        ways = self.wait_for_way(record, [])
+        # [] with mobile data alone: Wi-Fi went off under the popup, and
+        # step 3 turns the hotspot on -- still the no-VPN route.
+        self.set_network_title(bool(ways) or netinfo.links().mobile_only)
 
     def loopback_first(self, build, c):
         """An install's first step with any other pairing file, or before this
@@ -2177,10 +2666,15 @@ class App:
             why = self.note_route(session_mod.route())
             # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
             if why is None or why == session_mod.MOBILE_DATA:
+                self.set_network_title(False)
                 return early
             if why in (session_mod.NO_VPN, session_mod.WIREGUARD_TAKEN) and not asked:
                 asked = True
                 if build != catalog.CUSTOM and not self.pauses_for_vpn():
+                    # The IPA first, Loopback after: while it downloads
+                    # that step spins and this one waits -- never two
+                    # spinners (Ann).
+                    self.set_step("network", WAITING)
                     self.set_step("download", ACTIVE)
                     with self.lock:
                         ios = self.i["device"]["ios"]
@@ -2193,6 +2687,8 @@ class App:
                         # Tried again at step 5, once Loopback is on.
                         log("install: no download before Loopback: %s" % words(e))
                         self.set_step("download", PENDING)
+                # Already waiting when the IPA came early; waiting for
+                # the user either way once Loopback is asked for.
                 self.set_step("network", WAITING)
                 self.wait_for_loopback("Install cancelled.")
                 self.set_step("network", ACTIVE)
@@ -2206,12 +2702,29 @@ class App:
         if build == catalog.CUSTOM:
             made_for = custom["name"] or "The app", choices["minimum_os"] or custom.get("minimum_os") or ""
         else:
-            made_for = catalog.NAMES[build], str(catalog.minimum_ios(build) or "")
+            made_for = catalog.name_of(build), str(catalog.minimum_ios(build) or "")
         # Until it's connected only the kernel tells this iPhone's iOS, sure in its first number alone.
         why = catalog.ios_problem(made_for[0], ashell.ios_text(), made_for[1], major=True)
         if why:
             raise Failure(why)
-        own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else build)
+        # A package of the user's is known by what its IPA turns out to
+        # be (read after the download, below), not by its list entry:
+        # one that is SideStore gets SideStore's setup, any other is
+        # signed as an imported IPA is.
+        own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else
+                                   None if catalog.is_user(build) else build)
+        known = custom["recognized"] if build == catalog.CUSTOM else \
+            None if catalog.is_user(build) else build
+        if own is None and anisette.local_enabled() and known in (
+                catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
+            # A locally minted identity cannot travel (sign_in_handoff):
+            # say so before anything is signed or installed, not after.
+            if not self.confirm(
+                    "Sign-in won't carry over",
+                    "%s will ask you to sign in itself: anisette generated "
+                    "on this iPhone can't be handed to it."
+                    % catalog.NAMES[known], "Install"):
+                raise Cancelled("Install cancelled.")
         record = flow.load_record()
         if record is None and not flow.can_self_pair():
             # Before anything about a network: which one it takes depends on the file.
@@ -2325,6 +2838,26 @@ class App:
         else:
             ipa, release = self.get_build(build, c, ios)
         self.set_step("download", DONE)
+        if catalog.is_user(build):
+            peek = bundle.peek(ipa)
+            names = bundle.names(ipa)
+            known = catalog.recognize(peek.id, any(
+                "/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
+                for n in names))
+            why = catalog.ios_problem(peek.name, ios, choices["minimum_os"] or peek.minimum_os or "")
+            if why:
+                raise Failure(why)
+            if own is not None and known == catalog.SIDESTORE and not own.signs_sidestore():
+                raise Failure(SIDESTORE_NEEDS_GROUP, dict(SIGNING_GUIDE, steps=[
+                    "In Tools › Certificates, pick your Apple ID.", "Then tap Install again."]))
+            if own is None and anisette.local_enabled() and known in (
+                    catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
+                if not self.confirm(
+                        "Sign-in won't carry over",
+                        "%s will ask you to sign in itself: anisette generated "
+                        "on this iPhone can't be handed to it."
+                        % catalog.NAMES[known], "Install"):
+                    raise Cancelled("Install cancelled.")
 
         # 6 · Sign the app.
         self.set_step("sign", ACTIVE)
@@ -2334,15 +2867,17 @@ class App:
             sh = install.shared(ctx) if own is None else None
         except (install.InstallError, portal_mod.PortalError) as e:
             raise sign_failure(e)
-        known = (custom or {}).get("recognized") if build == catalog.CUSTOM else build
-        if build == catalog.CUSTOM and own is None:
-            cost = install.app_id_cost(sh, choices["bundle_id"] or custom["bundle_id"], team)
+        if build == catalog.CUSTOM:
+            known = (custom or {}).get("recognized")
+        if known is None and own is None:
+            peek = bundle.peek(ipa)
+            cost = install.app_id_cost(sh, choices["bundle_id"] or peek.id, team)
             if cost:
                 new, left, nxt = cost
                 self.set_step("sign", WAITING)
                 when = " Another frees up on %s." % day(nxt) if nxt else ""
                 if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (
-                        custom["name"], new, left, when), "Install"):
+                        peek.name, new, left, when), "Install"):
                     raise Cancelled("Install cancelled.")
                 self.set_step("sign", ACTIVE)
         try:
@@ -2427,7 +2962,7 @@ class App:
             self._apple_changed()
         self.set_step("finish", DONE)
         if release is not None:
-            log("install: %s %s installed as %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
+            log("install: %s %s installed as %s" % (catalog.name_of(build), release.version, prepared.bundle_id))
         lc_certificate = None
         if prepared.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) or prepared.original_id == "com.kdt.livecontainer":
             try:
@@ -2436,6 +2971,7 @@ class App:
                 lc_certificate = livecontainer_certificate_url(p12.pkcs12(*signer, password, "siboot"), password)
             except Exception as e:
                 log("install: no certificate link for LiveContainer: %s" % e)
+        self.notify_reschedule()
         return {"title": "%s is installed" % prepared.name, "notes": notes, "trust": trust,
                 "open": catalog.URL_SCHEMES.get(prepared.build) if prepared.build else None,
                 "lc_certificate": lc_certificate}
@@ -2476,17 +3012,37 @@ class App:
             version = _text(a, "CFBundleShortVersionString")
             # One changed on the Customize page isn't the version updates are compared with.
             own = record.version if record and record.shown_version == version else version
+            rights = a.get("Entitlements") if isinstance(a.get("Entitlements"), dict) else {}
+            source = "siboot" if record is not None else own_profiles[0]["source"] if own_profiles else \
+                "testflight" if rights.get("beta-reports-active") is True else ""
             listed.append({"bundle_id": bid, "name": display_name(a), "version": version, "own_version": own,
                            "app_id": app_id, "expires": expires, "refreshable": record is not None,
-                           "by_siboot": record is not None, "build": record.build if record else "",
+                           "by_siboot": record is not None, "source": source,
+                           "build": record.build if record else "",
                            "original_id": record.original_id if record else "",
                            "icon": customize.installed_icon(bid, record.ipa) if record else "",
                            "profiles": own_profiles})
         listed.sort(key=lambda a: (a["expires"], a["name"]))
+        # The device's own expiry is the true one (refreshed elsewhere,
+        # say): write it back to the record the reminders read.
+        changed = False
+        for a in listed:
+            record = next((e for e in kept if e.bundle_id == a["bundle_id"]), None)
+            if record is not None and a["expires"] and record.expires != a["expires"]:
+                record.expires, changed = a["expires"], True
+        if changed:
+            install.save(kept)
         self._keep(apps=listed, unused=[p for p in profiles if p not in used])
+        self.notify_reschedule()
         return ""
 
     def refresh(self, only=None):
+        try:
+            return self._refresh_all(only)
+        finally:
+            self.notify_reschedule()
+
+    def _refresh_all(self, only=None):
         """Refreshes apps siboot installed: a new profile when it's signed with
         the certificate siboot signs with, else signed and installed again
         from the IPA it was installed from. Each with what signed it, an
@@ -2509,13 +3065,15 @@ class App:
                 customize.of_installed(bundle_id).forget()
                 customize.forget_installed_icon(bundle_id)
             entries = [e for e in entries if e.bundle_id not in gone]
-        done, failed = [], []
+        done, failed, resigned = [], [], []
         groups = self.signers(entries)
         for account, group in groups:
             try:
-                if not self._refresh(account, group, done, failed):
+                if not self._refresh(account, group, done, failed, resigned):
                     break           # no connection to Apple, which the others need too
             except Cancelled:
+                raise
+            except gsa.LocalFailed:
                 raise
             except Exception as why:
                 if len(groups) == 1:
@@ -2531,7 +3089,10 @@ class App:
                 with self.lock:
                     self.i["apps"] = None
         if not failed:
-            return "Refreshed %s." % (", ".join(done) if done else "nothing")
+            if not done:
+                return "Refreshed nothing."
+            # Ann: say only which way it went, no names or reasons.
+            return "Full refresh done." if resigned else "Quick refresh done."
         raise Failure("Refreshed %d of %d. %s" % (len(done), len(entries), " ".join(failed)))
 
     def signers(self, entries):
@@ -2549,10 +3110,11 @@ class App:
             groups.setdefault((not e.signed_by, a.home if a else ""), (a, []))[1].append(e)
         return [groups[k] for k in sorted(groups)]
 
-    def _refresh(self, account, entries, done, failed):
+    def _refresh(self, account, entries, done, failed, resigned):
         """Refreshes `entries`, which one Apple ID signed (or imported
-        certificates did): the names of those that worked into `done`, what
-        became of the others into `failed`. False when Apple can't be reached
+        certificates did): the names of those that worked into `done`, those
+        signed again (not just a new profile) into `resigned`, what became
+        of the others into `failed`. False when Apple can't be reached
         any more."""
         ctx, sh = self.context(None, None), None
         if not entries[0].signed_by:
@@ -2588,11 +3150,14 @@ class App:
                         install.discard_signed()
                     entry.cert_serial, entry.signed_by = prepared.cert_serial, own.id if own else ""
                     expires = prepared.expires
+                    resigned.append(entry.name)
                 entry.expires = expires
                 done.append(entry.name)
                 install.remember(entry)
             except Cancelled:
                 raise
+            except gsa.LocalFailed:
+                raise           # the caller's popup asks about a server
             except portal_mod.Lost as e:
                 failed.append(e.words(" while refreshing %s" % entry.name))
                 return False
@@ -2610,7 +3175,7 @@ class App:
             other = owncert.chosen()
             if other in ("", entry.signed_by):
                 raise
-            log("refresh: %s: %s Signing it with the certificate chosen in Settings" % (entry.name, e))
+            log("refresh: %s: %s Signing it with the certificate chosen in Tools › Certificates" % (entry.name, e))
             return owncert.usable(other, udid)
 
     def delete_app(self, bundle_id):
@@ -2622,6 +3187,7 @@ class App:
         customize.forget_installed_icon(bundle_id)
         with self.lock:
             self.i["apps"] = None
+        self.notify_reschedule()
         return "Deleted."
 
     def load_certs(self):
@@ -2858,8 +3424,8 @@ class App:
         norm = lambda u: re.sub(r"[^0-9A-Za-z]", "", u or "").upper()
         if known and k.udid and norm(k.udid) != norm(known):
             log("pairing: %s carries another iPhone's UDID; not imported" % candidate.imported)
-            self.import_notice = {"kind": "mismatch"}
-            return NOT_THIS_IPHONE + " " + "It wasn't imported, and the pairing before it is unchanged."
+            self.import_notice = {"kind": "not_this_iphone"}
+            return NOT_THIS_IPHONE
         # The old pairing whole, to put back if this file proves another's.
         kept = {}
         for path in (flow.record_path(), imported.path(), imported.name_path()):
@@ -2879,8 +3445,6 @@ class App:
         with self.lock:
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
         self.refresh_device(record)
-        log("pairing: imported %s (%d bytes, %s record%s)" % (
-            record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else ""))
         # An imported file skips the pairing that has iOS ask for the local
         # network, which blocks a connection to this iPhone's own address
         # without it: ask now, in front, before verifying.
@@ -2903,24 +3467,44 @@ class App:
             verify.restore(kept_verdicts)
             self.refresh_device(old)
             self.note_reach(bool(self.snapshot_device().get("vpn")))
-            log("pairing: %s proved another iPhone's; the pairing before it is back" % record.imported)
-            self.import_notice = {"kind": "refused", "rolled_back": True}
-            return NOT_THIS_IPHONE + " " + "The pairing before it has been put back."
-        if verify.REFUSED in present:
-            self.import_notice = {"kind": "refused", "rolled_back": False}
+            self.import_notice = {"kind": "not_this_iphone"}
+            said = NOT_THIS_IPHONE + " (the pairing before it is back)"
+        elif verify.REFUSED in present:
+            self.import_notice = {"kind": "not_this_iphone"}
+            said = NOT_THIS_IPHONE
+        else:
+            said = None
+        if said is not None:
+            log("pairing: imported %s (%d bytes, %s record%s), lockdown=%s remote=%s, said: %s" % (
+                record.imported, len(raw), k.records(),
+                "s" if k.remote and k.lockdown else "",
+                verdicts.get(verify.LOCKDOWN) or "none",
+                verdicts.get(verify.REMOTE) or "none", said))
             return NOT_THIS_IPHONE
-        if present and all(v == verify.VERIFIED for v in present):
-            return "Imported %s. Verified on this iPhone." % record.imported
-        if verify.VERIFIED in present:
-            return "Imported %s. Verified on this iPhone; the other record is still to verify." % record.imported
-        if k.lockdown and not session_mod.direct_endpoints():
-            return ("Imported %s. Still to verify: join Wi-Fi or turn on Personal Hotspot, "
-                    "then check the connection." % record.imported)
-        if k.lockdown:
-            return ("Imported %s. It couldn't be verified yet: check the connection, "
-                    "or install and siboot V verifies it then." % record.imported)
-        return ("Imported %s. Still to verify: turn on Loopback, then check the connection."
-                % record.imported)
+        # Ann: the toast only names what still needs doing, short, no
+        # filename. A verified Lockdown record is enough: RemotePairing
+        # still to verify is not mentioned (it verifies when Loopback
+        # is really used).
+        lockdown, remote = verdicts.get(verify.LOCKDOWN), verdicts.get(verify.REMOTE)
+        if lockdown == verify.VERIFIED or (present and all(v == verify.VERIFIED for v in present)):
+            said = "Pairing file verified and imported"
+        elif lockdown == verify.PENDING and remote == verify.PENDING:
+            said = "Pairing file imported, waiting to verify"
+        elif lockdown == verify.PENDING and (remote == verify.VERIFIED
+                                              or not session_mod.direct_endpoints()):
+            said = "Lockdown needs Wi-Fi or Personal Hotspot to verify"
+        elif lockdown == verify.PENDING:
+            said = "Verification failed, try again later"
+        else:
+            said = "RemotePairing needs Loopback on to verify"
+        # Ann: the log says what was imported, how each record verified,
+        # and which toast the page showed -- one line, so a log alone
+        # answers "did the reminder show".
+        log("pairing: imported %s (%d bytes, %s record%s), lockdown=%s remote=%s, said: %s" % (
+            record.imported, len(raw), k.records(),
+            "s" if k.remote and k.lockdown else "",
+            lockdown or "none", remote or "none", said))
+        return said
 
     def pair_again(self):
         if not flow.can_self_pair():
@@ -3228,6 +3812,48 @@ class App:
                 gsa.forget_session(a.home)
         return "Saved. siboot V signs in again with it, so it asks for your password next time." if again else "Saved."
 
+    # Unfolding Settings › Anisette server asks each server whether it
+    # answers (anisette.probe), all at once; unfolding again within five
+    # minutes shows that answer instead of asking again (Ann). "Check
+    # again" asks at once. While anisette is generated on this iPhone
+    # nothing is asked and no state is shown.
+    ANI_PROBE_EVERY = 300
+
+    def probe_anisette(self, force=False):
+        if anisette.local_enabled():
+            return
+        picked = anisette.chosen()
+        servers = list(anisette.SERVERS) + ([picked] if picked and picked not in anisette.SERVERS else [])
+        with self.lock:
+            cur = self.i["anisette_probe"]
+            if cur and cur["checking"]:
+                return
+            if (cur and not force and cur["servers"] == servers
+                    and time.monotonic() - cur["at"] < self.ANI_PROBE_EVERY):
+                return
+            run = {"checking": True, "results": {}, "servers": servers, "at": 0}
+            self.i["anisette_probe"] = run
+
+        def ask(server):
+            ms = anisette.probe(server)
+            with self.lock:
+                if self.i["anisette_probe"] is run:
+                    run["results"][server] = ms
+
+        def all_asked():
+            threads = [threading.Thread(target=ask, args=(s,), daemon=True, name="ani-probe")
+                       for s in servers]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            with self.lock:
+                if self.i["anisette_probe"] is run:
+                    run["checking"] = False
+                    run["at"] = time.monotonic()
+
+        threading.Thread(target=all_asked, daemon=True, name="ani-probes").start()
+
     def anisette_server_info(self):
         """What the anisette server says it is, for the client config: the one
         picked, else the one siboot signed in through, else Auto's first that
@@ -3261,7 +3887,11 @@ class App:
 
     def developer_mode(self, turn_on):
         s = self.device_for_tool()
-        if services.developer_mode(s) is True:
+        dm = services.developer_mode(s)
+        if isinstance(dm, bool):
+            with self.lock:
+                self.i["device"]["devmode"] = dm
+        if dm is True:
             return "Developer Mode is already on."
         try:
             services.developer_mode_request(s, services.TURN_ON_DEVELOPER_MODE if turn_on
@@ -3271,7 +3901,7 @@ class App:
                 raise Failure("iOS only allows this without a passcode (%s). Show it in Settings instead." % e)
             raise
         if turn_on:
-            return "The iPhone is restarting. Unlock it and tap Turn On."
+            return ""
         return "Developer Mode is now in Settings › Privacy & Security."
 
     def find_crashes(self):

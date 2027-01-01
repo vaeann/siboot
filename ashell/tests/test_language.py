@@ -39,7 +39,8 @@ AS_THEY_ARE = set(language.NAMES.values()) | {"siboot refresh", "Open the app to
     "sibootv update", "sibootv log", "sibootv --version"}
 # What says a text the page shows, in siboot's Python: these calls and errors, and what a task's function returns.
 SAYS = {"status", "note", "confirm", "ask", "choose", "guide", "hold", "CodePrompt", "Failure", "Refused",
-        "CertificateError", "LocationError", "CustomizeError"}
+        "CertificateError", "LocationError", "CustomizeError", "CatalogError", "InstallError", "MapError",
+        "PlanError"}
 RETURNS = {"app.py", "devportal.py", "location.py", "sidebyside.py"}
 ENGLISH = {"Not a file siboot V exports."}     # for whoever asks by hand: the page asks for none that isn't one
 # The fork's own Chinese, written straight into install.py and mobiledata.py
@@ -201,6 +202,16 @@ class Tables(unittest.TestCase):
                         self.assertEqual([marks[n - 1][1] for n in numbers], [m for _, m in its])
                     else:
                         self.assertEqual([m for _, m in marks], [m for _, m in its], "another order needs numbers")
+
+    def test_no_python_format_marks(self):
+        # The page's marks are %@/%#; a %s key never matches what the
+        # page shows, so its text stays English in every language.
+        bad = re.compile(r"%(?:\d\$)?[sdfr]")
+        for code in OTHERS:
+            for key, to in table(code).items():
+                with self.subTest(code, key=key[:60]):
+                    self.assertIsNone(bad.search(key))
+                    self.assertIsNone(bad.search(to))
 
     def test_a_key_has_straight_apostrophes(self):
         self.assertEqual([k for k in KEYS if "’" in k], [])

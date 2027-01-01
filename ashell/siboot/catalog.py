@@ -29,7 +29,10 @@ import json
 import os
 import re
 import ssl
+import threading
 import time
+import urllib.parse
+import uuid
 import zipfile
 
 from . import BETA, VERSION, http, state
@@ -95,18 +98,437 @@ ALTSTORE_OLDEST = (2, 3, 0)
 NO_BETA = "Couldn't get the SideInstaller beta (%s). Try again in a few minutes."
 
 
-def from_key(key):
-    return key if key in ALL else None
+# ---------------------------------------------------------- install packages
+# The Install tab's list is the user's to arrange (Ann): built-in packages
+# can be hidden and restored, packages of their own added from a GitHub
+# repository (its stable release, and its nightly when it has one) or a
+# fixed IPA link, and the visible ones reordered. Custom .ipa -- picking a
+# local file -- always stays, last. Kept in install-packages.json beside
+# the sources list; nothing here needs a GitHub token (public releases).
+
+PACKAGES_FILE = "install-packages.json"
+_packages_lock = threading.Lock()
+_packages_cache = [None, None]          # (file mark, normalized saved form)
 
 
-def channels(build, madeira_stable_released=False):
-    """The channels the picker offers. Madeira's stable once a release from
-    0.2.0 on is out."""
+def _clean_custom(item):
+    if not isinstance(item, dict):
+        return None
+    key, name, kind = item.get("key"), item.get("name"), item.get("kind")
+    if not isinstance(key, str) or not re.fullmatch(r"user-[0-9a-f]{6,32}", key):
+        return None
+    if not isinstance(name, str) or not name.strip() or kind not in ("repo", "link"):
+        return None
+    repo, url, asset = item.get("repo"), item.get("url"), item.get("asset")
+    nightly_asset = item.get("nightly_asset")
+    if kind == "repo" and not (isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo)):
+        return None
+    if kind == "link" and not (isinstance(url, str) and url.startswith(("https://", "http://"))):
+        return None
+    channels = [c for c in (STABLE, NIGHTLY) if c in (item.get("channels") or [])]
+    if not channels:
+        channels = [STABLE]
+    version = item.get("version")
+    return {"key": key, "name": name.strip()[:40], "kind": kind,
+            "repo": repo if kind == "repo" else "", "url": url if kind == "link" else "",
+            "asset": asset if isinstance(asset, str) else "",
+            "nightly_asset": nightly_asset if isinstance(nightly_asset, str) else "",
+            # A link package's version, read out of its IPA (app.py);
+            # a repository's comes from its release tag instead.
+            "version": version.strip()[:40] if kind == "link" and isinstance(version, str) else "",
+            "channels": channels}
+
+
+def _saved_packages():
+    """The saved list, normalized: {order, hidden, custom}. A missing or
+    unreadable file is the built-in list as it always was."""
+    path = state.path(PACKAGES_FILE)
+    try:
+        st = os.stat(path)
+        mark = st.st_size, st.st_mtime_ns
+    except OSError:
+        mark = None
+    with _packages_lock:
+        if _packages_cache[0] == mark and _packages_cache[1] is not None:
+            return json.loads(json.dumps(_packages_cache[1]))
+    saved = {}
+    try:
+        with open(path, "rb") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        pass
+    if not isinstance(saved, dict):
+        saved = {}
+    custom, seen = [], set()
+    for item in (saved.get("custom") if isinstance(saved.get("custom"), list) else []):
+        entry = _clean_custom(item)
+        if entry and entry["key"] not in seen:
+            seen.add(entry["key"])
+            custom.append(entry)
+    known = list(ALL) + [e["key"] for e in custom]
+    order = []
+    for key in (saved.get("order") if isinstance(saved.get("order"), list) else []):
+        if key in known and key not in order and key != CUSTOM:
+            order.append(key)
+    for key in known:
+        if key != CUSTOM and key not in order:
+            order.append(key)
+    order.append(CUSTOM)
+    hidden = [k for k in (saved.get("hidden") if isinstance(saved.get("hidden"), list) else [])
+              if k in ALL and k != CUSTOM]
+    out = {"order": order, "hidden": list(dict.fromkeys(hidden)), "custom": custom}
+    with _packages_lock:
+        _packages_cache[0], _packages_cache[1] = mark, json.loads(json.dumps(out))
+    return out
+
+
+def _write_packages(saved):
+    state.write_private(state.path(PACKAGES_FILE), json.dumps(saved, indent=2))
+    with _packages_lock:
+        _packages_cache[0] = _packages_cache[1] = None
+
+
+def packages(madeira_stable_released=False):
+    """Every install package in the user's order, hidden ones marked:
+    {key, name, short, channels, builtin, hidden, kind, repo, url}."""
+    saved = _saved_packages()
+    own = {e["key"]: e for e in saved["custom"]}
+    out = []
+    for key in saved["order"]:
+        if key in own:
+            e = own[key]
+            out.append(dict(e, short=e["name"], builtin=False, hidden=False))
+        else:
+            out.append({"key": key, "name": NAMES[key], "short": SHORT[key],
+                        "channels": _builtin_channels(key, madeira_stable_released),
+                        "builtin": True, "hidden": key in saved["hidden"],
+                        "kind": "builtin", "repo": REPOS.get(key, ""), "url": "",
+                        "version": ""})
+    return out
+
+
+def visible_packages(madeira_stable_released=False):
+    return [p for p in packages(madeira_stable_released) if not p["hidden"]]
+
+
+def hidden_packages(madeira_stable_released=False):
+    return [p for p in packages(madeira_stable_released) if p["hidden"]]
+
+
+def package(key):
+    return next((p for p in packages() if p["key"] == key), None)
+
+
+def is_user(key):
+    return isinstance(key, str) and key.startswith("user-") and package(key) is not None
+
+
+def all_keys():
+    return [p["key"] for p in packages()]
+
+
+def name_of(key):
+    p = package(key)
+    return p["name"] if p else NAMES.get(key, key or "")
+
+
+def short_of(key):
+    p = package(key)
+    return p["short"] if p else SHORT.get(key, key or "")
+
+
+def _builtin_channels(build, madeira_stable_released=False):
     if build in (SIDESTORE, LIVECONTAINER, LIVECONTAINER_ONLY):
         return [STABLE, NIGHTLY]
     if build == MADEIRA:
         return [STABLE, NIGHTLY] if madeira_stable_released else [NIGHTLY]
     return [STABLE]
+
+
+def channels(build, madeira_stable_released=False):
+    """The channels the picker offers. Madeira's stable once a release from
+    0.2.0 on is out; a package of the user's, the ones its repository was
+    found to have when it was added."""
+    p = package(build)
+    if p is not None and not p["builtin"]:
+        return list(p["channels"])
+    return _builtin_channels(build, madeira_stable_released)
+
+
+def from_key(key):
+    return key if key in ALL or is_user(key) else None
+
+
+def package_icon_path(key):
+    return state.path(os.path.join("icons", "package-%s.png" % key))
+
+
+def package_icon(key):
+    """Where the page gets a user package's icon (extracted from its IPA
+    once downloaded), or "" while there is none."""
+    if not is_user(key):
+        return ""
+    try:
+        return "api/package-icon/%s.png?v=%d" % (key, os.stat(package_icon_path(key)).st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def set_package_version(key, version):
+    """Remember a link package's version as read out of its IPA, for
+    the Version choice card; "" until it has been read."""
+    if not version:
+        return
+    saved = _saved_packages()
+    for e in saved["custom"]:
+        if e["key"] == key and e["kind"] == "link" and e.get("version") != version:
+            e["version"] = version.strip()[:40]
+            _write_packages(saved)
+            return
+
+
+def remove_package(key):
+    """The edit list's minus: a package of the user's is deleted, a
+    built-in one hidden (restorable). Custom .ipa stays."""
+    saved = _saved_packages()
+    if any(e["key"] == key for e in saved["custom"]):
+        saved["custom"] = [e for e in saved["custom"] if e["key"] != key]
+        saved["order"] = [k for k in saved["order"] if k != key]
+        _write_packages(saved)
+        try:
+            os.remove(package_icon_path(key))
+        except OSError:
+            pass
+    elif key in ALL and key != CUSTOM and key not in saved["hidden"]:
+        saved["hidden"].append(key)
+        _write_packages(saved)
+
+
+def restore_package(key):
+    saved = _saved_packages()
+    if key in saved["hidden"]:
+        saved["hidden"] = [k for k in saved["hidden"] if k != key]
+        _write_packages(saved)
+
+
+def reorder_packages(keys):
+    """The visible packages in a new order (the edit list's drag). Hidden
+    ones keep their place after them; Custom .ipa stays last."""
+    saved = _saved_packages()
+    visible = [k for k in saved["order"] if k not in saved["hidden"] and k != CUSTOM]
+    if sorted(keys) != sorted(visible) or len(keys) != len(visible):
+        raise CatalogError("That list isn't the install packages any more.")
+    saved["order"] = list(keys) + [k for k in saved["order"] if k in saved["hidden"]] + [CUSTOM]
+    _write_packages(saved)
+
+
+def _repo_of(address):
+    """owner/repo as typed or pasted, or None."""
+    text = address.strip()
+    m = re.fullmatch(r"(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?", text) or \
+        re.fullmatch(r"git@github\.com:([\w.-]+)/([\w.-]+?)(?:\.git)?", text) or \
+        re.fullmatch(r"([\w.-]+)/([\w.-]+?)(?:\.git)?", text)
+    return "%s/%s" % (m[1], m[2]) if m else None
+
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _ipa_assets(release):
+    return [a for a in (release.get("assets") or []) if isinstance(a, dict)
+            and str(a.get("name") or "").lower().endswith(".ipa")
+            and isinstance(a.get("browser_download_url"), str)]
+
+
+def _pick_asset(release, name, repo, exact=""):
+    """The IPA of a release: the one named before, else the one the
+    package's or repository's name matches, else the only one. None when
+    several and none matches -- the name is how the user says which."""
+    assets = _ipa_assets(release)
+    if not assets:
+        return None
+    for a in assets:
+        if exact and a["name"] == exact:
+            return a
+    wanted = {_norm(name), _norm(repo.split("/")[-1])} - {""}
+    matched = [a for a in assets if _norm(a["name"][:-4]) in wanted]
+    if len(matched) == 1:
+        return matched[0]
+    starts = [a for a in assets if any(_norm(a["name"][:-4]).startswith(w) for w in wanted)]
+    if len(starts) == 1:
+        return starts[0]
+    return assets[0] if len(assets) == 1 else None
+
+
+def _release_of(release, asset):
+    digest = asset.get("digest") if isinstance(asset.get("digest"), str) else ""
+    tag = str(release.get("tag_name") or "")
+    return Release(tag.lstrip("v") or "nightly", asset["browser_download_url"], tag or asset["browser_download_url"],
+                   digest[len("sha256:"):] if digest.startswith("sha256:") else None,
+                   date=str(release.get("published_at") or "")[:10])
+
+
+def _repo_releases(repo):
+    listed = api("repos/%s/releases?per_page=30" % repo)
+    return [r for r in listed if isinstance(r, dict) and r.get("draft") is not True] \
+        if isinstance(listed, list) else []
+
+
+def _stable_release(releases):
+    return next((r for r in releases if not r.get("prerelease")
+                 and r.get("tag_name") != "nightly" and _ipa_assets(r)), None)
+
+
+def _nightly_release(releases):
+    return next((r for r in releases if r.get("tag_name") == "nightly" and _ipa_assets(r)), None) or \
+        next((r for r in releases if r.get("prerelease") and _ipa_assets(r)), None)
+
+
+def check_package(name, kind, address):
+    """A package as it would be added, checked against where it comes
+    from: a repository's stable and nightly releases and the IPA in
+    them, a link answering with a file. Raises CatalogError in words
+    the page shows; nothing is saved here."""
+    name, address = name.strip()[:40], address.strip()
+    if kind == "repo":
+        repo = _repo_of(address)
+        if repo is None:
+            raise CatalogError("Type the repository as owner/repository, or paste its GitHub address.")
+        name = name or repo.split("/")[-1]
+        try:
+            releases = _repo_releases(repo)
+        except CatalogError as e:
+            if "HTTP 404" in str(e):
+                raise CatalogError("That GitHub repository wasn't found. Check the address.")
+            raise
+        stable, nightly = _stable_release(releases), _nightly_release(releases)
+        if nightly is None and stable is not None:
+            asset = _pick_asset(stable, name, repo)
+            if asset is not None:
+                try:
+                    redirect_of("https://github.com/%s/releases/download/nightly/%s" % (repo, asset["name"]))
+                    nightly = {"tag_name": "nightly", "assets": [dict(asset, name=asset["name"])]}
+                except CatalogError:
+                    pass
+        if stable is None and nightly is None:
+            raise CatalogError("That repository has no release with an IPA in it.")
+        found, assets = [], {}
+        for channel, release in ((STABLE, stable), (NIGHTLY, nightly)):
+            if release is None:
+                continue
+            asset = _pick_asset(release, name, repo)
+            if asset is None:
+                names = ", ".join(a["name"] for a in _ipa_assets(release))
+                raise CatalogError("That repository's %s release has more than one IPA (%s). "
+                                   "Name the package after the one you want."
+                                   % ("latest" if channel == STABLE else "nightly", names))
+            found.append(channel)
+            assets[channel] = asset["name"]
+        return {"name": name, "kind": kind, "repo": repo, "url": "",
+                "asset": assets.get(STABLE, ""), "nightly_asset": assets.get(NIGHTLY, ""),
+                "version": "", "channels": found}
+    if not address.startswith(("https://", "http://")):
+        raise CatalogError("Paste the IPA's full https:// link.")
+    filename = urllib.parse.unquote(urllib.parse.urlsplit(address).path.rsplit("/", 1)[-1])
+    name = name or (filename[:-4] if filename.lower().endswith(".ipa") else "") or host_of(address)
+    try:
+        r = client(20).head(address)
+        r.read()
+        if r.status in (405, 501):
+            r = client(20).get(address)
+            r.close()
+    except http.HttpError as e:
+        raise CatalogError("Couldn't reach that link (%s)." % e)
+    if not r.ok:
+        raise CatalogError("That link answered HTTP %d." % r.status)
+    kind_of = (r.headers.get("Content-Type") or "").lower()
+    if "text/html" in kind_of and not filename.lower().endswith(".ipa"):
+        raise CatalogError("That link isn't an IPA.")
+    return {"name": name, "kind": kind, "repo": "", "url": address, "asset": "", "nightly_asset": "",
+            "version": "", "channels": [STABLE]}
+
+
+def add_package(name, kind, address):
+    """Checks and adds a package of the user's, before Custom .ipa in
+    the list; the entry added."""
+    entry = check_package(name, kind, address)
+    saved = _saved_packages()
+    taken = {p["name"].lower() for p in packages()}
+    if entry["name"].lower() in taken:
+        raise CatalogError("There's already a package called %s." % entry["name"])
+    for e in saved["custom"]:
+        if (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or \
+                (entry["kind"] == "link" and e["url"] == entry["url"]):
+            raise CatalogError("You've already added that one as %s." % e["name"])
+    entry = dict(entry, key="user-" + uuid.uuid4().hex[:12])
+    saved["custom"].append(entry)
+    saved["order"] = [k for k in saved["order"] if k != CUSTOM] + [entry["key"], CUSTOM]
+    _write_packages(saved)
+    return package(entry["key"])
+
+
+def _stem_of(name, key):
+    return "%s-%s" % (re.sub(r"[^\w+.-]+", "-", name).strip("-") or "Package", key[-6:])
+
+
+def _kept_of(key):
+    return [(p, k) for p, k in all_kept() if k.get("build") == key]
+
+
+def edit_package(key, name, kind, address):
+    """A package of the user's, edited in place: same key and place in
+    the list, checked again where it now comes from. Renaming carries
+    its kept downloads along; pointing it somewhere else drops them
+    and its icon, so the old package is never installed in its place."""
+    saved = _saved_packages()
+    old = next((e for e in saved["custom"] if e["key"] == key), None)
+    if old is None:
+        raise CatalogError("That package isn't one you added.")
+    entry = dict(check_package(name, kind, address), key=key)
+    taken = {p["name"].lower() for p in packages() if p["key"] != key}
+    if entry["name"].lower() in taken:
+        raise CatalogError("There's already a package called %s." % entry["name"])
+    for e in saved["custom"]:
+        if e["key"] == key:
+            continue
+        if (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or \
+                (entry["kind"] == "link" and e["url"] == entry["url"]):
+            raise CatalogError("You've already added that one as %s." % e["name"])
+    source_changed = (old["kind"], old["repo"], old["url"]) != (entry["kind"], entry["repo"], entry["url"])
+    if not source_changed:
+        entry["version"] = old.get("version", "")
+    kept = _kept_of(key)
+    saved["custom"] = [entry if e["key"] == key else e for e in saved["custom"]]
+    _write_packages(saved)
+    if source_changed:
+        for path, _ in kept:
+            for p in (path, _info_path(path)):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        try:
+            os.remove(package_icon_path(key))
+        except OSError:
+            pass
+    elif entry["name"] != old["name"]:
+        old_stem, new_stem = _stem_of(old["name"], key), _stem_of(entry["name"], key)
+        for path, info in kept:
+            base = os.path.basename(path)
+            if not base.startswith(old_stem):
+                continue
+            moved = os.path.join(downloads_dir(), new_stem + base[len(old_stem):])
+            if os.path.exists(moved):
+                continue
+            try:
+                os.rename(path, moved)
+                os.rename(_info_path(path), _info_path(moved))
+                info = dict(info, name=entry["name"])
+                state.write_private(_info_path(moved), json.dumps(info))
+            except OSError:
+                pass
+    return package(key)
 
 
 def minimum_ios(build):
@@ -165,10 +587,15 @@ def kept_path(build, channel, picked=None):
     under Advanced (kept apart from the newest)."""
     beta = BETA and build == SIDEINSTALLER and not picked
     suffix = "-nightly" if channel == NIGHTLY else "-beta" if beta else ""
+    stem = STEMS.get(build)
+    if stem is None:
+        # A package of the user's: its name and the end of its key, so
+        # two packages never keep over each other's file.
+        stem = _stem_of(name_of(build), build)
     if picked:
-        name = "%s%s (%s).ipa" % (STEMS[build], suffix, picked.replace("/", "-").replace(" ", "-"))
+        name = "%s%s (%s).ipa" % (stem, suffix, picked.replace("/", "-").replace(" ", "-"))
     else:
-        name = "%s%s.ipa" % (STEMS[build], suffix)
+        name = "%s%s.ipa" % (stem, suffix)
     return os.path.join(downloads_dir(), name)
 
 
@@ -200,7 +627,7 @@ def all_kept():
         if n.endswith(".ipa"):
             p = os.path.join(downloads_dir(), n)
             k = kept(p)
-            if k and k.get("build") in ALL:
+            if k and (k.get("build") in ALL or k.get("name")):
                 out.append((p, k))
     return out
 
@@ -361,6 +788,8 @@ def latest(build, channel, ios):
             MADEIRA_REPO, tag, version), tag)
     if build == CUSTOM:
         raise CatalogError("A custom IPA isn't downloaded.")
+    if is_user(build):
+        return _user_latest(package(build), channel)
     if BETA and build == SIDEINSTALLER:
         return beta_release()
     repo, asset = REPOS[build], ASSETS[build]
@@ -382,6 +811,53 @@ def latest(build, channel, ios):
             raise CatalogError("no release tag in %s" % location)
         return Release(tag.lstrip("v"), location, tag)
     return Release("nightly", location, upload_id(location))
+
+
+def _user_latest(entry, channel):
+    """The newest of a package of the user's: a link as it answers now
+    (its ETag or date says whether the kept copy is it), a repository's
+    stable or nightly release -- by the redirect first, as the built-in
+    ones are got, and by the API when the asset's name has changed."""
+    if entry["kind"] == "link":
+        url = entry["url"]
+        # The version read out of the IPA itself, or none yet: the
+        # link's file name is not a version and is never shown as one.
+        version = entry.get("version") or ""
+        try:
+            r = client(20).head(url)
+            r.read()
+            if r.ok:
+                mark = r.headers.get("ETag") or "%s/%s" % (r.headers.get("Last-Modified") or "",
+                                                           r.content_length() or "")
+                return Release(version, url, mark.strip("/") or url)
+        except http.HttpError:
+            pass
+        return Release(version, url, url)
+    repo = entry["repo"]
+    asset = entry["nightly_asset"] if channel == NIGHTLY else entry["asset"]
+    asset = asset or entry["asset"] or entry["nightly_asset"]
+    if asset:
+        url = "https://github.com/%s/releases/%s/%s" % (
+            repo, "download/nightly" if channel == NIGHTLY else "latest/download", asset)
+        try:
+            location = redirect_of(url)
+            if channel == NIGHTLY:
+                return Release("nightly", location, upload_id(location))
+            tag = tag_of(location)
+            if tag:
+                return Release(tag.lstrip("v"), location, tag)
+        except CatalogError:
+            pass
+    releases = _repo_releases(repo)
+    release = _nightly_release(releases) if channel == NIGHTLY else _stable_release(releases)
+    picked = _pick_asset(release, entry["name"], repo, asset) if release else None
+    if picked is None:
+        raise CatalogError("%s has no %s release with an IPA in it any more."
+                           % (repo, "nightly" if channel == NIGHTLY else "stable"))
+    found = _release_of(release, picked)
+    if channel == NIGHTLY:
+        found.version = "nightly"
+    return found
 
 
 def beta_release():
@@ -413,6 +889,18 @@ def versions(build, channel, ios):
         return madeira_builds(10)
     if build == CUSTOM or channel == NIGHTLY:
         return []
+    if is_user(build):
+        entry = package(build)
+        if entry["kind"] != "repo":
+            return []
+        out = []
+        for r in _repo_releases(entry["repo"]):
+            if r.get("prerelease") or r.get("tag_name") == "nightly":
+                continue
+            asset = _pick_asset(r, entry["name"], entry["repo"], entry["asset"])
+            if asset is not None:
+                out.append(_release_of(r, asset))
+        return out
     listed = api("repos/%s/releases?per_page=20" % REPOS[build])
     out = []
     for r in listed if isinstance(listed, list) else []:
@@ -521,7 +1009,7 @@ def download(build, channel, release, dest, progress):
     `fetch`'s."""
     k = kept(dest)
     if k and k.get("key") == release.key:
-        log("catalog: %s is %s %s already: not downloaded again" % (dest, NAMES[build], k.get("version")))
+        log("catalog: %s is %s %s already: not downloaded again" % (dest, name_of(build), k.get("version")))
         return dest
     try:
         os.makedirs(downloads_dir(), exist_ok=True)
@@ -546,7 +1034,7 @@ def download(build, channel, release, dest, progress):
         raise CatalogError("What came from %s isn't an IPA (an error page, say)." % host_of(release.url))
     os.replace(part, dest)
     keep_info(dest, {"build": build, "channel": channel, "version": release.version, "key": release.key,
-                     "size": size, "sha256": sha256})
+                     "size": size, "sha256": sha256, "name": name_of(build)})
     return dest
 
 

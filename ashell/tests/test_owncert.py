@@ -1,4 +1,4 @@
-"""Settings › Signing: a certificate and profile of the user's own, read,
+"""Tools › Certificates: a certificate and profile of the user's own, read,
 refused where iOS would refuse what they sign, kept, and signed with instead
 of the Apple ID. The certificates are made here; no Apple ID, no device."""
 
@@ -164,52 +164,7 @@ class Files(unittest.TestCase):
                            ("The password is on the box", None), ("Passwords: x", None), ("", None)):
             self.assertEqual(owncert.password_in(text), said, text)
 
-    def test_an_order_at_sideinstaller_net(self):
-        order = "abcdefghijklmnopqrstuvw234"
-        for link in (order, "https://sideinstaller.net/order/%s" % order, "https://sideinstaller.net/order?id=%s&x=1" % order,
-                     " https://sideinstaller.net/order/#%s " % order.upper()):
-            self.assertEqual(owncert.order_id(link), order)
-        for link in ("", "https://sideinstaller.net/", order + "a", order[:-1] + "1"):
-            self.assertIsNone(owncert.order_id(link), link)
-        answers, asked = {}, []
 
-        class Answer:
-            def __init__(self, status, body):
-                self.status, self.read = status, lambda: body
-
-        class Client:
-            __init__ = lambda _, **kw: None
-
-            def get(_, url, headers):
-                asked.append(url)
-                return Answer(*answers[url.rsplit("/", 1)[-1]])
-
-        was, owncert.http.Client = owncert.http.Client, Client
-        self.addCleanup(setattr, owncert.http, "Client", was)
-
-        def refused():
-            with self.assertRaises(owncert.CertificateError) as e:
-                owncert.from_order(order)
-            self.assertNotIn(order, str(e.exception))
-            return str(e.exception)
-
-        answers[order] = 404, b"{}"
-        self.assertIn("There's no order", refused())
-        answers[order] = 500, b"oops"
-        self.assertEqual(refused(), "Couldn't reach sideinstaller.net: HTTP 500")
-        answers[order] = 200, b'{"status": "issuing"}'
-        self.assertIn("still being made", refused())
-        answers[order] = 200, b'{"status": "new"}'
-        self.assertIn("no certificate to download yet", refused())
-        answers[order], answers["zip"] = (200, b'{"status": "ready", "password": "secret"}'), (200, b"<html>")
-        self.assertIn("couldn't hand over", refused())
-        p12, prov = archive(), profile()
-        answers["zip"] = 200, zipped(c_p12=p12, c_mobileprovision=prov, r_txt=b"password: other")
-        self.assertEqual(owncert.from_order(order), (p12, prov, ["secret", "other"]))
-        self.assertEqual(asked[-1], "https://api.sideinstaller.net/order/%s/zip" % order)
-
-
-class Signing(Case):
     def sign(self, own, files):
         src = os.path.join(scratch("in"), "in.ipa")
         make_ipa(src, files)
@@ -319,12 +274,6 @@ class Page(Case):
         self.assertEqual((self.signing()[0], len(self.signing()[1])), ("", 1))
         self.assertFalse(self.act("signing_choose", id=first)["ok"])
 
-    def test_an_order_link(self):
-        self.assertIn("isn't a link", self.act("signing_order", link="https://sideinstaller.net")["message"])
-        self.patch(owncert, "from_order", lambda link: (archive(), profile(), ["secret"]))
-        self.patch(self.siboot.mobile, "require_internet", lambda why: None)
-        self.assertTrue(self.act("signing_order", link="a" * 26)["ok"])
-        self.assertEqual((self.ended()["error"], len(self.signing()[1])), ("", 1))
 
     def test_a_certificate_that_cant_sign_stops_the_install(self):
         def stopped(build=catalog.SIDEINSTALLER):
@@ -339,7 +288,7 @@ class Page(Case):
         self.siboot.i["device"]["udid"] = "OTHER"
         error, action = stopped()
         self.assertIn("“Ann's profile” doesn't list this iPhone (OTHER)", error)
-        self.assertEqual(action, ["Open Settings › Signing", "#settings"])
+        self.assertEqual(action, ["Open Tools › Certificates", "#tools/certs"])
         self.siboot.i["device"]["udid"] = UDID
         self.assertIn("no SideStore app group", stopped(catalog.SIDESTORE)[0])
         self.patch(install, "now", lambda: int(time.time()) + 201 * 86400)
@@ -372,6 +321,7 @@ class Refresh(Case):
     def refresh(self):
         self.act("refresh")
         task = self.ended()
+        self.siboot.dismiss("error")        # the popup read
         [entry] = install.installed()
         return task["error"], entry
 
@@ -384,7 +334,7 @@ class Refresh(Case):
         self.assertEqual((error, entry.expires, self.given), ("", renewed.expires, [renewed.der]))
 
     def test_another_certificate_signs_it_again(self):
-        """Once its own has run out: the one chosen in Settings, where that
+        """Once its own has run out: the one chosen in Tools › Certificates, where that
         keeps the app the same one."""
         owncert.remove(self.own.id)
         error, _ = self.refresh()

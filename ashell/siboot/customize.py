@@ -279,15 +279,57 @@ def _icon_names(info):
     return own, listed
 
 
+def ipa_icon(path):
+    """The app's own icon PNG from the IPA at `path` -- a path, or a
+    seekable file object reading one a piece at a time
+    (http.RangeFile) -- or None."""
+    return _ipa_icon(path)[0]
+
+
+def ipa_icon_and_version(path):
+    """(icon PNG or None, the version its Info.plist says or "") from
+    the IPA at `path`, in the one reading of it: a package of the
+    user's added by link shows the version read out of the package
+    itself, never one made up from the link's file name (Ann)."""
+    return _ipa_icon(path)
+
+
+def _icon_width(name):
+    """How wide an icon file's name says it is ("AppIcon60x60@3x" 180,
+    "AppIcon@2x" 120), or None when it doesn't say."""
+    m = re.search(r"(\d+(?:\.\d+)?)x\d+(?:\.\d+)?(?:@(\d+(?:\.\d+)?)x)?", name)
+    if m:
+        return round(float(m[1]) * float(m[2] or 1))
+    m = re.search(r"@(\d+(?:\.\d+)?)x", name)
+    if m:
+        return round(60 * float(m[1]))
+    return 76 if "~ipad" in name else None
+
+
 def _ipa_icon(path):
     """The app's own icon PNG from the IPA at `path`, the smallest one at
     least 120px wide (My apps shows it at 28pt), else the biggest there is;
-    None when the IPA holds no loose PNG icon (an asset catalog's alone)."""
+    None when the IPA holds no loose PNG icon (an asset catalog's alone).
+    Candidates are tried in the order their names' sizes suggest, and
+    reading stops at the first that is big enough, so an IPA read a
+    piece at a time gives up its directory, its Info.plist and one
+    icon, not every icon it holds. The version that same Info.plist
+    says rides along: (icon, version)."""
     with bundle.archive(path) as z:
         names = z.namelist()
         plist_name = bundle.main_info_name(names)
+        if plist_name is None:
+            return None, ""
+        plist = z.getinfo(plist_name)
+        if plist.file_size >= 1 << 20:
+            return None, ""
         root = plist_name[:-len("Info.plist")]
-        info = plistlib.loads(z.read(plist_name))
+        info = plistlib.loads(z.read(plist))
+        if not isinstance(info, dict):
+            return None, ""
+        version = next((info[k].strip()[:40] for k in
+                        ("CFBundleShortVersionString", "CFBundleVersion")
+                        if isinstance(info.get(k), str) and info[k].strip()), "")
         files = {i.filename[len(root):]: i for i in z.infolist() if i.filename.startswith(root) and not i.is_dir()}
         own, listed = _icon_names(info)
         found = []
@@ -297,17 +339,28 @@ def _ipa_icon(path):
                 continue
             for name, i in files.items():
                 if "/" not in name and name.startswith(stem) and name.lower().endswith(".png") and \
-                        (loose or name[len(stem)] in "@~.") and i.file_size < 2 << 20 and i not in found:
-                    found.append(i)
+                        (loose or name[len(stem)] in "@~.") and i.file_size < 2 << 20 and \
+                        all(i is not seen for _, seen in found):
+                    found.append((name, i))
+        # Big enough first, smallest of those first; then the rest,
+        # biggest first; a name that says no size last of all.
+        def order(item):
+            width = _icon_width(item[0])
+            if width is None:
+                return (2, 0)
+            return (0, width) if width >= 120 else (1, -width)
         sized = []
-        for i in found:
+        for name, i in sorted(found, key=order):
             data = z.read(i)
             if data.startswith(PNG) and len(data) > 24:
-                sized.append((int.from_bytes(data[16:20], "big"), data))
+                width = int.from_bytes(data[16:20], "big")
+                sized.append((width, data))
+                if width >= 120 and _icon_width(name) is not None:
+                    return data, version
         if not sized:
-            return None
+            return None, version
         big_enough = [s for s in sized if s[0] >= 120]
-        return min(big_enough)[1] if big_enough else max(sized)[1]
+        return (min(big_enough)[1] if big_enough else max(sized)[1]), version
 
 
 def _icon_cache(bundle_id, ipa_path):
@@ -318,6 +371,35 @@ def _icon_cache(bundle_id, ipa_path):
     return state.path(os.path.join("icons", "%s-%s.png" % (_safe(bundle_id), mark.hexdigest()[:16])))
 
 
+def _cached_icons(bundle_id):
+    """This app's cached icon files. The name is matched whole, so an app
+    whose identifier merely starts with this one's keeps its own."""
+    folder = state.path("icons")
+    pattern = re.compile(re.escape(_safe(bundle_id)) + r"-[0-9a-f]{16}\.png\Z")
+    try:
+        return [os.path.join(folder, n) for n in os.listdir(folder) if pattern.match(n)]
+    except OSError:
+        return []
+
+
+def _keep_one_icon(bundle_id, keep=None):
+    """One cached icon per app, never a pile: a newer IPA extracts to a new
+    name, and the older copies go. `keep` is the current one; without it
+    the newest stays, for when the IPA itself is gone."""
+    cached = _cached_icons(bundle_id)
+    if keep is None:
+        try:
+            keep = max(cached, key=os.path.getmtime)
+        except ValueError:
+            return
+    for path in cached:
+        if path != keep:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 def installed_icon(bundle_id, ipa_path):
     """An installed app's icon for My apps, as a data URI, or "": the icon it
     was customized with, else its own from the IPA siboot kept (extracted
@@ -325,46 +407,42 @@ def installed_icon(bundle_id, ipa_path):
     big IPA isn't reopened on every load)."""
     changed = of_installed(bundle_id).icon(120)
     if changed:
+        _keep_one_icon(bundle_id)
         return "data:image/png;base64," + base64.b64encode(changed).decode()
     if not ipa_path or not os.path.isfile(ipa_path):
         # The kept IPA may be deleted from Downloads; its icon stays.
-        folder, prefix = state.path("icons"), _safe(bundle_id) + "-"
         try:
-            cached = [os.path.join(folder, n) for n in os.listdir(folder) if n.startswith(prefix)]
-            with open(max(cached, key=os.path.getmtime), "rb") as f:
+            newest = max(_cached_icons(bundle_id), key=os.path.getmtime)
+            with open(newest, "rb") as f:
                 data = f.read()
         except (OSError, ValueError):
             return ""
+        _keep_one_icon(bundle_id, newest)
         return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
+    cache = _icon_cache(bundle_id, ipa_path)
     try:
-        cache = _icon_cache(bundle_id, ipa_path)
         with open(cache, "rb") as f:
             data = f.read()
     except OSError:
         try:
-            data = _ipa_icon(ipa_path) or b""
+            data = _ipa_icon(ipa_path)[0] or b""
         except Exception:
             return ""
         try:
             state.write_private(cache, data)
         except OSError:
-            pass
+            return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
+    _keep_one_icon(bundle_id, cache)
     return "data:image/png;base64," + base64.b64encode(data).decode() if data else ""
 
 
 def forget_installed_icon(bundle_id):
     """Drops an installed app's cached icons, for when it's forgotten."""
-    folder = state.path("icons")
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return
-    for name in names:
-        if name.startswith(_safe(bundle_id) + "-"):
-            try:
-                os.remove(os.path.join(folder, name))
-            except OSError:
-                pass
+    for path in _cached_icons(bundle_id):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def contents(path):
@@ -618,7 +696,7 @@ class Editor:
     def changed(self):
         """{key: what its choices change, in words}, for the page's state."""
         out = {}
-        for key in catalog.ALL:
+        for key in catalog.all_keys():
             custom = self.app.i["custom"] if key == catalog.CUSTOM else None
             if key == catalog.CUSTOM and custom is None:
                 continue

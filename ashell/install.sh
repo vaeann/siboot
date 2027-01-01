@@ -21,9 +21,10 @@
 # a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
 # (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
 # installs nothing and says where siboot runs (as BariStore 1.3.0's does).
-SHA256=522e2a59b7c8cdd33433b371e3f71107d6dd87f09d554a60b412f5ba40607979
-VERSION="2.6.0(20)"
+SHA256=2712f054004e6a972d1c4a430a326bab42dc1e4c4e8645c8b0c7398083e7a6a1
+VERSION="2.6.0(21)"
 BRANCH=main
+BETA_PUSH=0
 FILE=ashell/bin/siboot.zip
 BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://cdn.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastly.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://gcore.jsdelivr.net/gh/vaeann/siboot@$BRANCH https://fastgit.cc/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH https://gh-proxy.com/https://raw.githubusercontent.com/vaeann/siboot/$BRANCH}"
 
@@ -34,7 +35,7 @@ installed=0
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
   echo "siboot V 在 a-Shell 或 a-Shell mini 里运行，App Store"
   echo "免费下载。打开其中一个，把这行粘贴进去："
-  echo "  curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/$BRANCH/ashell/install.sh | sh"
+  echo "  curl -fsSL https://raw.githubusercontent.com/vaeann/siboot/main/ashell/install.sh | sh"
   ok=0
 fi
 if [ "$ok" = 1 ]; then
@@ -49,6 +50,9 @@ if [ "$ok" = 1 ]; then
   # modules an earlier run left loaded in a-Shell's Python let go first).
   # Written with dash's own printf: a heredoc fed to cat, an a-Shell
   # command, read the terminal instead, and the line hung (2026-12-01).
+  # Its Chinese is \u escapes, ASCII only: a-Shell's printf mangles the
+  # UTF-8 bytes it is handed (echo's are fine), and check.py printed
+  # mojibake on an iPhone (2026-12-30).
   printf '%s\n' \
     'import hashlib' \
     'import sys' \
@@ -61,9 +65,9 @@ if [ "$ok" = 1 ]; then
     'except OSError:' \
     '    data = b""' \
     'if not data:' \
-    '    print("%s 没有响应，换下一个。" % host)' \
+    '    print("%s \u6ca1\u6709\u54cd\u5e94\uff0c\u6362\u4e0b\u4e00\u4e2a\u3002" % host)' \
     'elif hashlib.sha256(data).hexdigest() != want:' \
-    '    print("%s 上的包和这条安装命令带的版本对不上。" % host)' \
+    '    print("%s \u4e0a\u7684\u5305\u548c\u8fd9\u6761\u5b89\u88c5\u547d\u4ee4\u5e26\u7684\u7248\u672c\u5bf9\u4e0d\u4e0a\u3002" % host)' \
     'else:' \
     '    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:' \
     '        del sys.modules[name]' \
@@ -72,7 +76,7 @@ if [ "$ok" = 1 ]; then
     '    version = update.place(path, want)' \
     '    with open(done, "w") as f:' \
     '        f.write(version)' \
-    '    print("siboot V %s 已安装。" % version)' \
+    '    print("siboot V %s \u5df2\u5b89\u88c5\u3002" % version)' \
     > "$WORK/check.py"
   echo "正在下载 siboot V $VERSION…"
   # Each copy is checked, and the next host tried, by what check.py leaves

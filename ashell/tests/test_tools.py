@@ -55,7 +55,12 @@ class Case(unittest.TestCase):
 
     def ended(self):
         self.until(lambda: not self.siboot.busy(), "the task's end")
-        return self.siboot.snapshot()["task"]
+        snap = self.siboot.snapshot()
+        if snap["task"] is None and snap["error_popup"]:
+            # The error popup's own slot, as the ended task's outcome.
+            return {"error": snap["error_popup"]["error"], "result": "", "tool": "",
+                    "error_popup": True, "error_title": snap["error_popup"]["title"]}
+        return snap["task"]
 
     def said(self, text):
         return any(text in line for line in self.lines)
@@ -90,7 +95,7 @@ class Apple(Case):
         self.patch(app_mod.App, "portal", lambda a, apple: Portal())
         self.resumes = []
 
-        def resume(keep=None, home=""):
+        def resume(keep=None, home="", **_kw):
             self.resumes.append(1)
             return None, gsa.Account.load(home)
 
@@ -127,7 +132,7 @@ class QuietLoads(Apple):
         self.assertEqual((q["kind"], q["email"]), ("signin", "old@example.com"))
         self.siboot.cancel_task()
         self.ended()
-        self.patch(gsa, "resume", lambda keep=None, home="": (None, gsa.Account.load(home)))
+        self.patch(gsa, "resume", lambda keep=None, home="", **_kw: (None, gsa.Account.load(home)))
         self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(teams=lambda: [
             TEAM, portal.Team("OTHER", "Work", "", False)]))
         self.act("app_ids", auto=True)
@@ -172,7 +177,7 @@ class SignOut(Apple):
             go.wait(5)
             return value
 
-        def resume(keep, home=""):
+        def resume(keep, home="", **_kw):
             account = wait(gsa.Account.load())
             keep(account)               # renewed: saved again
             return None, account
@@ -183,7 +188,7 @@ class SignOut(Apple):
             gsa.Account("old@example.com", xcode_token="t").save()
             self.siboot = app_mod.App()
             with mock.patch.object(gsa, "resume", resume if slow == "resume" else
-                                   lambda keep=None, home="": (None, gsa.Account.load(home))), \
+                                   lambda keep=None, home="", **_kw: (None, gsa.Account.load(home))), \
                     mock.patch.object(app_mod.App, "portal", lambda a, apple: mock.Mock(
                         teams=lambda: [TEAM], certificate_list=lambda team: wait(self.listed),
                         app_ids_and_room=lambda team: wait(([portal.AppId("A1", "a", "A", {}, 0)], None)))):
@@ -270,7 +275,11 @@ class ChangeTeam(Apple):
     def test_apple_not_answering_keeps_the_team(self):
         self.teams = portal.Lost("connection reset")
         self.act("change_team")
-        self.assertIn("lost the connection to Apple", self.ended()["error"])
+        ended = self.ended()
+        self.assertIn("lost the connection to Apple", ended["error"])
+        # From Settings it's an account task: popped up, not in the
+        # iPhone card (Ann). From the portal it stays the portal's.
+        self.assertEqual(ended["tool"], "account")
         self.assertEqual(self.siboot.snapshot()["account"]["team"], "TEAM123456")
         self.assertEqual(app_mod.saved_team(), ("TEAM123456", "Test", True))
 
@@ -623,6 +632,33 @@ class Profiles(Case):
                          (["com.apple.developer.healthkit"], "Ann", "TEAM123456", True, now["expires"]))
         self.assertEqual([p["app_id"] for p in s["unused"]], ["TEAM123456.com.gone"])
 
+    def test_an_apps_source_is_read_from_its_profile(self):
+        def made(bid, days, **extra):
+            rights = {"application-identifier": "TEAM123456." + bid}
+            rights.update(extra.pop("rights", {}))
+            return b"x" + plistlib.dumps(dict({
+                "AppIDName": bid, "TeamName": "Ann", "TeamIdentifier": ["TEAM123456"], "UUID": bid,
+                "CreationDate": datetime.datetime(2026, 1, 1),
+                "ExpirationDate": datetime.datetime(2026, 1, 1) + datetime.timedelta(days=days),
+                "Entitlements": rights}, **extra)) + b"y"
+
+        bids = ["com.tf", "com.ent", "com.free", "com.paid", "com.unknown"]
+        app = lambda bid: {"CFBundleIdentifier": bid, "CFBundleName": bid, "ProfileValidated": True,
+                           "Entitlements": {"application-identifier": "TEAM123456." + bid}}
+        self.patch(app_mod.App, "device_for_tool", lambda a: "session")
+        self.patch(services, "installed_apps", lambda s: [app(b) for b in bids])
+        self.patch(services, "profiles", lambda s: [
+            made("com.tf", 90, rights={"beta-reports-active": True}),
+            made("com.ent", 365, ProvisionsAllDevices=True),
+            made("com.free", 7, ProvisionedDevices=["UDID"]),
+            made("com.paid", 365, ProvisionedDevices=["UDID"]),
+            made("com.unknown", 90)])
+        self.act("apps")
+        self.assertEqual(self.ended()["error"], "")
+        self.assertEqual({a["bundle_id"]: a["source"] for a in self.siboot.snapshot()["apps"]},
+                         {"com.tf": "testflight", "com.ent": "enterprise", "com.free": "free",
+                          "com.paid": "paid", "com.unknown": ""})
+
 
 class DeviceIp(Case):
     def test_set_in_settings(self):
@@ -668,9 +704,14 @@ class Colors(Case):
         self.assertEqual(state.settings()["secondary_color"], "118A41")
 
     def test_the_page_starts_in_them(self):
-        self.assertIn(b'<html lang="en" data-theme="mist" data-colors=",">', web.page())
-        self.act("settings", settings={"main_color": "DB2B33"})
-        self.assertIn(b'<html lang="en" data-theme="mist" data-colors="DB2B33,">', web.page())
+        self.assertIn(b'data-theme="mist" data-appearance="system" data-scheme="light" '
+                      b'data-colors="," data-page="#f7eef1,#2b1c24" '
+                      b'data-glow="232 162 180;176 72 108">', web.page())
+        self.act("settings", settings={"main_color": "DB2B33", "secondary_color": "0B8589"})
+        self.assertIn(b'data-colors="DB2B33,0B8589" data-page="#e7f3f3,#162222" '
+                      b'data-glow="235 138 143;224 75 82">', web.page(),
+                      "the ground and the top glow drawn from the picked colours, "
+                      "not the built-in pink left across the top of the first paint")
 
 
 if __name__ == "__main__":

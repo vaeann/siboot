@@ -6,12 +6,13 @@ published with it read as About shows them.
 import os
 import sys
 import unittest
+import zipfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_tools import Case  # noqa: E402
-from siboot import VERSION, http, main, notes, update  # noqa: E402
+from siboot import VERSION, http, language, main, notes, state, update  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,13 +32,16 @@ class Client:
 
 
 class Updates(Case):
-    def look(self, answers, running="aa" * 32):
-        """What `update.newer` says with install.sh as `answers` has it."""
+    def look(self, answers, running="aa" * 32, push=0, branch="main"):
+        """What `update.newer` says with install.sh as `answers` has it,
+        running a build of `branch` at beta push `push`."""
         client = Client({base + "/ashell/install.sh": a for base, a in answers.items()})
         self.patch(update, "installed", lambda: True)
         self.patch(update, "current", lambda: "siboot.zip")
         self.patch(update, "sha256_of", lambda path: running)
         self.patch(update, "bases", lambda: ["https://one", "https://two"])
+        self.patch(update, "BETA_PUSH", push)
+        self.patch(update, "BRANCH", branch)
         self.patch(update.catalog, "client", lambda timeout: client)
         return update.newer()
 
@@ -52,6 +56,46 @@ class Updates(Case):
         # The first place that answers decides; nothing said when none does.
         self.assertEqual(self.look({"https://one": http.HttpError("blocked"), "https://two": line("bb", "99.0.0")}), "99.0.0")
         self.assertIsNone(self.look({"https://one": "<html>", "https://two": http.HttpError("blocked")}))
+
+    def test_a_stale_mirror_never_downgrades_a_beta(self):
+        # Running beta push 29 at this version; a mirror still serving
+        # push 28 (or a copy from before install.sh carried the push)
+        # at the same version is not an update, and doesn't hide a
+        # newer push at the next place either.
+        beta = lambda sha, push=None, branch="beta", version=VERSION: (
+            "SHA256=%s\nVERSION=\"%s\"\nBRANCH=%s\n" % (sha * 32, version, branch)
+            + ("" if push is None else "BETA_PUSH=%d\n" % push))
+        running = dict(push=29, branch="beta")
+        self.assertIsNone(self.look({"https://one": beta("bb", 28)}, **running))
+        self.assertIsNone(self.look({"https://one": beta("bb")}, **running),
+                          "no push carried: older than any push that is")
+        self.assertEqual(self.look({"https://one": beta("bb", 28),
+                                    "https://two": beta("cc", 30)}, **running),
+                         VERSION, "the stale copy doesn't decide")
+        self.assertEqual(self.look({"https://one": beta("bb", 29)}, **running),
+                         VERSION, "the same push rebuilt is a repair")
+        self.assertIsNone(self.look({"https://one": beta("aa", 30)}, **running),
+                          "this very build")
+        # Leaving the beta for the release at the same version is judged
+        # by version alone: the push count never blocks it.
+        self.assertEqual(self.look({"https://one": beta("bb", 0, branch="main")},
+                                   **running), VERSION)
+        self.assertIsNone(self.look(
+            {"https://one": beta("bb", 0, branch="main", version="1.0.0")},
+            **running), "an older release is still older")
+        # And `sibootv update` itself downloads nothing from the stale
+        # mirror: answered, nothing newer, no error.
+        client = Client({"https://one/ashell/install.sh": beta("bb", 28)})
+        self.patch(update, "installed", lambda: True)
+        self.patch(update, "current", lambda: "siboot.zip")
+        self.patch(update, "sha256_of", lambda path: "aa" * 32)
+        self.patch(update, "bases", lambda: ["https://one"])
+        self.patch(update, "BETA_PUSH", 29)
+        self.patch(update, "BRANCH", "beta")
+        self.patch(update.catalog, "client", lambda timeout: client)
+        self.patch(update.catalog, "fetch",
+                   lambda *a: self.fail("a stale build was downloaded"))
+        self.assertIsNone(update.run(lambda said: None))
 
     def test_the_banner(self):
         self.patch(update, "newer", lambda: "99.0.0")
@@ -77,6 +121,32 @@ class Updates(Case):
         self.assertEqual(main.update(), 0)
         self.assertEqual(said, ["Checking raw.githubusercontent.com", "Downloading siboot V",
                                 "siboot V %s is the newest." % VERSION])
+
+    def test_placing_a_build_keeps_the_one_it_replaces(self):
+        """The running build finishes the handover from its own zip (its
+        language table is read lazily): placing the next build must not
+        delete it under it (2026-12-30). Older than that goes."""
+        def build(name):
+            path = os.path.join(state.home(), name)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("siboot/__init__.py", 'VERSION = "99.0.0"\n')
+                z.writestr("siboot/command.py", "# command\n")
+            return path
+
+        self.patch(update, "command_path", lambda: os.path.join(state.home(), "bin", "sibootv"))
+        os.makedirs(update.app_dir())
+        for old in ("siboot-1111111111111111.zip", "siboot-2222222222222222.zip"):
+            with open(os.path.join(update.app_dir(), old), "wb") as f:
+                f.write(b"old")
+        state.write_private(os.path.join(update.app_dir(), "current"), "siboot-2222222222222222.zip")
+        self.assertEqual(update.place(build("new.zip"), "33" * 32), "99.0.0")
+        self.assertEqual(sorted(os.listdir(update.app_dir())),
+                         ["current", "siboot-2222222222222222.zip", "siboot-3333333333333333.zip"])
+        self.assertEqual(os.path.basename(update.current()), "siboot-3333333333333333.zip")
+
+    def test_a_missing_language_table_is_english_not_a_crash(self):
+        with mock.patch.object(language.pkgutil, "get_data", side_effect=FileNotFoundError("zip gone")):
+            self.assertEqual(language.table("zh-Hans"), {})
 
     def test_not_looked_for_from_source(self):
         self.patch(update, "bases", lambda: self.fail("siboot doesn't run from its install here"))

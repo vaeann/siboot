@@ -240,12 +240,13 @@ def claim_info(claim, advertised):
     return info
 
 
-def advertised(client, server):
+def advertised(client, server, timeout=5):
     """What `server` advertises (/v3/client_info). Servers on Apple's Android
-    library are refused: Apple turns down their token (-80046)."""
+    library are refused: Apple turns down their token (-80046). 5 s, as the
+    settings probe: a dead server shouldn't hold sign-in up for 30 (Ann)."""
     reached = False
     try:
-        r = client.get(server + "/v3/client_info", timeout=30)
+        r = client.get(server + "/v3/client_info", timeout=timeout)
         reached = True
         if not r.ok:
             raise http.HttpError("HTTP %d" % r.status)
@@ -258,6 +259,23 @@ def advertised(client, server):
     if android_adi(info) or not info["client_info"].strip():
         raise AnisetteError("%s runs Apple's Android ADI library, which Apple refuses (-80046)" % server)
     return info
+
+
+# Settings › Anisette server, unfolded (Ann): each server is asked what it
+# advertises, in parallel, and the row shows how long it took -- or that it
+# didn't answer. Nothing is provisioned and Apple isn't asked, so "answers"
+# is all it says: Apple may still refuse the identity it would make.
+PROBE_TIMEOUT = 5
+
+
+def probe(server):
+    """Milliseconds `server` took to answer /v3/client_info, or None."""
+    started = time.monotonic()
+    try:
+        advertised(http.Client(timeout=PROBE_TIMEOUT, fresh=True), server, timeout=PROBE_TIMEOUT)
+    except AnisetteError:
+        return None
+    return max(1, round((time.monotonic() - started) * 1000))
 
 
 def extra_headers(config):
@@ -485,3 +503,134 @@ class Anisette:
                     raise AnisetteError("anisette provisioning: %s" % http.cause(e)) from e
         finally:
             ws.close()
+
+
+def local_enabled():
+    """Settings › Anisette server › Generate on this iPhone (beta). Read
+    once at sign-in start, so flipping it mid-task changes nothing."""
+    return bool(state.settings().get("anisette_local"))
+
+
+def _device_fingerprint(config, client_info):
+    """Which device a local identity was made as: the same fields the
+    server path keys its identity files by. Changing any of them makes
+    the stored local identity another device's, so it is not reused."""
+    parts = [client_info] + ["%s=%s" % (k, config[k]) for k in DEVICE_FIELDS[1:]
+                             if k in config]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+class LocalAnisette(Anisette):
+    """The same interface, minted on this iPhone (macadi/). Its identity
+    is its own file per account; the server identities are untouched, and
+    it never joins Auto rotate. Serial counting and -29004/-45061 caps
+    are the shared ones above -- no second retry loop."""
+
+    def __init__(self, home=""):
+        self.progress = None    # callable(stage text) or None (app.py)
+        self.cancel = None      # threading.Event or None
+        self.stage = ""         # last stage, for the failure words
+        from .macadi import identity as mac_identity
+        self._mac_identity = mac_identity
+        self._ident = None
+        config = client_config()
+        info = {"client_info": config.get("clientInfo") or CURRENT_MAC_CLIENT_INFO,
+                "user_agent": config.get("userAgent") or CURRENT_MAC_USER_AGENT}
+        super().__init__("local", info, home)
+        # The disk identity is macadi's, not the server plist just read.
+        # `adi_pb` stays None: the local store is not a blob and must
+        # never be handed to SideStore as one.
+        self.adi_pb = None
+        self._device = _device_fingerprint(config, info["client_info"])
+        ident = mac_identity.load(home)
+        if ident is not None and ident.client_info == info["client_info"] \
+                and ident.device == self._device:
+            self._ident = ident
+            self.keychain_id, self.serial = bytes(ident.keychain_id), ident.serial
+            self.earlier = True
+        else:
+            self.earlier = False
+
+    def state_path(self):
+        return self._mac_identity.path(self.home)
+
+    def _save(self):
+        if self.held or self._ident is None:
+            return
+        self._mac_identity.save(self.home, self._ident)
+
+    def forget(self):
+        self._new()
+        self.adi_pb = None
+        self._ident = None
+        self.earlier = False
+        if not self.held:
+            self._mac_identity.reset(self.home)
+
+    def _report(self, stage):
+        if stage:
+            self.stage = stage   # kept for the failure words
+        if self.progress:
+            self.progress(stage)
+
+    def headers(self, client, gs, sim=None):
+        from .macadi import engine, fetch
+        from .macadi.vm import Cancelled as _Cancelled
+        try:
+            for _ in range(3):      # -45061 cap, shared with the server path
+                try:
+                    if self._ident is None:
+                        self._provision_local(gs, engine)
+                    machine, otp, routing, self._ident = engine.generate(
+                        self.home, self._ident, sim,
+                        progress=self._report, cancel=self.cancel)
+                    self._save()   # no-op while held, by design
+                except engine.EngineError as e:
+                    if e.code == "cancelled":
+                        raise _Cancelled("local anisette cancelled") from e
+                    if e.code == -45061:
+                        self.forget()
+                        continue
+                    raise AnisetteError("local anisette: %s" % e) from e
+                except fetch.FetchError as e:
+                    raise AnisetteError("local anisette: %s" % e) from e
+                return Headers(machine, otp, routing, self.device_id(), self.sent())
+            raise AnisetteError("local anisette provisioning kept failing")
+        finally:
+            self._report("")        # the popup closes, success or not
+
+    def _provision_local(self, gs, engine):
+        # Same serial rule as _provision: refused with one, retry without,
+        # counting once. An unfinished round saves nothing.
+        for attempt in range(2):
+            def apple(request):
+                url = gs.url("midStartProvisioning" if not request
+                             else "midFinishProvisioning")
+                extra = {"X-Apple-I-MD-LU": self.local_user(),
+                         "X-Mme-Device-Id": self.device_id(),
+                         "X-Apple-I-Client-Time": time.strftime(
+                             "%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                extra.update(extra_headers(self.sent()))
+                r = gs.plist_post(url, {"Header": {}, "Request": request}, extra)
+                status = r.get("Status")
+                if isinstance(status, dict) and isinstance(status.get("ec"), int) and status["ec"]:
+                    raise NotMade("%d %s" % (status["ec"], status.get("em") or ""))
+                if not request:
+                    return str(r.get("spim") or "")
+                routing = r.get("X-Apple-I-MD-RINFO") or r.get("rinfo") or ""
+                return str(r.get("ptm") or ""), str(r.get("tk") or ""), str(routing)
+            try:
+                ident = engine.provision(self.home, self.keychain_id,
+                                         self.serial, self.info["client_info"],
+                                         apple, progress=self._report,
+                                         cancel=self.cancel, device=self._device)
+                break
+            except NotMade:
+                if not self.serial or attempt:
+                    raise
+                self.serial_refusals += 1
+                self.keychain_id, self.serial = os.urandom(16), ""
+        self._ident = ident
+        self._save()
+        log("anisette: provisioned on this iPhone%s" % (
+            "" if self.serial else ", without a serial number"))

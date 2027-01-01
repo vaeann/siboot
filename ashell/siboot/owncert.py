@@ -1,4 +1,4 @@
-"""Settings › Signing: a certificate and provisioning profile the user
+"""Tools › Certificates: a certificate and provisioning profile the user
 imported, to sign with in place of the Apple ID (SideInstaller's
 ImportedCertificates and its core's identity.rs): a paid developer account's
 development or distribution certificate, which lasts a year, or an enterprise
@@ -20,7 +20,7 @@ import os
 import re
 import zipfile
 
-from . import VERSION, crypto, der, http, install, state
+from . import crypto, der, install, state
 from .log import line as log
 from .redact import masked_team
 from .sign import bundle, p12
@@ -33,9 +33,6 @@ KINDS = {DEVELOPMENT: "Development", ADHOC: "Ad Hoc", ENTERPRISE: "Enterprise", 
 GROUPS = "com.apple.security.application-groups"
 SIDESTORE_GROUP = "group.com.SideStore.SideStore"
 NOT_A_PAIR = "That .zip doesn't hold a .p12 and a .mobileprovision."
-# sideinstaller.net's certificate store. An order's id is all it takes to
-# download its certificate, so it's never logged.
-STORE = "https://api.sideinstaller.net/order/"
 MOST = 4 << 20      # a certificate, a profile or a seller's zip is far smaller
 
 
@@ -196,8 +193,8 @@ def inspect(archive, passwords, profile):
 # ------------------------------------------------------- What's been picked
 
 def from_zip(data):
-    """(.p12, profile, passwords to try) in a zip as sellers and
-    sideinstaller.net hand them out, with a readme that names the password."""
+    """(.p12, profile, passwords to try) in a zip as sellers hand them
+    out, with a readme that names the password."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             usable = [i for i in z.infolist() if not i.filename.startswith("__MACOSX/") and 0 < i.file_size <= MOST
@@ -244,52 +241,6 @@ def sort_files(files):
     return archive, profile, passwords
 
 
-def order_id(text):
-    """The order in a link to sideinstaller.net's order page, or as it is."""
-    m = re.search(r"(?:^|[/=?#])([a-z2-7]{26})(?:$|[/&?#])", text.strip().lower())
-    return m[1] if m else None
-
-
-# Why an order has no certificate to give, in the words of its own page.
-ORDERS = {"unpaid": "This order hasn't been paid for, so it has no certificate.",
-          "paid": "Your certificate is still being made. Try again in a minute.",
-          "refunded": "This order was refunded, so it has no certificate.",
-          "failed": "This order couldn't be finished. You'll get the certificate or a full refund: ask on the Discord "
-                    "with the email you paid with.",
-          "disputed": "This order's payment is disputed, so its certificate can't be downloaded."}
-ORDERS.update(expired=ORDERS["unpaid"], issuing=ORDERS["paid"])
-
-
-def from_order(text):
-    """(.p12, profile, passwords) of an order at sideinstaller.net."""
-    order = order_id(text)
-    if order is None:
-        raise CertificateError("That isn't a link to an order at sideinstaller.net. It's in the email you got after paying.")
-    unreachable = "Couldn't reach sideinstaller.net: %s"
-    client = http.Client(timeout=45, user_agent="siboot/%s" % VERSION)
-    try:
-        r = client.get(STORE + order, headers={"Accept": "application/json"})
-        body = r.read()
-        if r.status == 404:
-            raise CertificateError("There's no order at that link. Copy it again from the email Stripe sent you.")
-        try:
-            said = json.loads(body) if r.status == 200 else None
-        except ValueError:
-            said = None
-        if not isinstance(said, dict):
-            raise CertificateError(unreachable % ("HTTP %d" % r.status))
-        if said.get("status") != "ready":
-            raise CertificateError(ORDERS.get(said.get("status"), "This order has no certificate to download yet."))
-        r = client.get(STORE + order + "/zip", headers={"Accept": "application/zip"})
-        body = r.read()
-    except (http.HttpError, OSError) as e:
-        raise CertificateError(unreachable % http.cause(e))
-    # One that fails is sent back to the order's web page.
-    if r.status != 200 or body[:4] != b"PK\x03\x04":
-        raise CertificateError("sideinstaller.net couldn't hand over the certificate just now. Try again in a few minutes.")
-    archive, profile, passwords = from_zip(body)
-    return archive, profile, [p for p in [said.get("password")] + passwords if isinstance(p, str)]
-
 
 # ------------------------------------------------------------ Keeping them
 
@@ -325,12 +276,10 @@ def load(id):
         pair = Pair(raw("certificate"), crypto.rsa_from_der(raw("key")), [base64.b64decode(c) for c in kept["others"]],
                     raw("profile"))
     except FileNotFoundError:
-        raise CertificateError("The certificate it was signed with isn't here any more. Import it again in Settings, "
-                               "under Signing.")
+        raise CertificateError("The certificate it was signed with isn't here any more. Import it again in Tools › Certificates.")
     except (OSError, ValueError, KeyError, TypeError, CertificateError) as e:
         log("certificate: %s can't be read: %r" % (id, e))
-        raise CertificateError("An imported certificate can't be read any more. Import it again in Settings, under "
-                               "Signing.")
+        raise CertificateError("An imported certificate can't be read any more. Import it again in Tools › Certificates.")
     _read[id] = at, pair
     return pair
 
@@ -390,12 +339,11 @@ def usable(id, udid):
     pair = load(id)
     name = pair.profile_name or pair.name
     if pair.expires <= install.now():
-        raise CertificateError("“%s” has run out. Import a new certificate and profile in Settings, under Signing, or "
+        raise CertificateError("“%s” has run out. Import a new certificate and profile in Tools › Certificates, or "
                                "pick your Apple ID there." % name)
     if udid and not pair.covers(udid):
         raise CertificateError("Your provisioning profile “%s” doesn't list this iPhone (%s). Add the iPhone to it in "
-                               "your developer account, download the profile again and import it in Settings, under "
-                               "Signing." % (name, udid))
+                               "your developer account, download the profile again and import it in Tools › Certificates." % (name, udid))
     return pair
 
 

@@ -12,6 +12,16 @@ ashell/siboot/__init__.py). It goes into a folder, laid out as the site has
 it, and nothing here changes:
 
     python3 ashell/build.py --beta https://beta.example.com 2.6.0-beta.1 out
+
+The beta channel (Ann, 2026-12-30) is the same build on the repository's
+beta branch instead: the package and install.sh name that branch, so it
+installs and updates from there and never from main. Built into a folder
+laid out as the branch has it, and nothing here changes:
+
+    python3 ashell/build.py --channel beta 4 out
+
+The number is which push to beta this is, one more each push; it is written
+into the package and shown after 内测版, so builds are told apart.
 """
 
 import hashlib
@@ -79,10 +89,21 @@ def replaced(what, pattern, new, text, times=1):
     return text
 
 
-def stamped(sha, v):
-    """install.sh, for the build with this SHA-256 and version."""
+def stamped(sha, v, push=0):
+    """install.sh, for the build with this SHA-256, version and beta push
+    (0 off the beta channel). The push rides in install.sh so an update
+    can tell a newer beta from a stale mirror's older one at the same
+    version (update._offered); a script from before it was carried gets
+    the line after BRANCH."""
     text = replaced("install.sh", r"^SHA256=[0-9a-f]{64}$", "SHA256=" + sha, read(INSTALL))
-    return replaced("install.sh", r'^VERSION="[^"]+"$', 'VERSION="%s"' % v, text)
+    text = replaced("install.sh", r'^VERSION="[^"]+"$', 'VERSION="%s"' % v, text)
+    if re.search(r"^BETA_PUSH=\d+$", text, re.M):
+        return replaced("install.sh", r"^BETA_PUSH=\d+$", "BETA_PUSH=%d" % push, text)
+    text, n = re.subn(r"^(BRANCH=\S+)$",
+                      lambda m: m.group(1) + "\nBETA_PUSH=%d" % push, text, flags=re.M)
+    if n != 1:
+        sys.exit("install.sh: %d BRANCH lines, not 1" % n)
+    return text
 
 
 def stamp(sha, v):
@@ -114,6 +135,36 @@ def beta(site, v, folder):
     return sha, size, out
 
 
+def channel(branch, folder, push=None):
+    """A build for the repository's `branch` (the beta channel), in `folder`
+    laid out as the branch has it: the package names the branch, so it
+    updates from there, and install.sh downloads from there and carries
+    this build's SHA-256. `push` is which push to beta this is, written
+    into the package to be shown after 内测版. Nothing here changes."""
+    if branch not in ("main", "beta"):
+        sys.exit("give a channel: main or beta")
+    if branch == "beta" and not (isinstance(push, int) and push >= 1):
+        sys.exit("give the beta push number: --channel beta N out")
+    v = version()
+    init = replaced("__init__.py", r'^BRANCH = "[^"]+"$', 'BRANCH = "%s"' % branch,
+                    read(os.path.join(PACKAGE, "__init__.py")))
+    init = replaced("__init__.py", r"^BETA_PUSH = \d+$",
+                    "BETA_PUSH = %d" % (push if branch == "beta" else 0), init)
+    out = os.path.join(folder, "ashell", "bin", "siboot.zip")
+    sha, size = build(out, {"siboot/__init__.py": init.encode()})
+    script = replaced("install.sh", r"^BRANCH=\S+$", "BRANCH=" + branch,
+                      stamped(sha, v, push if branch == "beta" else 0))
+    script = re.sub(LINE, "https://raw.githubusercontent.com/vaeann/siboot/%s/ashell/install.sh" % branch, script)
+    for name, text in (("ashell/install.sh", script),
+                       ("ashell/siboot/__init__.py", init),
+                       ("ashell/CHANGELOG.md", read(os.path.join(HERE, "CHANGELOG.md")))):
+        path = os.path.join(folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    return sha, size, out
+
+
 def check(out=None):
     """The zip, alone on the path, imports and names its version."""
     probe = "import sys; sys.path[:0] = [sys.argv[1]]; import siboot.main, siboot.web; print(siboot.VERSION)"
@@ -129,6 +180,10 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--beta"] and len(sys.argv) == 5:
         v = sys.argv[3]
         sha, size, made = beta(sys.argv[2], v, sys.argv[4])
+    elif sys.argv[1:2] == ["--channel"] and len(sys.argv) in (4, 5):
+        push = int(sys.argv[3]) if len(sys.argv) == 5 and sys.argv[3].isdigit() else None
+        sha, size, made = channel(sys.argv[2], sys.argv[-1], push)
+        v = version()
     elif len(sys.argv) > 1:
         sys.exit(__doc__)
     else:

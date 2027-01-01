@@ -6,6 +6,7 @@ folder can (the terminal starts there). Everything lives in
 see (exports) goes to ~/Documents/siboot."""
 
 import json
+import math
 import os
 import re
 import threading
@@ -95,11 +96,90 @@ def read_text(name, default=""):
 DEFAULTS = {"jit_scripts": {}, "theme": "mist", "appearance": "system", "keepalive": True,
             "pause_for_vpn": False, "main_color": "", "secondary_color": "",
             "saved_themes": [], "saved_theme": "",
-            "auto_hotspot": False, "hotspot_tip": True, "anisette_client": {},
+            "auto_hotspot": False, "hotspot_tip": True, "anisette_client": {}, "anisette_local": False,
             "signing_certificate": "", "device_ip": "", "apple_id": "",
-            "side_app": "", "language": "", "ignored_updates": {}}
+            "side_app": "", "language": "", "ignored_updates": {},
+            "notify_expiry": False, "notify_leads": [24, 6]}
 
 _settings_lock = threading.Lock()
+
+# The built-in themes' page colours (web.html's --page), light and dark.
+PAGE_COLOURS = {"original": {"light": (238, 244, 255), "dark": (5, 11, 24)},
+                "mist": {"light": (247, 238, 241), "dark": (43, 28, 36)}}
+# And their card and glow colours (web.html's --card-c and --glow): the
+# glow is the gradient across the top of the page, so the first paint
+# needs it too -- page ground alone left the top mist pink until the
+# page's own script repainted it in the picked colours.
+CARD_COLOURS = {"original": {"light": (255, 255, 255), "dark": (13, 21, 36)},
+                "mist": {"light": (255, 255, 255), "dark": (59, 38, 49)}}
+GLOW_COLOURS = {"original": {"light": (185, 211, 249), "dark": (9, 50, 143)},
+                "mist": {"light": (232, 162, 180), "dark": (176, 72, 108)}}
+
+
+def _luminance(c):
+    return sum(w * ((v / 255) / 12.92 if v / 255 <= .04045 else ((v / 255 + .055) / 1.055) ** 2.4)
+               for w, v in zip((.2126, .7152, .0722), c))
+
+
+def _toned(c, like):
+    """`c`'s hue as bright and strong as `like` (web.html's toned)."""
+    low, span = min(c), max(c) - min(c)
+    saturation = span / max(c) if max(c) else 0
+    strength = (max(like) - min(like)) / max(like) * min(saturation / .6, 1) if max(like) else 0
+    for value in range(255, -1, -1):
+        t = tuple(math.floor(value * (1 - strength * (1 - (v - low) / span if span else 1)) + .5) for v in c)
+        if _luminance(t) <= _luminance(like):
+            return t
+    return (0, 0, 0)
+
+
+def page_colour(saved, scheme):
+    """The page ground in effect: the built-in theme's, or drawn from the
+    picked secondary colour as web.html's shadesOf draws it, so the view
+    behind the page (bridge.py) and the first paint match the saved theme
+    instead of flashing the built-in pink."""
+    base = PAGE_COLOURS.get(saved.get("theme"), PAGE_COLOURS["mist"])[scheme]
+    secondary = saved.get("secondary_color") or ""
+    if not re.fullmatch("[0-9A-Fa-f]{6}", secondary):
+        return base
+    sec = tuple(int(secondary[i:i + 2], 16) for i in (0, 2, 4))
+    if scheme == "dark":
+        return _toned(sec, base)
+    return tuple(math.floor(c + (255 - c) * .9 + .5) for c in sec)
+
+
+def _mix(c, to, percent):
+    return tuple(math.floor(v + (to[k] - v) * percent / 100 + .5) for k, v in enumerate(c))
+
+
+def _contrast(a, b):
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + .05) / (min(la, lb) + .05)
+
+
+def glow_colour(saved, scheme):
+    """The glow across the top of the page in effect, as web.html's
+    shadesOf draws it (the picked main colour, moved until it reads on
+    the card, then washed toward white), for the first paint."""
+    theme = saved.get("theme") if saved.get("theme") in GLOW_COLOURS else "mist"
+    main = saved.get("main_color") or ""
+    if not re.fullmatch("[0-9A-Fa-f]{6}", main):
+        return GLOW_COLOURS[theme][scheme]
+    dark = scheme == "dark"
+    card = CARD_COLOURS[theme][scheme]
+    secondary = saved.get("secondary_color") or ""
+    if re.fullmatch("[0-9A-Fa-f]{6}", secondary):
+        sec = tuple(int(secondary[i:i + 2], 16) for i in (0, 2, 4))
+        card = _toned(sec, card) if dark else _mix(sec, (255, 255, 255), 94)
+    fill = tuple(int(main[i:i + 2], 16) for i in (0, 2, 4))
+    toward = (255, 255, 255) if dark else (0, 0, 0)
+    for percent in range(100):
+        if _contrast(_mix(fill, toward, percent), card) >= 2:
+            fill = _mix(fill, toward, percent)
+            break
+    else:
+        fill = toward
+    return _mix(fill, (255, 255, 255), 15 if dark else 45)
 
 
 def _merge(into, patch):
@@ -216,6 +296,11 @@ def _clean_settings(s, old_theme=None):
     if old_theme in LEGACY_THEMES:
         _legacy_theme(s, old_theme)
     s["device_ip"] = ipv4(s["device_ip"]) if isinstance(s["device_ip"], str) else ""
+    # Refresh reminders (Ann): which lead times are picked, of 24/12/6/1
+    # hours. At least one always: turning reminders off is the switch's
+    # job, not an empty pick's.
+    leads = s["notify_leads"] if isinstance(s["notify_leads"], list) else []
+    s["notify_leads"] = [h for h in (24, 12, 6, 1) if h in leads] or [24, 6]
     return s
 
 

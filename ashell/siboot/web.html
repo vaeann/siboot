@@ -11,14 +11,18 @@
    system is settled here, before the style below paints anything. */
 (function () {
   var d = document.documentElement.dataset;
-  var pages = {original: ['#eef4ff', '#050b18'], mist: ['#f7eef1', '#2b1c24']};
+  var pages = (d.page || '#f7eef1,#2b1c24').split(',');
+  var glows = (d.glow || '232 162 180;176 72 108').split(';');
   var scheme = d.appearance === 'light' || d.appearance === 'dark' ? d.appearance
     : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   d.scheme = scheme;
   document.querySelector('meta[name="color-scheme"]').content =
     d.appearance === 'light' || d.appearance === 'dark' ? scheme : 'light dark';
-  document.querySelector('meta[name="theme-color"]').content =
-    (pages[d.theme] || pages.mist)[scheme === 'dark' ? 1 : 0];
+  document.querySelector('meta[name="theme-color"]').content = pages[scheme === 'dark' ? 1 : 0];
+  document.documentElement.style.setProperty('--page', pages[scheme === 'dark' ? 1 : 0]);
+  /* The glow across the top too, or it paints mist pink over the saved
+     ground until the main script's paint() lands. */
+  document.documentElement.style.setProperty('--glow', glows[scheme === 'dark' ? 1 : 0]);
 })();
 </script>
 <link rel="icon" href="assets/SibootLogo.png">
@@ -121,6 +125,8 @@ body {
 body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); z-index: 10;
                pointer-events: none; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
                -webkit-mask: linear-gradient(#000 60%, transparent); mask: linear-gradient(#000 60%, transparent); }
+/* No rubber-banding past the ends (the app's own view is set in bridge.py). */
+html, body, .popup, pre.log { overscroll-behavior: none; }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 p { margin: 0; }
@@ -154,7 +160,7 @@ a { color: var(--accent); text-decoration: none; }
 .accent { color: var(--accent); } .muted { color: var(--muted); }
 .grow { flex: 1; min-width: 0; }
 .strong { font-weight: 600; }
-.meta { color: var(--secondary); font-size: 13px; }
+.meta { color: var(--secondary); font-size: 13px; line-height: 1.45; }
 .meta.centered { text-align: center; }
 .positive { color: var(--positive); } .warning { color: var(--warning); } .negative { color: var(--negative); }
 .break { overflow-wrap: anywhere; }
@@ -206,6 +212,12 @@ a { color: var(--accent); text-decoration: none; }
 .section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
                   padding: 0; width: 100%; text-align: left; }
 .section-toggle .said { margin: 0 8px; flex: none; }
+/* Version choice, folded: the current channel and its version on the
+   right (Ann, option C), against the chevron -- the auto margin takes
+   the free space, so space-between does not centre it between the
+   title and the chevron; a long one gives way before the title does. */
+.section-toggle .said.version { margin-left: auto; padding-left: 8px; flex: 0 1 auto; min-width: 0; max-width: 45%;
+                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Settings' entries (Ann's grouped layout): the section title as it was,
    icon and name, with what's current and the chevron at the end. */
 .entry-head { gap: 8px; min-height: 44px; }
@@ -215,6 +227,23 @@ a { color: var(--accent); text-decoration: none; }
 .entry-value { flex: 0 1 auto; min-width: 0; max-width: 45%; color: var(--secondary);
                font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .entry-head .chev { flex: none; color: var(--muted); }
+/* Settings, one set of measures (Ann): every card the same padding and
+   the same gap to the next, labels black at 17, values at 15, notes
+   13/1.45 flush with the card edge. Control kinds keep their own
+   shapes; their sizes and colours follow the same scale. */
+.card.settings-card { padding: 16px; }
+.card.settings-card:has(> .entry-head), .card.settings-card:has(> .log-head) { padding: 12px 16px 16px; }
+.card.settings-card:has(> .entry-head[aria-expanded="false"]),
+.card.settings-card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 12px; }
+.settings-card .row .k { color: var(--text); }
+.settings-card .row .v, .settings-card .row > .meta { font-size: 15px; }
+.settings-card .strong { font-weight: 400; }
+.settings-card .btn.danger { border-color: rgb(var(--negative-rgb) / .45);
+                             background: rgb(var(--negative-rgb) / .06); }
+.settings-card .btns .btn.small { flex: 1 1 auto; }
+.settings-card .linkish { font-size: inherit; }
+.settings-card .check-slot { flex: none; width: 21px; display: grid; place-items: center; }
+.entry-head.nav .chev { color: var(--accent); }
 /* A folded entry is one row, not a whole card's worth of padding: the row
    keeps its 44 tap height, the card around it and the gap to the next
    shrink. Ann: unfolded, the title keeps the folded entry's top and side
@@ -223,23 +252,28 @@ a { color: var(--accent); text-decoration: none; }
    card's foot. */
 .card:has(> .entry-head),
 .card:has(> .log-head) { padding: 8px 16px 20px; margin-block: -4px; }
-.card:has(> .entry-head[aria-expanded="false"]),
-.card:has(> .log-head[aria-expanded="false"]) { padding-bottom: 8px; }
-/* Settings › iPhone, unfolded: status, switches, device IP and buttons,
-   each its own group with the same spacing between them. */
+.card:has(> .entry-head[aria-expanded="false"]) { padding-bottom: 8px; }
+.card:has(> .entry-head[aria-expanded="false"]):has(> .task) { padding-bottom: 20px; }
+/* Settings › iPhone, unfolded: status, switches (Device IP is their
+   last row) and buttons, each its own group with the same spacing
+   between them. */
 .iphone-more { display: flex; flex-direction: column; gap: 16px; }
 .iphone-more .group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.iphone-more .meta { line-height: 1.45; padding: 0 2px; }
 .iphone-more .row .k { flex: none; }
 .iphone-more .row .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Ann: a ? after the connection state opens what that state means. The
-   44 tap area is pulled into the row's padding, and the state drops to
-   15px, so the longest state still fits whole on a 320-wide phone. */
-.iphone-more .row.reach-row .v { font-size: 15px; }
-.reach-help { flex: none; width: 44px; height: 44px; margin: -8px -14px -8px -8px; border: 0; padding: 0;
-              background: none; color: var(--accent); display: grid; place-items: center; }
-.reach-help .icon { width: 22px; height: 22px; }
-.reach-help:active { opacity: .6; }
+/* Ann: three of the four status rows are tappable whole -- Paired
+   jumps to Tools › Pairing, Connection opens what the state means,
+   Backup connection opens Loopback's steps (its button below is
+   gone) -- each with the same muted chevron; Developer Mode isn't
+   tappable but keeps the empty chevron column, so all four values
+   share one right edge. Values sit at 15px like every other
+   settings value, so the longest state still fits whole on a
+   320-wide phone. */
+.iphone-more .row.tappable:active:not(:disabled) { background: var(--control); }
+.iphone-more .row.tappable:disabled { color: inherit; cursor: default; }
+.iphone-more .chev-slot { flex: none; width: 21px; margin-left: -4px; display: grid;
+                          place-items: center; color: var(--muted); }
+.iphone-more .chev-slot .icon { width: 21px; height: 21px; }
 .chev { transition: transform .35s var(--ease); }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
 
@@ -268,7 +302,7 @@ a { color: var(--accent); text-decoration: none; }
            object-fit: cover; background: var(--raised); }
 .appicon.big { width: 60px; height: 60px; border-radius: 15px; }
 .pick { position: relative; cursor: pointer; }
-select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-size: 13px; font-weight: 600;
+select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-size: 15px; font-weight: 500;
               field-sizing: content;
               line-height: 1.2; text-align: center; text-align-last: center;
               color: var(--accent); background: var(--control); border: 0; border-radius: 999px; padding: 6px 12px;
@@ -287,6 +321,51 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu button:active { background: var(--control); }
 .menu button:last-child { border-bottom: 0; }
 .menu .tick { margin-left: auto; color: var(--accent); }
+.menu button.edit-row { color: var(--accent); font-weight: 600; }
+.menu button .badge { margin-left: 0; }
+/* Install › Edit install packages (Ann): a red minus disc, the package,
+   and a drag handle, as iOS lists edit. Custom .ipa is not listed here;
+   it stays in the install picker.
+   A row being held or dragged must not turn into selected text or a
+   callout -- that was the long press that highlighted and wouldn't move.
+   No transform transition either: dragging writes the transform on
+   every move, and the global .row transition made the row lag the
+   finger and lurch a whole slot on every swap, then slide back --
+   the jitter in Ann's video. These rows have no press scale. */
+.row.pkg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+           transition: background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s; }
+/* The 44px tap areas keep their size; negative margins eat the row's
+   padding and gap around them, so the disc and handle sit close to
+   the package instead of floating in empty space and squeezing its
+   name (Ann). */
+.pkg-minus { flex: none; width: 44px; height: 44px; margin: -8px -12px; border: 0; background: none;
+             display: grid; place-items: center; padding: 0; }
+.pkg-minus .disc { width: 24px; height: 24px; border-radius: 50%; background: var(--negative); color: #fff;
+                   display: grid; place-items: center; }
+.pkg-minus .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+.pkg-minus:active .disc { transform: scale(.92); }
+.pkg-drag { flex: none; width: 44px; height: 44px; margin: -8px -12px; border: 0; background: none;
+            color: var(--muted); display: grid; place-items: center; padding: 0; touch-action: none; cursor: grab;
+            -webkit-touch-callout: none; }
+.pkg-drag .icon { width: 22px; height: 22px; }
+/* Ann, option A (native navigation): Edit/Done sits top right as in
+   iOS's own lists; at rest a row is just its icon and name, one's own
+   carrying a chevron and opening its form whole-row. */
+.pkg-mode { background: none; border: 0; color: var(--accent); font-size: 17px;
+            padding: 6px 0 6px 8px; min-height: 40px; }
+.pkg-mode:active { opacity: .55; }
+.pkg-mode:disabled { opacity: .4; }
+.page-title.pkg-title { text-align: left; }
+.row.pkg.tappable { cursor: pointer; }
+.row.pkg.tappable:active { background: var(--control); }
+.row.pkg.tappable:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
+.row.pkg .chev { flex: none; color: var(--muted); }
+.pkg-add { justify-content: flex-start; color: var(--accent); font-weight: 500; }
+.pkg-hidden-label { color: var(--secondary); font-size: 13px; font-weight: 600;
+                    padding: 0 4px; }
+.row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
+                    will-change: transform; cursor: grabbing; }
+.pkg-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* The selection slides between the segments. */
 .seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: var(--seg); }
@@ -294,7 +373,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
               border-radius: 7px; background: var(--thumb); box-shadow: 0 3px 8px rgb(var(--shadow) / .18);
               transform: translateX(calc(var(--i) * 100%)); transition: transform .38s var(--ease); }
 .seg button { position: relative; flex: 1; border: 0; background: none; padding: 7px 8px; border-radius: 7px;
-              font-size: 13px; font-weight: 600; color: var(--muted); transition: opacity .2s, color .2s; }
+              min-height: 38px; font-size: 15px; font-weight: 600; color: var(--muted); transition: opacity .2s, color .2s; }
 .seg button[aria-checked="true"] { color: var(--text); }
 .seg button:disabled { opacity: .5; }
 
@@ -315,7 +394,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
   transition: transform .22s var(--ease), background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s;
 }
 .btn:active:not(:disabled), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
-.round:active, .pick:active { transform: scale(.97); filter: brightness(1.12); }
+.round:active, .pick:active:not(:disabled) { transform: scale(.97); filter: brightness(1.12); }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btns.right { justify-content: flex-end; }
 .btns .btn:not(.small) { flex: 1 1 auto; }
@@ -323,14 +402,18 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    together as wide as the full-width button under them, same height. */
 .btns.halves { flex-wrap: nowrap; }
 .btns.halves .btn { flex: 1 1 0; min-width: 0; }
-.log-head { display: flex; align-items: center; gap: 6px; }
+/* Open, the summary stays and the icon actions take their own line
+   at the right, so a narrow phone squeezes neither title nor summary. */
+.log-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.log-head[aria-expanded="true"] .section-toggle { flex-basis: calc(100% - 30px); }
+.log-head .log-actions { margin-left: auto; }
 .log-head .section-toggle { width: auto; flex: 1; min-width: 0; }
 .log-head .log-chev { flex: none; background: none; border: 0; padding: 6px 2px; display: flex; align-items: center; }
 .log-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .log-actions { display: flex; gap: 6px; flex: none; }
 /* Icon only, no button frame, so they sit with the fold chevron beside
-   them; the 36px tap area stays. */
-.log-actions .btn.small { width: 36px; min-height: 36px; padding: 0; border: 0; background: none;
+   them; the 44px tap area matches the other buttons. */
+.log-actions .btn.small { width: 44px; min-height: 44px; padding: 0; border: 0; background: none;
                           color: var(--muted); }
 .log-actions .btn.small.danger { color: var(--negative); }
 .log-actions .btn.small .icon { width: 18px; height: 18px; }
@@ -343,11 +426,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .linkish:active { opacity: .6; }
 .linkish.small { font-size: 12px; text-align: left; color: var(--secondary); }
 
-/* Settings > Add to Home Screen: the icon as it will look on the Home
-   Screen, tinted with the main colour; the button below saves it. */
-.home-help { flex: 1 1 100%; display: flex; flex-direction: column; gap: 14px; padding: 16px;
-             border: 1px solid var(--hairline); border-radius: var(--r-control);
-             background: rgb(var(--tint) / .05); }
+/* Settings > Desktop start popup (Ann): the icon as it will look on
+   the Home Screen, tinted with the main colour; under the two buttons
+   side by side, a divider and the auto-start switch. The popup itself
+   scrolls (.popup), so a small screen squeezes nothing. */
 .home-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .home-icon { flex: none; width: 68px; height: 68px; }
 .home-icon img { width: 68px; height: 68px; display: block; border-radius: 17px; object-fit: cover;
@@ -357,7 +439,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .home-title .strong { font-size: 17px; line-height: 1.25; }
 .home-note { display: flex; align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; }
 .home-note .icon { width: 15px; height: 15px; flex: none; color: var(--positive); }
-.home-help .btns .btn { flex: 1 1 100%; }
+.home-btns .btn { padding-left: 8px; padding-right: 8px; }
+.home-auto { display: flex; align-items: center; gap: 12px; min-width: 0;
+             border-top: 1px solid var(--hairline); padding-top: 14px; }
+.home-auto .grow { min-width: 0; }
+.home-auto .meta { line-height: 1.45; }
 
 .rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
         background: rgb(var(--tint) / .03); overflow: hidden; }
@@ -365,6 +451,52 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
 .row.choice.on { background: rgb(var(--tint) / .09); }
+/* Settings › Anisette server unfolded: whether each server answers, on its
+   own row (Ann) -- a dot and how long it took, red when it didn't. */
+.ani-status { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 15px;
+              color: var(--secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ani-status.ok { color: var(--positive); } .ani-status.slow { color: var(--warning); }
+.ani-status.bad { color: var(--negative); }
+.ani-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Settings › Refresh reminders (Ann, option A): the entry bell is the
+   same theme-coloured line icon as the other groups; inside, lead-time
+   pills that pick more than one, the next reminder and the system state
+   as plain rows, a pale test button. Pills share the width evenly and
+   never take the primary button's full width. */
+.notify-more { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.notify-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.notify-head-row .subhead { margin-top: 0; }
+.notify-pills { display: flex; gap: 8px; }
+.notify-pill { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 6px 4px; border: 0;
+  border-radius: 999px; background: var(--control); color: var(--secondary);
+  font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; transition: background-color .25s, color .25s, transform .22s var(--ease); }
+.notify-pill.on { background: var(--blue); color: rgb(var(--onFill-c)); font-weight: 600; }
+.notify-pill:active { transform: scale(.96); }
+.notify-line { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px;
+  padding: 10px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
+  background: rgb(var(--tint) / .03); }
+.notify-line .icon { flex: none; width: 20px; height: 20px; color: var(--accent); }
+.notify-line .grow { min-width: 0; }
+.notify-next-label { flex: none; white-space: nowrap; }
+.notify-next-value { min-width: 0; margin-left: auto; overflow: hidden; font-size: 15px;
+  text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.notify-state { flex: none; font-size: 15px; white-space: nowrap; }
+.notify-state.ok { color: var(--positive); }
+.btn.notify-test { width: 100%; min-height: 44px; border-color: transparent;
+  background: rgb(var(--tint) / .12); color: var(--accent); font-weight: 600; font-size: 15px; }
+/* Ann: 检查设备连接融在状态列表里，居中可点击文字，没有按钮框。 */
+.row.check-device { justify-content: center; text-align: center; color: var(--accent); font-weight: 600; }
+.row.check-device:disabled { opacity: .45; }
+.row.check-device.checking, .row.check-device.done { opacity: 1; }
+.row.check-device.done { color: var(--positive); }
+.row.check-device .spinner { width: 16px; height: 16px; }
+.row.check-device .icon { width: 18px; height: 18px; }
+.row.check-device:active:not(:disabled) { opacity: .6; }
+/* Ann: a manual check spins in the rows it refreshes; when it lands
+   the values come back with no colour change on the rows. */
+.row.status-check .v { display: inline-flex; align-items: center; gap: 6px; }
+.row.status-check .spinner { width: 15px; height: 15px; }
 /* Settings › Apple ID: three rows as usual; the switch button by the title
    turns the card into the account list, the one in use tinted with a check
    disc (Ann's pick). Colors follow the theme through --tint/--accent. */
@@ -386,8 +518,48 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .acct-check { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--blue);
               color: rgb(var(--onFill-c)); display: grid; place-items: center; }
 .acct-check .icon { width: 16px; height: 16px; stroke-width: 2.4; }
+/* Ann: the route badge beside the email in the switch list -- local
+   pale green, remote pale grey, a capsule that never squeezes. */
+.acct-email { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.acct-email .ellipsis { min-width: 0; }
+.route-badge { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+               font-weight: 600; line-height: 1.35; }
+.route-badge.local { color: var(--positive); background: rgb(var(--positive-rgb) / .14); }
+.route-badge.remote { color: var(--secondary); background: var(--seg); }
 .row.choice.account.add { padding: 10px 14px; background: none; border: 1px solid var(--hairline);
                           border-radius: var(--r-control); color: var(--accent); font-weight: 600; }
+/* Ann: signed out, the card is as tall as signed in -- three features
+   where the three rows will be, the Sign in button where Sign out
+   will be. The middle is one fixed-height stage and only ever holds
+   one pane -- the old one goes at once, the new one fades in -- so
+   signing in, adding another and switching swap the whole block at
+   once: the email never shows before its team, and nothing below
+   moves. (Two panes cross-fading absolute over each other left the
+   three rows overlapping when the leaving one's animation was
+   cancelled and it never got removed, Ann's screenshot.) */
+.acct-body { height: 146px; }
+.acct-pane { height: 100%; }
+.acct-pane .rows { height: 100%; }
+.acct-pane .row { flex: 1; }
+/* Ann: the three rows centred as one block, icons in one column. */
+.acct-features { display: grid; grid-template-columns: minmax(0, max-content);
+                 justify-content: center; align-content: space-between; padding: 5px 2px; }
+.acct-feature { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.acct-feature .icon { width: 32px; height: 32px; stroke-width: 1.7; }
+/* Not 'sign': that is the road page's limit-sign circle (.sign below),
+   which squeezed this row into a 44px red-ringed disc and centred its
+   text over the next row (Ann's screenshot, twice). */
+.acct-feature.signing { color: var(--positive); }
+.acct-feature.pair { color: var(--warning); }
+.acct-feature.sideload { color: #0a84ff; }
+html[data-scheme="dark"] .acct-feature.sideload { color: #409cff; }
+.acct-feature .badge { fill: currentColor; stroke: var(--card); stroke-width: 1.6; }
+.acct-feature.pair .badge { stroke-width: 3.8; }   /* drawn scaled down; same cut-out width */
+.acct-feature .detail { opacity: .45; }
+.acct-feature .strong { font-size: 17px; line-height: 1.25; color: var(--text);
+                        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acct-feature .meta { margin-top: 1px; line-height: 1.3;
+                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Ann: built-in themes and the saved ones in one row that scrolls
    sideways -- more themes never make the card taller. Each item is a
    fixed width; a long name truncates. */
@@ -419,9 +591,17 @@ button.switch:disabled { opacity: .4; }
 .record-mark.on { color: var(--positive); }
 .record-mark.off { color: var(--negative); }
 .record-mark.wait { color: var(--warning); }
+.record-mark.quiet { color: var(--muted); }
 .row.record-missing .v { color: var(--muted); }
-.row.record-row .k { flex: none; white-space: nowrap; }
+.row.record-row .k { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
 .row.record-row .v { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+/* Ann: each record row opens its own setup popup -- Lockdown the
+   direct one, RemotePairing Loopback's. The blue question mark
+   after the name says so; the whole row is the tap, pressed like
+   Settings' tappable rows. */
+.row.record-row:active { background: var(--control); }
+.row.record-row .record-help { width: 17px; height: 17px; color: #0a84ff; }
+html[data-scheme="dark"] .row.record-row .record-help { color: #409cff; }
 .row.record-row .record-mark { flex: none; margin-left: 0; }
 @media (max-width: 360px) { .row.record-row { font-size: 14px; gap: 8px; padding-left: 10px; padding-right: 10px; } }
 .cmd { font: 600 15px/1.35 var(--mono); overflow-wrap: anywhere; }
@@ -442,7 +622,7 @@ button.switch:disabled { opacity: .4; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
-.subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
+.subhead { font-size: 15px; font-weight: 600; color: var(--text); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .linkrow { display: flex; gap: 8px; }
@@ -464,8 +644,16 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .req.note .text { flex: 1; min-width: 0; }
 .req.note .btns { align-self: stretch; justify-content: center; }
 .req.note .btns .btn { max-width: 100%; }
+/* Ann (A): the hotspot card's two buttons share the row evenly at
+   44 tall, edges flush with the card; a hairline separates them
+   from the automatic switch row below. */
+.req.note.hotspot-note .btns { flex-wrap: nowrap; }
+.req.note.hotspot-note .btns .btn { flex: 1 1 0; min-width: 0; min-height: 44px;
+                                     padding: 6px 12px; border-radius: var(--r-control);
+                                     font-size: 15px; overflow-wrap: anywhere; }
 .hotspot-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-                  align-self: stretch; min-width: 0; }
+                  align-self: stretch; min-width: 0;
+                  border-top: 1px solid var(--hairline); padding-top: 12px; }
 .hotspot-switch > span { min-width: 0; overflow-wrap: anywhere; }
 /* Ann: the hotspot card's never-show ×, top right, only while the
    automatic switch is on; 44 tap area pulled into the card's padding
@@ -474,7 +662,7 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .step { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 15px;
-        color: var(--muted); transition: color .4s; }
+        color: var(--muted); transition: color .4s, font-weight .3s; }
 .step .mark { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--hairline2);
               display: grid; place-items: center; flex: none;
               transition: background-color .4s var(--ease), border-color .4s, color .4s; }
@@ -493,18 +681,13 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .step:not(:last-child)::after { content: ""; position: absolute; left: 10.25px; top: 29px; height: 10px; width: 1.5px;
                                 background: var(--hairline2); transition: background-color .4s; }
 .step.done:not(:last-child)::after { background: rgb(76 195 138 / .5); }
-.step .grow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
-.step-help { flex: none; width: 44px; height: 44px; margin: -11px 0 -11px -11px; border: 0; padding: 0;
-             background: none; color: var(--accent); display: grid; place-items: center; }
-.step-help .icon { width: 20px; height: 20px; }
-.step-help:active { opacity: .6; }
-.step-cancel { flex: none; padding: 12px 4px; margin: -12px 0; }
 .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .progress-actions { display: flex; align-items: center; gap: 12px; flex: none; }
 .status { display: flex; flex-direction: column; gap: 8px; }
 
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(var(--tint) / .25);
-           border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+           border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none;
+           transition: opacity .3s; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* The developer portal loading, and reconnecting: three bouncing dots, no spinner. */
 .load-dots { display: inline-flex; gap: 5px; align-items: center; height: 10px; flex: none; }
@@ -526,6 +709,32 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .count { position: absolute; top: 12px; right: 12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
          background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
 
+/* Tools fits one screen: the grid takes what height is left and the tiles size to it.
+   If a card above leaves too little, the page scrolls rather than squashing them. */
+#view:has(.tool-tile) { box-sizing: border-box; min-height: 100vh; min-height: 100dvh;
+                        padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 21px); }
+#view > .slot:has(> .grid > .tool-tile) { flex: 1 1 auto; min-height: 228px; margin-top: -4px; }
+.slot > .grid:has(> .tool-tile) { flex: 1 1 auto; min-height: 0; grid-template-rows: repeat(4, minmax(104px, 1fr));
+                                  grid-auto-rows: minmax(104px, 1fr); }
+.grid > .tool-tile { aspect-ratio: auto; min-width: 0; min-height: 0; gap: min(12px, 1.2dvh); padding: 8px; }
+.grid > .tool-tile img { width: clamp(32px, 6dvh, 64px); height: clamp(32px, 6dvh, 64px); border-radius: 25%; flex: none; }
+.grid > .tool-tile span { min-width: 0; max-width: 100%; line-height: 1.2; overflow-wrap: anywhere;
+                          font-size: clamp(14px, 2.6dvh, 17px); }
+.tool-tile .count { top: 8px; right: 8px; }
+/* Short screens: icon beside the name. */
+@media (max-height: 500px) {
+  .grid > .tool-tile { flex-direction: row; justify-content: flex-start; gap: 6px; text-align: left; }
+  .tool-tile .count { top: 4px; right: 4px; min-width: 20px; height: 20px; }
+}
+/* Wide (landscape, iPad split): four across, two down. */
+@media (min-aspect-ratio: 6/5) {
+  .slot > .grid:has(> .tool-tile) { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(88px, 1fr)); grid-auto-rows: minmax(88px, 1fr); }
+  .grid > .tool-tile { flex-direction: column; justify-content: center; gap: 6px; text-align: center; }
+  .grid > .tool-tile img { width: clamp(32px, 10dvh, 64px); height: clamp(32px, 10dvh, 64px); }
+  .grid > .tool-tile span { font-size: clamp(13px, 3.8dvh, 17px); }
+}
+@media (orientation: landscape) { #view > .slot:has(> .grid > .tool-tile) { min-height: 140px; } }
+
 .task { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--r-control);
         background: var(--control); border: 1px solid var(--hairline); transition: border-color .4s, background-color .4s; }
 .task.ok { border-color: rgb(var(--positive-rgb) / .4); background: rgb(var(--positive-rgb) / .07); }
@@ -536,9 +745,6 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .task.running .line { align-items: center; }
 .task .line > .icon { width: 20px; height: 20px; margin-top: 1px; }
 .task .msg { font-size: 15px; overflow-wrap: anywhere; }
-/* Ann: the developer portal loading lines sit in the middle, spinner and all. */
-.task.centered .line { justify-content: center; }
-.task.centered .grow { flex: 0 1 auto; text-align: center; }
 .x { background: none; border: 0; color: var(--muted); padding: 0; margin-left: auto; display: grid; }
 .x .icon { width: 18px; height: 18px; }
 
@@ -646,6 +852,8 @@ body.typing #collapse-all { opacity: 0; visibility: hidden; pointer-events: none
 .popup .head { display: flex; align-items: center; gap: 12px; }
 .popup .head img { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--hairline); flex: none; }
 .popup .head > .icon { width: 30px; height: 30px; }
+.popup .head .x { flex: none; width: 36px; height: 36px; place-items: center; }
+.popup .head .x .icon { width: 20px; height: 20px; }
 .popup h2 { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 600; }
 .popup.centered .head { justify-content: center; text-align: center; }
 .popup.centered .lead, .popup.centered .msg { text-align: center; }
@@ -664,6 +872,15 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .popup .tip .icon { margin-top: 1px; }
 .popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
+/* Ann: signing in is said in the sign-in button itself, stage and
+   dots centred, the cancel × at its right edge -- no progress popup;
+   popups are for errors and questions. The side padding keeps the
+   stage centred clear of the ×, and a long stage wraps inside. */
+.btn.signin-btn { position: relative; flex: 1 1 auto; min-width: 0; padding-left: 52px; padding-right: 52px; }
+.signin-stage { min-width: 0; overflow-wrap: anywhere; }
+.signin-cancel { position: absolute; right: 0; top: 0; width: 44px; height: 100%; min-height: 44px;
+                 margin: 0; place-items: center; }
+.signin-cancel:active { opacity: .6; }
 .popup .wait.warning { color: var(--warning); }
 .popup h2 .badge { vertical-align: 3px; }
 .bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
@@ -687,7 +904,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 /* While reading, the refresh button says which list: a long one wraps
    inside the button instead of pushing it past the page. */
 .portal-actions .btn { min-width: 0; }
-.portal-actions .btn > span { min-width: 0; overflow-wrap: anywhere; }
+.portal-actions .btn > span, .portal-summary .btn > span { min-width: 0; overflow-wrap: anywhere; }
 .portal-summary { gap: 14px; }
 .portal-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .portal-summary .mark { width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-items: center;
@@ -729,7 +946,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
           border: 1px solid var(--hairline); color: var(--secondary); }
 /* Settings' colors: nine presets a row, 26px circles, then the custom row
    with its # code; the whole row opens the system picker. */
-.color-group { display: flex; flex-direction: column; gap: 2px; }
+.color-group { display: flex; flex-direction: column; gap: 8px; }
 .color-row { display: flex; align-items: center; }
 .color-swatches { display: flex; flex: 1; min-width: 0; margin: 0 -4px; }
 .color-swatch { flex: 1; min-width: 0; height: 40px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
@@ -739,7 +956,7 @@ pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mon
 .color-swatch .icon { width: 15px; height: 15px; stroke-width: 2.8; }
 .custom-color { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px;
                 padding: 8px 14px; border: 1px solid var(--hairline); border-radius: var(--r-control);
-                background: rgb(var(--tint) / .03); cursor: pointer; font-size: 15px; }
+                background: rgb(var(--tint) / .03); cursor: pointer; font-size: 17px; }
 .custom-color .hexcode { flex: none; color: var(--secondary); font: 15px var(--mono); }
 .custom-color .swatch-dot { width: 26px; height: 26px; border-radius: 50%; flex: none; border: 1px solid var(--hairline2); }
 .custom-color input[type=color] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0;
@@ -1025,6 +1242,8 @@ const ICONS = {
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
   terminal: 'M4 5.5h16v13H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4.5',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
+  bell: 'M12 3.8a4.8 4.8 0 0 1 4.8 4.8c0 2.9.7 4.4 1.6 5.8H5.6C6.5 13 7.2 11.5 7.2 8.6A4.8 4.8 0 0 1 12 3.8zM9.8 17.6a2.3 2.3 0 0 0 4.4 0',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 };
 
 /** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
@@ -1073,14 +1292,15 @@ function recordMark(present, verdict) {
 const card = (...kids) => h('section', {class: 'card'}, kids);
 const sectionTitle = (ic, text, extra) => h('div', {class: 'section-title'}, icon(ic), h('span', {class: 'grow'}, text), extra);
 /** A Settings entry row: the section's icon and name, current value, chevron. */
-const entryHead = (ic, title, value, open, onclick) =>
-  h('button', {class: 'section-toggle entry-head', type: 'button',
+const entryHead = (ic, title, value, open, onclick, cls) =>
+  h('button', {class: 'section-toggle entry-head' + (cls ? ' ' + cls : ''), type: 'button',
                'aria-expanded': open ? 'true' : 'false', onclick},
     icon(ic),
     h('span', {class: 'entry-title'}, title),
     value != null && value !== '' && h('span', {class: 'entry-value'}, value),
     icon('chevron', 'chev'));
-const spinner = () => h('span', {class: 'spinner', 'aria-hidden': 'true'});
+const spinner = hidden => h('span', {class: 'spinner', 'aria-hidden': 'true',
+  style: 'opacity:' + (hidden ? 0 : 1)});
 const loadDots = () => h('span', {class: 'load-dots', 'aria-hidden': 'true'}, h('span'), h('span'), h('span'));
 const meta = (...kids) => h('p', {class: 'meta'}, kids);
 const kv = (k, v) => v == null || v === '' ? null : h('div', {class: 'row', 'data-k': k},
@@ -1219,7 +1439,9 @@ function expandUpdate(n) {
 /** A new element fades in: rising in a column, popping in a step's mark. */
 function enter(n) {
   if (n.nodeType === 1 && (n.classList.contains('update-card') ||
-      n.classList.contains('note-card'))) { expandUpdate(n); return; }
+      n.classList.contains('note-card'))) {
+    expandUpdate(n); return;
+  }
   if (reduced || n.nodeType !== 1 || !n.parentElement) return;
   const p = n.parentElement;
   let frames;
@@ -1233,7 +1455,8 @@ function enter(n) {
 /** A gone element folds away in a column (its gap with it); elsewhere it just goes. */
 function leave(n) {
   const p = n.parentElement;
-  if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight || !columnar(p)) { n.remove(); return; }
+  if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight) { n.remove(); return; }
+  if (!columnar(p)) { n.remove(); return; }
   n._leaving = true;
   const s = getComputedStyle(n);
   const gap = parseFloat(getComputedStyle(p).rowGap) || 0;
@@ -1245,7 +1468,9 @@ function leave(n) {
     {height: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px',
      marginBottom: -gap + 'px'},
   ], {duration: n.classList.contains('note-card') ? 350 : 300, easing: EASE, fill: 'forwards'});
-  a.onfinish = () => n.remove();
+  // Cancelled (the page hidden mid-fold, say) it still goes: a
+  // leaving element left behind overlaps what replaced it.
+  a.onfinish = a.oncancel = () => n.remove();
 }
 
 /** Where the blocks are, each from the top of its parent, before a patch. */
@@ -1263,15 +1488,21 @@ function measure(root) {
 function flip(at) {
   if (!at) return;
   // While the update card or a reminder/requirement card unfolds (or a
-  // reminder card folds away), it and everything below it are already
-  // moving with its changing height; gliding them too would fly the card
-  // in from above (its empty slot measured as nowhere) and double the slide.
-  const banner = Array.from(document.querySelectorAll('.update-card, .note-card'))
+  // reminder card or the Downloaded list folds away), it and everything
+  // below it are already moving with its changing height; gliding them
+  // too would fly the card in from above (its empty slot measured as
+  // nowhere) and double the slide at a second speed (Ann's video).
+  const banner = Array.from(document.querySelectorAll(
+      '.update-card, .note-card, .rows[data-k="kept-list"]'))
     .find(el => el._expanding || el._leaving);
   const unfolding = banner ? banner.getBoundingClientRect().top : null;
   const moved = [];
   for (const [el] of at) {
     if (!el.isConnected || el._leaving) continue;
+    // A package row mid-drag is placed by the finger; gliding it (or
+    // its neighbours) from a patch elsewhere on the page would fight
+    // the drag and flash the row back to its slot (Ann's video).
+    if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;
     if (unfolding !== null && (el.contains(banner) || el.getBoundingClientRect().top > unfolding + 1)) continue;
     if (el._flip) { el._flip.cancel(); el._flip = null; }
     moved.push(el);
@@ -1309,12 +1540,13 @@ function fmtDay(text) {
   const t = Date.parse(text);
   return isNaN(t) ? text : new Date(t).toLocaleDateString(LOCALE, DATE);
 }
-function expiry(unix, long) {
+function expiry(unix, mode) {
   if (!unix) return {text: 'Expiry unknown', tone: 'muted'};
   const s = unix - Date.now() / 1000;
   if (s <= 0) return {text: 'Expired', tone: 'negative'};
   const days = Math.floor(s / 86400), hours = Math.floor(s % 86400 / 3600);
-  if (long || days > 60) return {text: 'Until ' + fmtDate(unix), tone: 'muted'};
+  if (mode === 'date' || (mode !== 'countdown' && days > 60))
+    return {text: 'Until ' + fmtDate(unix), tone: 'muted'};
   if (days < 1) return {text: hours < 1 ? `Expires in ${Math.max(1, Math.floor(s / 60))} minute${Math.floor(s / 60) === 1 ? '' : 's'}`
                                          : `Expires in ${hours} hour${hours === 1 ? '' : 's'}`, tone: 'warning'};
   return {text: hours ? `Expires in ${days} day${days === 1 ? '' : 's'} ${hours} hour${hours === 1 ? '' : 's'}`
@@ -1664,23 +1896,26 @@ let S = null;          // siboot's state, as api/state last sent it
 let lost = 0;          // polls in a row siboot didn't answer
 let quit = false;      // quit from this page
 const ui = {
-  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, homeHelp: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false,
+  route: 'install', about: false, aboutFrom: 'install', portal: null, picker: false, advanced: false, iconSaving: false, keptOpen: false, dlOpen: false, aniOpen: false, cmdOpen: false, iphoneOpen: false, lookOpen: false, notifyOpen: false, unusedOpen: false, appsOpen: false,
   link: '', sourceUrl: '', anisetteUrl: '',
-  caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
+  caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
   search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
-  custom: null, open: {}, tweak: null, pair: null, checking: false, hotspotTurning: false, acctList: false, noteDismissed: null, expiryDismissed: 0,
+  custom: null, open: {}, tweak: null, pair: null, checking: false, checkDone: false, hotspotTurning: false, acctList: false, acctShown: null, noteDismissed: null, expiryDismissed: 0,
   // Tools › Location: what's typed in its search, what that found, and which way its map shows
   place: {text: '', asking: false, found: null, match: null, way: 0},
   // Tools › Side by Side: its app picker, the address typed, what it knows of the network
   side: {picker: false, ip: null, net: {}},
+  // Install › Edit install packages: the add form as typed
+  pkg: {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false},
+  pkgDragging: false,   // a package row is under the finger: render() leaves the list alone
+  pkgEditing: false,    // the list is in its Edit state: minus and drag handle show
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
 // that needs no VPN (`device.direct`), over Wi-Fi or Personal Hotspot, and over the backup connection only when that
 // didn't work; with any other, over Wi-Fi with Loopback on.
 const TRY_OTHER = 'Try the other network first: Personal Hotspot if you’re on Wi-Fi, or Wi-Fi if you’re on Personal Hotspot.';
-const WHY_LOOPBACK = 'iOS only lets siboot V connect to this iPhone through a loopback VPN. You set it up once.';
 // Ann's nine short states: the pairing file's lockdown record (`d.direct`)
 // decides the no-VPN states, the rest are Loopback's. Before the first look
 // it's grey and guesses nothing.
@@ -1692,10 +1927,12 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
     'This pairing file was made for another iPhone, or this one was erased or its computers’ trust reset since. Import a pairing file made for this iPhone.']
   : d.reach === 'verify' ? ['Direct connection to verify', 'warning',
     'The pairing file has a Lockdown record, but it hasn’t been verified on this iPhone yet. Check the connection, or install and siboot V verifies it then.']
+  : d.reach === 'direct' && d.direct_via === 'hotspot' ? ['Hotspot direct', 'positive',
+    'Personal Hotspot is on, so siboot V can connect directly without Loopback software.']
   : d.reach === 'direct' ? ['Wi-Fi direct', 'positive',
     'On Wi-Fi, so siboot V can connect directly without Loopback software.']
   : d.reach === 'backup' && d.mobile ? ['Loopback needs Airplane Mode', 'warning',
-    'Loopback is ready. When installing or refreshing, siboot V will ask you to turn on Airplane Mode; follow the prompt.']
+    'On cellular only, installing or refreshing over Loopback will ask you to turn on Airplane Mode.']
   : d.reach === 'backup' ? ['Wi-Fi Loopback', 'positive',
     'On Wi-Fi and Loopback is ready. Installing and refreshing work as usual.']
   : d.reach === 'network' && d.direct ? ['Direct needs hotspot', 'warning',
@@ -1710,23 +1947,59 @@ const reachStatus = d => !d.paired ? ['Pair first', 'muted',
     'The connection failed. The pairing file may be wrong; import it again or pair again.'];
 const verdictOf = (d, kind) => (d.verification || {})[kind];
 const reachText = d => reachStatus(d)[0];
-/** Settings › iPhone's connection row: the state, and a ? that says what it means. */
+const checkedValue = (v, tone) => ui.checking
+  ? [spinner(), h('span', {class: 'muted'}, 'Checking…')]
+  : h('span', {class: tone || ''}, v);
+/** The chevron column every status row keeps, tappable or not, so
+    their values share one right edge; empty while a check runs. */
+const chevSlot = show => h('span', {class: 'chev-slot', 'aria-hidden': 'true'},
+  show && icon('chevron'));
+/** A status row the manual check refreshes: spinner while it runs,
+    the new value in place when it lands. With an action the
+    whole row is the button, chevron and all, and it rests while the
+    check runs; without one it keeps the empty chevron column. */
+const statusKv = (k, v, tone, onclick) =>
+  h(onclick ? 'button' : 'div',
+    {class: 'row status-check' + (onclick ? ' tappable' : ''),
+     type: onclick ? 'button' : null, disabled: !!onclick && ui.checking,
+     'data-k': k, onclick: onclick || null},
+    h('span', {class: tr(k).length < 15 ? 'k short' : 'k'}, k),
+    h('span', {class: 'v'}, checkedValue(v, tone)),
+    chevSlot(onclick && !ui.checking));
+/** A status row the check doesn't refresh, aligned with the rest. */
+const plainStatusKv = (k, v) => {
+  const row = kv(k, v);
+  if (row) row.append(chevSlot(false));
+  return row;
+};
+/** Settings › iPhone's pairing row: the file's name, whole row a
+    jump to Tools › Pairing, paired or not. */
+const pairedRow = d => h('button', {class: 'row tappable', type: 'button', 'data-k': 'Paired',
+                                    onclick: () => go('tools/pairing')},
+  h('span', {class: 'k'}, 'Paired'),
+  h('span', {class: 'v'}, d.paired ? raw(d.name || d.imported) || 'Yes' : 'Not paired'),
+  chevSlot(true));
+/** Settings › iPhone's connection row: the state, whole row opening
+    what it means. */
 const reachRow = d => {
-  const [text, , help] = reachStatus(d);
-  return h('div', {class: 'row reach-row', 'data-k': 'Connection'},
-    h('span', {class: 'k short'}, 'Connection'), h('span', {class: 'v'}, text),
-    h('button', {class: 'reach-help', type: 'button', 'aria-label': text,
-                 onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
-                   body: h('p', {class: 'msg'}, help),
-                   actions: primary('Got it', closeLocal)})})}, icon('help')));
+  const [text, tone, help] = reachStatus(d);
+  return h('button', {class: 'row status-check tappable',
+                      type: 'button', disabled: ui.checking, 'data-k': 'Connection',
+                      onclick: () => localPopup({build: () => popup({icon: 'help', title: text,
+                        body: h('p', {class: 'msg'}, help),
+                        actions: primary('Got it', closeLocal)})})},
+    h('span', {class: 'k'}, 'Connection'),
+    h('span', {class: 'v'},
+      checkedValue(text, tone)),
+    chevSlot(!ui.checking));
 };
 
 const HOTSPOT_SHORTCUT = 'https://www.icloud.com/shortcuts/cac6c05dab5d404c9f403784f61b96bb';
 /** Ann's requirement/reminder card: icon and words, then its buttons
  *  centred across the whole card, then anything extra (the hotspot
- *  switch) full width below them. */
+ *  switch, under a hairline, its buttons sharing the row evenly). */
 const noteCard = (ic, tone, title, text, buttons, extra, close) => {
-  const el = card(h('div', {class: 'req note'},
+  const el = card(h('div', {class: 'req note' + (extra ? ' hotspot-note' : '')},
     h('div', {class: 'req-head'}, icon(ic, tone), h('div', {class: 'text'},
       h('div', {class: 'strong'}, title), meta(text)),
       close && h('button', {class: 'x req-close', type: 'button', 'aria-label': 'Never show again',
@@ -1742,10 +2015,10 @@ const noteCard = (ic, tone, title, text, buttons, extra, close) => {
  *  hotspot switch brings it back. */
 const hotspotTipOff = () => (S.settings || {}).hotspot_tip === false;
 function neverHotspotTip() {
-  localPopup({build: () => popup({icon: 'link', tone: 'warning', title: 'Never show again',
-    body: h('p', {class: 'msg'}, 'Turn Personal Hotspot on automatically is on. ' +
-      'Close this and the tip will never show again. To bring it back, use the Turn on hotspot tip switch ' +
-      'in Settings › iPhone, below Turn Personal Hotspot on automatically.'),
+  localPopup({build: () => popup({icon: 'link', tone: 'warning', title: 'Turn off this reminder',
+    body: h('p', {class: 'msg'}, '“Turn Personal Hotspot on automatically” is on. ' +
+      'Turn this off and the tip will no longer show. To bring it back, turn on “Turn on hotspot tip” ' +
+      'in Settings › iPhone.'),
     actions: [primary('Never show again', () => { closeLocal(); saveSetting({hotspot_tip: false}); }),
               closing('Cancel', closeLocal)]})});
 }
@@ -1782,6 +2055,7 @@ async function turnOnHotspot() {
 function directLocal() {
   localPopup({build: () => popup({icon: 'bolt', title: 'Set up direct connection',
     body: [h('p', {class: 'msg'}, 'Direct connection without Loopback needs a pairing file with a Lockdown record.'),
+           h('p', {class: 'msg'}, 'A Lockdown record is the credential left from pairing with a computer. With it, join Wi-Fi or turn on Personal Hotspot to connect directly, without Loopback. A pairing file exported with iLoader on a computer holds both the Lockdown and RemotePairing records.'),
            steps(['On a computer, open iLoader and connect this iPhone.',
                   'No sign-in needed. Open Manage Pairing File.',
                   'Export the pairing file and save it to this iPhone.',
@@ -1797,8 +2071,8 @@ function directLocal() {
 // something done — title and explanation are the ? help's own words —
 // show on the Install page only, where installing and refreshing
 // happen. Apps expiring soon, from the local install records, show
-// on every page except My apps (its “Refresh now” goes there, and the
-// list itself already says it). One at a time, nothing stacks: on
+// on the Install page only too (Ann: nowhere else — it squeezed the
+// Tools grid; My apps' list already says it). One at a time, nothing stacks: on
 // Install a bad connection wins over expiring apps, because
 // refreshing needs the connection first; once that card is
 // understood, the expiry card shows. Gone when the state is good,
@@ -1821,7 +2095,7 @@ const NOTE_JUMP = {'Pair first': ['Go pair', () => go('tools/pairing')],
   'Direct connection to verify': ['Check connection', () => checkConnection()],
   'Pairing file is not for this iPhone': ['Import this iPhone’s pairing file', () => go('tools/pairing')],
   'Loopback is off': ['Set up Loopback', () => loopbackLocal()],
-  'Check pairing file': ['Pair again', () => go('tools/pairing')]};
+  'Check pairing file': ['Go pair', () => go('tools/pairing')]};
 /** Apps in the local install records expiring within two days, or already
  *  expired; an unknown expiry (0) doesn't count. */
 const expiringApps = () => (S.installed || [])
@@ -1841,9 +2115,9 @@ function statusNote() {
                    : soon + " apps expire within 2 days or have expired, and then won't open. Refresh them in My apps.",
         secondary('Refresh now', () => go('myapps'), {small: true}),
         secondary('I understand', () => { ui.expiryDismissed = soon; render(); }, {small: true}));
-  // Ann: connection states are Install's alone; everywhere else only
-  // the expiry card shows, whatever the connection is doing.
-  if (ui.route !== 'install') return expiryNote();
+  // Ann: connection states and the expiry card are Install's alone;
+  // no other page shows either.
+  if (ui.route !== 'install') return null;
   const look = title === 'Direct needs hotspot' && hotspotTipOff() ? null : NOTE_LOOK[title];
   if (look) {
     // On Install the requirement card already says it, and the expiry
@@ -1863,7 +2137,7 @@ function statusNote() {
           : primary('Set up direct connection', directLocal, {small: true, icon: 'bolt'})
         : jump && secondary(jump[0], jump[1], {small: true});
       const text = airplane && !S.device.direct
-        ? help + ' Set up a direct connection, and Personal Hotspot connects without Loopback.'
+        ? help + ' Set up a direct connection, and Personal Hotspot connects without Airplane Mode.'
         : help;
       return note(look, title, text, action,
         secondary('I understand', () => { ui.noteDismissed = title; render(); }, {small: true}));
@@ -1876,21 +2150,26 @@ function statusNote() {
 }
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
-/** 设置页「检查连接」：按钮转圈禁用，真查免回环和本机回环两条路，查完报一句结果。 */
+let checkDoneTimer = 0;
+/** 设置页「检查设备连接」：对应状态行转圈，查完状态刷回对应行，
+    行颜色不变；文字行绿勾「检查完成」停一下恢复；不弹提醒句。 */
 async function checkConnection() {
   if (ui.checking) return;
-  ui.checking = true; render();
+  clearTimeout(checkDoneTimer);
+  ui.checking = true; ui.checkDone = false; render();
   const j = await act('check', {manual: true});
   ui.checking = false;
   if (j && j.ok) {
-    const direct = {ready: 'Direct connection ready', network: 'Direct connection needs Wi-Fi or Personal Hotspot',
-                    failed: "Direct connection couldn't connect",
-                    unsupported: 'Direct connection needs a lockdown pairing file',
-                    pending: 'Direct connection is still to verify',
-                    refused: 'Pairing file is not for this iPhone'}[j.direct];
-    const loop = j.loopback === 'on' ? 'Backup connection on' : j.loopback === 'off' ? 'Backup connection is off' : null;
-    toast([direct, loop].filter(Boolean).map(t => tr(t)).join(LANG === 'zh-Hans' || LANG === 'ja' ? '，' : ', ') + (LANG === 'zh-Hans' || LANG === 'ja' ? '。' : '.'),
-          j.direct !== 'ready' && j.loopback !== 'on');
+    // The rows show the answer at once; the poll right after confirms it.
+    if (S && S.device) {
+      if (j.devmode !== undefined) S.device.devmode = j.devmode;
+      if (j.verification) S.device.verification = j.verification;
+      if (j.loopback === 'on' || j.loopback === 'off') {
+        S.device.vpn = j.loopback === 'on'; S.device.via = j.via || null;
+      }
+    }
+    ui.checkDone = true;
+    checkDoneTimer = setTimeout(() => { ui.checkDone = false; render(); }, 1400);
   }
   render(); pollSoon();
 }
@@ -1900,15 +2179,19 @@ const APP = () => (S && S.app_name) || 'a-Shell';
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
 const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
-/** The portal lists being read (all, or one from its page): Ann has the
- *  status said in the refresh button alone, no task box above it. */
-const portalReading = t => !!(t && t.running && t.title === 'Reading the developer portal');
+/** A portal task under way (its lists read, a change, signing in for
+ *  either): Ann has the stage said in the refresh button alone, no
+ *  task box above it and no sign-in popup over it. */
+const portalBusy = t => !!(t && t.running && t.title === 'Reading the developer portal');
 /** The one refresh button every portal page has, the portal's own page and
  *  Tools › Certificates included: while its lists are read it says which
  *  stage, with the dots, in place of a task box at the top of the page. */
-const refreshButton = (t, reading, onclick) =>
-  secondary(reading ? (t.status || t.title) : 'Refresh data', onclick,
-            {icon: reading ? null : 'refresh', dots: reading, disabled: busy()});
+const refreshButton = (t, reading, onclick) => reading
+  ? h('div', {class: 'btn secondary signin-btn', role: 'status'},
+      h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
+      h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                   onclick: () => act('cancel_task')}, icon('close')))
+  : secondary('Refresh data', onclick, {icon: 'refresh', disabled: busy()});
 const appArt = key => logo(ART[key] || 'DownloadsLogo');
 
 // ---------------------------------------------------------------- talking
@@ -1975,13 +2258,14 @@ const answer = (id, value) => act('answer', {id, value});
 function dismissRun() {
   const r = S && S.run;
   if (!r || r.running || !(r.done || r.error)) return;
-  r.done = r.error = null; ui.runPopup = false; render(); act('dismiss', null, true);
+  r.done = r.error = null; ui.runPopup = false; render(); act('dismiss', {what: 'run'}, true);
 }
 function choose(build, channel) {
   dismissRun();
   S.choice = {build, channel, version: null};
   ui.picker = false;
   ui.versionsAsked = null;
+  ui.latestAsked = null;
   render();
   act('choose', {build, channel});
 }
@@ -2202,7 +2486,7 @@ const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSi
 /** What changed since the last poll that the page reacts to on its own. */
 function track(old, next) {
   if (!old) return;
-  if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
+  if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = ui.latestAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
@@ -2213,8 +2497,12 @@ function track(old, next) {
   const t = old.task, n = next.task;
   if (next.side.run.asks && !old.side.run.asks && !toolShown('side')) toast('Side by Side is waiting for their iPhone: see Tools.');
   // A task that ended, and what a tool said with none (a route that got to its end).
+  // A popup error never lands in the task slot, so it is never a toast as well.
   if (n && !n.running && (n.error || n.result) && !toolShown(n.tool) && JSON.stringify(t) !== JSON.stringify(n)) toast(n.error || n.result, !!n.error);
   if (n && n.tool === 'portal' && !n.running && !n.error) ui.draft = {};
+  // A file a task fetched (exported certificate, a profile): offered
+  // once, when the task lands, wherever the page is by then.
+  if (n && !n.running && n.file) { offerFile(n.file); next.task = null; act('dismiss', {what: 'task'}, true); }
   if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
     ui.local = null;
     toast('Loopback is on' + (next.device.via ? ' · ' + next.device.via : '') + '.');
@@ -2222,10 +2510,14 @@ function track(old, next) {
 }
 
 function toolShown(tool) {
+  // Account tasks (sign-in, switching, teams) are said in the account
+  // card's button, their errors a popup (drawOverlay), never a box in
+  // the iPhone card and never a toast (Ann).
+  if (tool === 'account') return true;
   const r = ui.route;
   if (tool === 'report') return r === 'settings/report';
   if (tool === 'portal') return ui.portal !== null;
-  if (tool === 'settings' || tool === 'signing') return r === 'settings';
+  if (tool === 'settings') return r === 'settings';
   if (tool === 'about') return ui.about || r === 'settings' || (r === 'install' && !!S.update);
   if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
   if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
@@ -2268,7 +2560,7 @@ function readHash() {
   // other pages: #settings/portal and its lists under the Settings tab.
   ui.portal = SETTINGS_PAGE.test(r) && r.startsWith('settings/portal')
     ? r.slice('settings/portal'.length).replace(/^\//, '') : null;
-  const ok = ['install', 'install/customize', 'myapps', 'tools', 'settings'].includes(r) || SETTINGS_PAGE.test(r)
+  const ok = ['install', 'install/customize', 'install/packages', 'myapps', 'tools', 'settings'].includes(r) || SETTINGS_PAGE.test(r)
              || TOOLS.some(t => r === 'tools/' + t.id) || r.startsWith('tools/sources/');
   ui.route = ok ? r : 'install';
   ui.picker = false;
@@ -2332,21 +2624,21 @@ function render() {
     // What was done on the portal's pages isn't said again once they've been left.
     if (ui.wasPortal && ui.portal === null) {
       const done = taskFor('portal');
-      if (done && !done.running) { S.task = null; act('dismiss'); }
+      if (done && !done.running) { S.task = null; act('dismiss', {what: 'task'}); }
     }
     const withinPortal = !!built && built.startsWith('settings/portal') && r.startsWith('settings/portal');
     built = r;
     if (!withinPortal) ui.search = {};
     if (r !== 'settings' && !ui.about) ui.acctList = false;
-    // Ann: every page carries the note slot under its header/title —
-    // expiry shows everywhere — except My apps, where “Refresh now”
-    // lands and the list already says it. Connection cards are
-    // Install's alone (statusNote), beside its requirement card.
-    // When an update and another note both show, the update card is
-    // the topmost card, the notes under it.
+    // Ann: every page carries the note slot under its header/title,
+    // but the cards in it (connection states and expiry alike) are
+    // Install's alone (statusNote), beside its requirement card;
+    // elsewhere the slot stays empty. My apps has no slot at all.
+    // Ann: the automatic update card shows on Install alone, above
+    // the notes there; Settings keeps only Check for updates below.
     if (r === 'install') skeleton(['top', 'header', 'update', 'note', 'req', 'app', 'surface', 'advanced', 'footer'], dir);
     else if (r === 'tools') skeleton(['top', 'title', 'note', 'grid'], dir);
-    else if (r === 'settings') skeleton(['top', 'header', 'update', 'note', 'body', 'footer'], dir);
+    else if (r === 'settings') skeleton(['top', 'header', 'note', 'body', 'footer'], dir);
     else if (r === 'myapps') skeleton(['top', 'header', 'body'], dir);
     else skeleton(['top', 'header', 'note', 'body'], dir);
   }
@@ -2356,7 +2648,7 @@ function render() {
   // share two of them).
   if (ui.wasPortal && ui.portal === null) delete ui.loaded['settings/portal'];
   if (entering) for (const k of ['tools/certs', 'tools/entitlements']) if (k !== r) delete ui.loaded[k];
-  if (entering || ui.reach !== S.device.reach) autoload(r);
+  if (entering || ui.reach !== S.device.reach || !ui.loaded[r]) autoload(r);
   if (ui.portal !== null) autoload('settings/portal');
   ui.wasPortal = ui.portal !== null;
   // A source that couldn't be fetched is fetched again as Sources opens.
@@ -2379,7 +2671,7 @@ function render() {
     fill('app', J([S.choice, S.builds, S.custom, S.customized, S.customizable, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), ui.keptOpen, S.downloads]), appCard);
     fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing, ui.noteDismissed, (S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup, signedWith()]), surface);
-    fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.builds, S.run.running]), advanced);
+    fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.latest, ui.latestAsked, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'By FrizzleM · siboot V maintained by vaeann'));
   } else if (r === 'install/customize') {
     loadCustom();
@@ -2388,6 +2680,21 @@ function render() {
     fill('header', J([c.of, c.n]), customizeHeader);
     fill('body', J([c.of, c.n, ui.open, ui.tweak, ui.importing, S.run.running, taskFor('customize'), S.account.team, signedWith(),
                     busy()]), customizeBody);
+  } else if (r === 'install/packages') {
+    fill('top', 'back' + ui.pkgEditing + busy(), () => h('div', {class: 'topbar'},
+      h('button', {class: 'back', type: 'button',
+                   onclick: () => { ui.pkgEditing = false; go('install'); }},
+        icon('back'), 'Install'),
+      h('button', {class: 'pkg-mode', type: 'button', disabled: busy(),
+                   onclick: () => { ui.pkgEditing = !ui.pkgEditing;
+                                     if (ui.pkgEditing) ui.pkg = {open: false, editing: null, kind: 'repo',
+                                                                  name: '', address: '', saving: false};
+                                     render(); }},
+        ui.pkgEditing ? 'Done' : 'Edit')));
+    fill('header', 'header', () => h('h1', {class: 'page-title pkg-title'}, 'Install packages'));
+    // While a row is being dragged the list stays as the finger has it:
+    // a patch would put the rows back and strip the lift mid-drag.
+    if (!ui.pkgDragging) fill('body', J([S.builds, S.hidden_builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -2400,7 +2707,6 @@ function render() {
     const page = settingsPage();
     fill('top', 'top' + busy(), topBar);
     fill('header', 'header', () => h('h1', {class: 'page-title'}, 'Settings'));
-    fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
     fill('body', J(page.of), page.body);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'By FrizzleM · siboot V maintained by vaeann'));
   } else if (r === 'about' || r === 'about/notes') {
@@ -2425,7 +2731,7 @@ function render() {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', 'side', () => brand('SideBySideLogo', 'Side by Side', null, 'Set up someone else’s iPhone'));
     fill('body', J([S.side, S.custom, S.customized, S.customizable, S.account.email, taskFor('side'), taskFor('install'), busy(), ui.upload,
-                    ui.side.picker, ui.side.net]), sideBody);
+                    ui.side.picker, ui.side.net, ui.keptOpen, S.downloads]), sideBody);
   } else if (r.startsWith('tools/sources/')) {
     const key = r.slice('tools/sources/'.length);
     fill('top', 'back', () => topBar('Sources', 'tools/sources'));
@@ -2437,12 +2743,13 @@ function render() {
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
-                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search]),
+                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search, ui.appsOpen, ui.unusedOpen,
+                    ...(tool.id === 'certs' ? [S.signing, ui.pair, S.settings] : [])]),
          TOOL_BODIES[tool.id]);
   }
   // The note slot every page but My apps carries (see skeleton):
-  // expiry everywhere, connection states on Install alone.
-  if (slots.note) fill('note', J([S.device.paired, S.device.reach, S.device.direct, S.device.mobile,
+  // filled on Install alone, empty everywhere else.
+  if (slots.note) fill('note', J([S.device.paired, S.device.reach, S.device.direct, S.device.direct_via, S.device.mobile,
                     S.self_pair, S.run.running, r, ui.noteDismissed, ui.hotspotTurning, expiringApps(), ui.expiryDismissed, (S.settings || {}).hotspot_tip]), statusNote);
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
   if (dirty.length) {
@@ -2461,7 +2768,10 @@ const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'j
  *  (SideInstaller's readsDeviceQuietly), else as soon as it is. */
 function autoload(r) {
   ui.reach = S.device.reach;
-  if (ui.loaded[r] || busy()) return;
+  // Behind an unread error popup nothing auto-reads (its sign-in
+  // question would top the popup); not marked loaded, so reading
+  // the popup lets the next drawing read it.
+  if (ui.loaded[r] || busy() || S.error_popup) return;
   const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
@@ -2544,14 +2854,259 @@ function updateBanner() {
   return el;
 }
 
-/** The app picked, which opens the others there are; `open` in `at` says whether they show. */
-function appPicker(builds, now, at, open, pick, off) {
+/** The app picked, which opens the others there are; `open` in `at` says whether they show.
+ *  On the Install tab (`edit`) the list ends with Edit install packages (Ann). */
+const buildIcon = b => b.icon || appArt(b.key);
+const buildName = b => b.builtin
+  ? b.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(b.key) ? '(v)' : '')
+  : raw(b.name);
+function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
-      h('img', {class: 'appicon', src: appArt(now.key), alt: ''}), h('span', {class: 'grow ellipsis'}, now.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(now.key) ? '(v)' : '')), icon('updown', 'muted')),
+      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(now)),
+      !now.builtin && h('span', {class: 'badge'}, 'Custom'), icon('updown', 'muted')),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
-      h('img', {class: 'appicon', src: appArt(x.key), alt: ''}), h('span', null, x.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(x.key) ? '(v)' : '')), x.key === now.key && icon('check', 'tick'))))];
+      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', null, buildName(x)),
+      !x.builtin && h('span', {class: 'badge'}, 'Custom'), x.key === now.key && icon('check', 'tick'))),
+      edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
+        onclick: () => { at[open] = false; ui.pkgEditing = false; go('install/packages'); }},
+        icon('sliders', 'accent'), h('span', null, 'Edit install packages')))];
+}
+
+/** Install › Edit install packages, as iOS lists do it (Ann, option
+ *  A): at rest just icon and name -- one's own opens its form when the
+ *  whole row is tapped -- and Edit (top right) brings out the minus
+ *  (hide a built-in, delete one's own) and the drag handle. Add one's
+ *  own from a GitHub repository or an IPA link; restore what's hidden. */
+function packagesBody() {
+  const off = busy();
+  const source = b => b.builtin ? '' : b.kind === 'repo' ? b.repo : b.url;
+  const minus = b => h('button', {class: 'pkg-minus', type: 'button', disabled: off,
+      'aria-label': tr(b.builtin ? 'Hide' : 'Delete') + ' ' + b.name,
+      onclick: () => b.builtin ? act('package_remove', {build: b.key})
+        : localPopup({title: mix('Delete %@?', raw(b.name)), ok: 'Delete', danger: true,
+            message: 'It leaves the install list. Its downloaded package stays in Downloads.',
+            onok: () => { if (ui.pkg.editing === b.key)
+                            ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
+                          act('package_remove', {build: b.key}); }})},
+    h('span', {class: 'disc'}, icon('minus')));
+  /* Dragging a row to reorder (Ann: a long press only highlighted the
+   * text and the row wouldn't move). The row follows the finger, so it
+   * moves at once instead of sitting still until the finger crosses the
+   * next row; the other rows swap past it as its leading edge passes
+   * their centres (its centre alone could never pass a shorter row's
+   * centre at the top of the list, so a tall row could not go first).
+   * The move/up listeners sit on the window, not the handle: moving the
+   * row in the DOM can drop pointer capture in WebKit, which ended the
+   * old drag. The handle drags at once, as iOS lists edit; holding the
+   * row itself lifts it too. Letting go saves only a changed order; the
+   * system taking the gesture (pointercancel) puts the rows back. */
+  const startDrag = (row, pointerId, startY) => {
+    const box = row.parentElement;
+    const rows = () => [...box.querySelectorAll('[data-pkg]')];
+    const keys = () => rows().map(x => x.dataset.pkg);
+    const before = keys();
+    /* Slots are worked out from the DOM order and the rows' heights,
+     * never from where a row happens to be painted: a neighbour
+     * gliding out of the way (below) or a patch glide still running
+     * would otherwise move the centres the swap is judged by, and
+     * the rows swapped back and forth and flashed (Ann's video). */
+    for (const x of rows()) if (x._flip) { x._flip.cancel(); x._flip = null; }
+    const heights = new Map(rows().map(x => [x, x.offsetHeight]));
+    const height = heights.get(row);
+    const boxTop = () => box.getBoundingClientRect().top + box.clientTop;
+    const slots = () => {
+      let y = boxTop();
+      const at = new Map();
+      for (const x of rows()) { at.set(x, y); y += heights.get(x); }
+      return [at, y];
+    };
+    const grab = startY - slots()[0].get(row);
+    let dy = 0;
+    const sel = getSelection();
+    if (sel) sel.removeAllRanges();
+    ui.pkgDragging = true;
+    row.classList.add('dragging');
+    const noScroll = ev => ev.preventDefault();
+    document.addEventListener('touchmove', noScroll, {passive: false});
+    /* The rows the dragged one displaces glide to their new slots
+     * from wherever they are painted now, as iOS lists do; jumping
+     * there in one frame read as a ghost over the dragged row. */
+    const glide = visual => {
+      if (reduced) return;
+      const [at] = slots();
+      for (const x of rows()) {
+        if (x === row || !visual.has(x)) continue;
+        const d = visual.get(x) - at.get(x);
+        if (Math.abs(d) < 1) continue;
+        if (x._pkgGlide) x._pkgGlide.cancel();
+        x._pkgGlide = x.animate([{transform: `translateY(${d}px)`}, {transform: 'none'}],
+                                {duration: 220, easing: EASE});
+        x._pkgGlide.onfinish = () => { x._pkgGlide = null; };
+      }
+    };
+    const move = ev => {
+      if (ev.pointerId !== pointerId) return;
+      ev.preventDefault();
+      const all = rows();
+      const [at, bottom] = slots();
+      const want = Math.max(boxTop(), Math.min(bottom - height, ev.clientY - grab));
+      const edge = want >= at.get(row) ? want + height : want;
+      const next = all.find(x => x !== row && edge < at.get(x) + heights.get(x) / 2) || null;
+      if (next !== row.nextSibling) {
+        const visual = new Map(all.filter(x => x !== row)
+                                  .map(x => [x, x.getBoundingClientRect().top]));
+        box.insertBefore(row, next);
+        glide(visual);
+      }
+      dy = want - slots()[0].get(row);
+      row.style.transform = `translateY(${dy}px)`;
+    };
+    const finish = save => ev => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      document.removeEventListener('touchmove', noScroll);
+      row.classList.remove('dragging');
+      const visual = new Map(rows().map(x => [x, x.getBoundingClientRect().top]));
+      if (!save) {
+        const byKey = new Map(rows().map(x => [x.dataset.pkg, x]));
+        for (const k of before) box.appendChild(byKey.get(k));
+        glide(visual);
+        dy = visual.get(row) - slots()[0].get(row);
+      }
+      /* Settle into the slot instead of snapping: let go mid-overlap
+       * and the row jumped the rest of the way in one frame. */
+      if (!reduced && Math.abs(dy) >= 1)
+        row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],
+                    {duration: 180, easing: EASE});
+      row.style.transform = '';
+      ui.pkgDragging = false;
+      if (!save) return;
+      const after = keys();
+      if (after.join() !== before.join()) act('package_order', {builds: after});
+    };
+    const up = finish(true), cancel = finish(false);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
+  };
+  const drag = b => h('button', {class: 'pkg-drag', type: 'button', disabled: off,
+      'aria-label': 'Drag to reorder',
+      oncontextmenu: e => e.preventDefault(),
+      onpointerdown: e => {
+        if (e.button) return;
+        e.preventDefault();
+        const row = e.currentTarget.closest('[data-pkg]');
+        if (row) startDrag(row, e.pointerId, e.clientY);
+      }}, icon('list'));
+  /* Holding the row itself (not its buttons) lifts it after a beat;
+   * moving first is a scroll, and the hold is given up. */
+  const hold = e => {
+    if (off || !ui.pkgEditing || e.button || e.target.closest('button')) return;
+    const row = e.currentTarget, pointerId = e.pointerId, x = e.clientX, y = e.clientY;
+    const timer = setTimeout(() => { done(); startDrag(row, pointerId, y); }, 300);
+    const move = ev => {
+      if (ev.pointerId === pointerId && Math.hypot(ev.clientX - x, ev.clientY - y) > 10) done();
+    };
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+  };
+  const openForm = b => { ui.pkg = {open: true, editing: b.key, kind: b.kind, name: b.name,
+                                     address: source(b), saving: false}; render(); };
+  const row = b => {
+    const kids = [h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+      h('div', {class: 'grow text'},
+        h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
+          /* Editing brings out the minus and handle; the Custom badge
+             goes away then, or it squeezes the name (Ann). */
+          !b.builtin && !ui.pkgEditing && h('span', {class: 'badge'}, 'Custom')))];
+    if (ui.pkgEditing)
+      return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
+                       onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
+        minus(b), kids, drag(b));
+    if (!b.builtin)
+      /* A div in both states, never a button at rest: the patcher
+         matches rows by tag, so button-to-div read as one row leaving
+         and another arriving -- the two overlapped and pushed the rows
+         below down and back on every Edit/Done (Ann's video). */
+      return h('div', {class: 'row pkg tappable', role: 'button',
+                       tabindex: off ? '-1' : '0',
+                       'aria-disabled': off ? 'true' : null,
+                       'data-k': b.key, 'data-pkg': b.key,
+                       'aria-label': tr('Edit') + ' ' + b.name,
+                       onclick: () => { if (!off) openForm(b); },
+                       onkeydown: e => { if (!off && (e.key === 'Enter' || e.key === ' ')) {
+                                           e.preventDefault(); openForm(b); } }},
+        kids, icon('chevron', 'chev'));
+    return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, kids);
+  };
+  const add = ui.pkg;
+  const save = async () => {
+    if (add.saving) return;
+    if (add.editing && !S.builds.some(b => b.key === add.editing && !b.builtin)) {
+      ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
+      render(); return toast('That package is gone.', true);
+    }
+    if (!add.address.trim()) return toast('Type an address first.', true);
+    add.saving = true; render();
+    const editing = add.editing;
+    const j = await act(editing ? 'package_edit' : 'package_add',
+                        {build: editing, name: add.name, kind: add.kind, address: add.address});
+    add.saving = false;
+    if (j && j.ok) {
+      ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
+      toast(j.message);
+      if (!editing) go('install');
+    }
+    render();
+  };
+  return [
+    card(h('div', {class: 'rows'}, S.builds.filter(b => b.key !== 'custom').map(row)),
+      !add.open && secondary('Add', () => {
+                               ui.pkgEditing = false;
+                               ui.pkg = {open: true, editing: null, kind: 'repo', name: '',
+                                         address: '', saving: false}; render(); },
+                             {icon: 'plus', disabled: off, cls: 'pkg-add'})),
+    add.open && card(sectionTitle(add.editing ? 'pencil' : 'plus',
+                                  add.editing ? 'Edit install package' : 'Add install package'),
+      h('div', {class: 'pkg-form'},
+        segment('Source', [['repo', 'GitHub repository'], ['link', 'IPA link']], add.kind,
+                kind => { add.kind = kind; render(); }, off || add.saving),
+        textInput('pkg-name', {type: 'text', placeholder: 'Name', value: add.name,
+          autocapitalize: 'words', enterkeyhint: 'next',
+          oninput: e => { add.name = e.target.value; }}),
+        textInput('pkg-address', {type: 'url', value: add.address, inputmode: 'url', enterkeyhint: 'go',
+          placeholder: add.kind === 'repo' ? 'owner/repository' : 'https://…/app.ipa',
+          oninput: e => { add.address = e.target.value; },
+          onkeydown: e => { if (e.key === 'Enter') save(); }}),
+        meta(add.kind === 'repo'
+          ? 'The latest stable release is used, and the nightly too when the repository has one.'
+          : 'That one package, as it is. It does not update by itself.'),
+        h('div', {class: 'btns halves'},
+          secondary('Cancel', () => { ui.pkg = {open: false, editing: null, kind: 'repo',
+                                                name: '', address: '', saving: false}; render(); },
+                    {disabled: add.saving}),
+          primary(add.saving ? 'Checking…' : add.editing ? 'Save' : 'Add', save,
+                  {disabled: off || add.saving})))),
+    (S.hidden_builds || []).length > 0 && card(
+      h('div', {class: 'pkg-hidden-label'}, 'Hidden'),
+      h('div', {class: 'rows'}, S.hidden_builds.map(b =>
+        h('div', {class: 'row pkg', 'data-k': b.key},
+          h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
+          h('div', {class: 'grow text'}, h('div', {class: 'ellipsis'}, buildName(b))),
+          secondary('Restore', () => act('package_restore', {build: b.key}),
+                    {small: true, disabled: off, cls: 'text'}))))),
+  ];
 }
 /** One of a few, side by side: `options` are [value, label]. */
 function segment(label, options, now, pick, off) {
@@ -2567,7 +3122,7 @@ function appCard() {
   const running = S.run.running;
   const b = buildOf(S.choice.build);
   const kids = [sectionTitle('install', 'Install'),
-                appPicker(S.builds, b, ui, 'picker', key => choose(key, S.choice.channel), running)];
+                appPicker(S.builds, b, ui, 'picker', key => choose(key, S.choice.channel), running, true)];
   if (b.key === 'custom') kids.push(importControl());
   else if (!busy() && (S.customizable || []).includes(b.key)) kids.push(packageRow(b), cancelSelection());
   if (taskFor('install')) kids.push(taskBox('install'));
@@ -2582,8 +3137,8 @@ function packageRow(b) {
   const f = (S.downloads || []).find(x => x.build === b.key && x.channel === S.choice.channel &&
                                          (!picked || x.version === picked.version));
   return h('div', {class: 'field packcard', 'data-k': 'package'},
-    h('img', {class: 'appicon pack', src: appArt(b.key), alt: ''}),
-    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.short),
+    h('img', {class: 'appicon pack', src: buildIcon(b), alt: ''}),
+    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.builtin ? b.short : raw(b.short)),
         h('span', {class: 'badge'}, 'Package')),
       h('div', {class: 'meta ellipsis'}, [f && f.version, f && fmtSize(f.size)].filter(Boolean).join(' · '))),
     customizeBtn(b.key, b.short));
@@ -2630,12 +3185,28 @@ function importControl() {
   return [
     picked,
     h('div', {class: 'pickrow'},
-      h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon('file', 'muted'),
+      h('label', {class: 'field pick', 'data-k': 'choose',
+                  onclick: e => {
+                    if (up || ui.uploadPending) return e.preventDefault();
+                    // Ann: with the Downloaded list open, tapping Local IPA
+                    // folds it away first (300ms) and only then opens the
+                    // file picker, so the collapse is seen whole and the
+                    // return from the picker has nothing left to fold.
+                    // Cancelling the picker leaves the list closed.
+                    if (!ui.keptOpen) return;
+                    e.preventDefault();
+                    ui.keptOpen = false;
+                    ui.uploadPending = true;
+                    const input = e.currentTarget.querySelector('input[type=file]');
+                    render();
+                    setTimeout(() => { ui.uploadPending = false; render(); input.click(); },
+                               reduced ? 0 : 320);
+                  }}, file, icon('file', 'muted'),
         h('span', {class: 'grow'}, up ? 'Sending ' + up.name : 'Local IPA'),
         up && h('span', {class: 'meta'}, up.pct + '%')),
       !up && keptButton()),
     up && bar(up.pct),
-    !up && ui.keptOpen && keptList(),
+    ui.keptOpen && keptList(),
     h('div', {class: 'or'}, 'or'),
     h('div', {class: 'linkrow'},
       textInput('link', {type: 'url', placeholder: 'Paste a download link', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
@@ -2648,23 +3219,28 @@ function keptButton() {
   if (!(S.downloads || []).length) return null;
   return h('button', {class: 'field pick', type: 'button', 'data-k': 'kept',
                  'aria-expanded': ui.keptOpen ? 'true' : 'false',
-                 onclick: () => { ui.keptOpen = !ui.keptOpen; render(); }},
+                 onclick: () => { if (ui.uploadPending) return; ui.keptOpen = !ui.keptOpen; render(); }},
       icon('install', 'muted'), h('span', {class: 'grow'}, 'Downloaded'),
       icon('chevron', 'chev muted'));
 }
 function keptList() {
   const files = S.downloads || [];
   if (!files.length) return null;
-  return h('div', {class: 'rows'}, files.map(f => h('div', {class: 'row', 'data-k': f.file},
+  return h('div', {class: 'rows', 'data-k': 'kept-list'}, files.map(f => h('div', {class: 'row', 'data-k': f.file},
       h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(f.name + (f.version ? ' ' + f.version : ''))),
         h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
       secondary('Choose', async () => { const j = await act('custom_kept', {file: f.file});
-        if (j && j.ok) { ui.keptOpen = false; render(); } }, {small: true, disabled: busy()}))));
+        if (j && j.ok) { ui.keptOpen = false; render(); } },
+        {small: true, disabled: busy() || !!ui.upload || !!ui.uploadPending}))));
 }
 
 function upload(file) {
   if (!file) return;
-  if (busy()) return toast('siboot V is busy.', true);
+  if (busy() || ui.upload) return toast('siboot V is busy.', true);
+  // The Downloaded list already folded away before the picker opened
+  // (see the Local IPA tap); sending merges the two pick buttons into
+  // one full-width Sending row (Ann).
+  ui.keptOpen = false;
   ui.upload = {name: file.name, pct: 0};
   render();
   sendFile('api/upload', file, ui.upload).then(j => {
@@ -2723,7 +3299,8 @@ function requirement() {
     if (ui.noteDismissed === 'Direct connection to verify') return null;
     return note('warn', 'warning', 'Direct connection to verify',
       'The pairing file has a Lockdown record, but it hasn’t been verified on this iPhone yet. Check the connection, or install and siboot V verifies it then.',
-      [primary('Check connection', checkConnection, {small: true, disabled: ui.checking}),
+      [primary(ui.checking ? 'Checking device connection' : 'Check connection', checkConnection,
+               {small: true, disabled: ui.checking}),
        secondary('I understand', () => { ui.noteDismissed = 'Direct connection to verify'; render(); }, {small: true})]);
   }
   if (d.reach === 'network') {
@@ -2753,13 +3330,16 @@ function requirement() {
     // statusNote falls through to the expiry card.
     if (ui.noteDismissed === 'Loopback not connected') return null;
     return note('wifi', 'warning', 'Join Wi-Fi',
-      'siboot V connects to this iPhone over Wi-Fi. Join a network, then try again. ' +
-      'To connect without Loopback, set up a direct connection first.',
+      'siboot V cannot connect to this iPhone yet: there is no direct-connection record. ' +
+      'Join Wi-Fi with Loopback on, or tap “Set up direct connection” to import ' +
+      'a record, then turn on Personal Hotspot to connect.',
       [primary('Set up direct connection', directLocal, {small: true, icon: 'bolt'}),
        secondary('I understand', () => { ui.noteDismissed = 'Loopback not connected'; render(); }, {small: true})]);
   }
   if (d.reach === 'loopback') {
-    return note('link', 'warning', 'Turn on Loopback', WHY_LOOPBACK,
+    return note('link', 'warning', 'Turn on Loopback',
+      'You’re on Wi-Fi, but Loopback is off and there’s no direct-connection record. ' +
+      'Turn on Loopback to connect; import a direct-connection record and you won’t need Loopback after that.',
       [secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}),
        secondary('Set up direct connection', directLocal, {small: true, icon: 'bolt'})]);
   }
@@ -2791,20 +3371,13 @@ function stepMark(state) {
  *  the app is installed. */
 const stepsLeft = d => !!d && !!(d.trust || d.lc_certificate || d.notes.length);
 
-/** Ann: no countdown before the hotspot opens any more; the step
- * itself is the notice, in the install steps and a refresh's task
- * box, with a Cancel of its own that leaves the backup connection. */
-function hotspotStep() {
-  const st = S.hotspot_step;
-  if (!st) return null;
-  return h('li', {class: 'step ' + st, 'data-k': 'hotspot'}, stepMark(st),
-    h('span', {class: 'grow'}, h('span', null, 'Turning on Personal Hotspot'),
-      h('button', {class: 'step-help', type: 'button', 'aria-label': 'Turning on Personal Hotspot',
-        onclick: () => localPopup({build: () => popup({icon: 'help', title: 'Turning on Personal Hotspot',
-          body: h('p', {class: 'msg'}, 'Needed with no VPN; cancelling uses Loopback instead'),
-          actions: primary('Got it', closeLocal)})})}, icon('help'))),
-    st !== 'done' && h('button', {class: 'linkish step-cancel', type: 'button',
-      onclick: () => act('hotspot_cancel')}, 'Cancel'));
+/** An install's steps, this iPhone's or theirs, as they stand --
+ *  the old flow (Ann): no hotspot step among them; turning Personal
+ *  Hotspot on happens at Open the device link, by shortcut at once
+ *  or by the manual popup, and shows nowhere in this list. */
+function installSteps(steps) {
+  return h('ol', {class: 'steps'}, steps.map(s =>
+    h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title))));
 }
 
 function progressCard(r) {
@@ -2818,10 +3391,9 @@ function progressCard(r) {
                       h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }},
                         r.error ? 'Details' : 'Installation details'),
                     h('button', {class: 'x', type: 'button', 'aria-label': 'Close', onclick: dismissRun}, icon('close')))),
-    h('ol', {class: 'steps'}, r.steps.flatMap((s, i) => [h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)),
-      i === 1 && hotspotStep()])),
+    installSteps(r.steps),
     r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
-    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error),
+    !r.running && r.error && !stopped && !ui.runPopup && h('p', {class: 'error'}, r.error),
     r.done && r.done.open && h('div', {class: 'btns'},
       secondary('Open ' + r.name, () => openLink(r.done.open), {icon: 'out'})));
 }
@@ -2834,6 +3406,7 @@ function installButton() {
   // Ann: the combined build's button says LC+SS二合一, not SS + LiveContainer.
   const label = again ? 'Reinstall'
     : b.key === 'livecontainer' ? 'Install LC+SS combined' + (c.version ? ' ' + c.version.version : '')
+    : !b.builtin || custom ? raw(tr('Install') + ' ' + name + (c.version ? ' ' + c.version.version : ''))
     : 'Install ' + name + (c.version ? ' ' + c.version.version : '');
   const other = b.key === 'livecontainer' ? 'livecontainer-only' : b.key === 'livecontainer-only' ? 'livecontainer' : null;
   const covering = other && (S.installed || []).some(e => e.build === other);
@@ -2850,14 +3423,25 @@ function advanced() {
   const b = buildOf(S.choice.build);
   if (b.key === 'custom') return null;
   const open = ui.advanced;
+  const key = b.key + '|' + S.choice.channel;
+  // Ann, option C: only the current channel on the right -- a version
+  // picked by hand as it is, else the newest on that channel, read
+  // while folded; reading shows as loading, unreadable shows nothing.
+  const pickedVersion = S.choice.version;
+  const latest = S.latest && S.latest.key === key ? S.latest.version : undefined;
+  if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
+  const shown = pickedVersion ? pickedVersion.version : (b.version || latest);
+  const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';
+  const said = shown ? (shown === 'nightly' ? label : raw(tr(label) + ' ' + shown))
+    : !pickedVersion && latest === undefined ? 'Loading versions' : '';
   const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
     ui.advanced = !open;
     if (ui.advanced) loadVersions();
     render();
   }}, sectionTitle('sliders', 'Version choice'),
+      said && h('span', {class: 'meta said version'}, said),
       icon('chevron', 'chev muted' + (open ? ' open' : '')));
   if (!open) return card(head);
-  const key = b.key + '|' + S.choice.channel;
   const v = S.versions && S.versions.key === key ? S.versions : null;
   if (!v) setTimeout(loadVersions);
   const picked = S.choice.version;
@@ -2877,6 +3461,15 @@ function advanced() {
     v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
     v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
   return card(head, channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running), body);
+}
+
+/** Asks for the newest version on the picked channel, once each time the pick changes. */
+function loadLatest() {
+  if (!S) return;
+  const key = S.choice.build + '|' + S.choice.channel;
+  if ((S.latest && S.latest.key === key) || ui.latestAsked === key) return;
+  ui.latestAsked = key;
+  act('load_latest', null, true);
 }
 
 /** Asks for the releases of what's picked, once each time the pick changes. */
@@ -2929,7 +3522,8 @@ function customSet(patch) {
 /** The app as it'll be. */
 function customizeHeader() {
   const d = ui.custom.data;
-  if (!d || d.missing) return brand(ART[S.choice.build], 'Customize', null, buildOf(S.choice.build).name);
+  if (!d || d.missing) { const b = buildOf(S.choice.build);
+    return brand(b.icon || ART[b.key] || 'DownloadsLogo', 'Customize', null, b.builtin ? b.name : raw(b.name)); }
   const own = d.contents, now = d.choices;
   return brand(d.icon || own.icon || 'DownloadsLogo', 'Customize', null, raw((now.name || own.name) + ' ' + (now.version || own.version)));
 }
@@ -3209,16 +3803,22 @@ function toolGrid() {
 function taskBox(tool) {
   const t = taskFor(tool);
   if (!t || (!t.running && !t.error && !t.result)) return null;
-  // Reading the portal lists (or the certificates) is said in the page's
-  // refresh button, which every such page has; no box at the top for it.
-  if (portalReading(t) || (tool === 'certs' && t.running && t.title === 'Reading the certificates')) return null;
-  const dismiss = () => { S.task = null; render(); act('dismiss'); };
+  // Reading the portal (or the certificates) is said in the page's
+  // refresh button; a change is said in this box, stuck at the top
+  // so a long list keeps its stage and Cancel in reach. A portal
+  // error is a popup, not the red box.
+  if ((tool === 'portal' && portalBusy(t)) ||
+      (tool === 'certs' && t.running && t.title === 'Reading the certificates')) return null;
+  // A sign-in's error is a popup (drawOverlay) with its own slot,
+  // never this box; its progress is this box's status line (or the
+  // account card's button, for an account task, which has no box).
+  const dismiss = () => { S.task = null; render(); act('dismiss', {what: 'task'}); };
   if (t.running) {
-    const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'signing'].includes(tool);
-    return h('div', {class: tool === 'portal' ? 'task running centered' : 'task running', 'data-k': 'task'}, h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
+    const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'certs', 'entitlements', 'apps'].includes(tool);
+    return h('div', {class: 'task running stuck', 'data-k': 'task'},
+      h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
       h('div', {class: 'strong'}, t.title), t.status && h('div', {class: 'meta'}, t.status)),
       stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})),
-      S.hotspot_step && h('ol', {class: 'steps'}, hotspotStep()),
       t.progress != null && bar(t.progress));
   }
   const ok = !t.error;
@@ -3233,13 +3833,15 @@ function taskBox(tool) {
 function appsBody() {
   const apps = S.apps;
   const mine = S.installed.length;
+  const sources = {siboot: 'siboot V', testflight: 'TestFlight', enterprise: 'Enterprise certificate',
+                   free: 'Free Apple ID', paid: 'Paid developer'};
   const row = a => {
-    const e = expiry(a.expires);
+    const e = expiry(a.expires, 'countdown'), source = sources[a.source] || (a.by_siboot ? sources.siboot : '');
     return pageRow([raw(a.name), a.version && h('span', {class: 'meta'}, ' ' + a.version)], null, () => appPopup(a.bundle_id),
-      {key: a.bundle_id, strong: true, note: [h('span', {class: e.tone}, e.text), a.by_siboot ? ' · siboot V' : '']});
+      {key: a.bundle_id, strong: true, note: [h('span', {class: e.tone}, e.text), source && ' · ' + source]});
   };
   const unused = p => {
-    const e = expiry(p.expires, true);
+    const e = expiry(p.expires, 'date');
     return pageRow(raw(p.name || p.app_id), null, () => entryPopup('file', raw(p.name) || 'Profile', profileRows(p), []),
       {key: p.uuid, note: [p.name && p.app_id + ' · ', h('span', {class: e.tone}, e.text)]});
   };
@@ -3249,10 +3851,20 @@ function appsBody() {
       h('div', {class: 'btns'},
         primary(mine ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy() || !mine}),
         secondary(apps ? 'Reload' : 'Load apps', () => act('apps'), {disabled: busy()}))),
-    apps && card(apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.')),
-    apps && S.unused.length > 0 && card(sectionTitle('file', 'Unused profiles'),
-      meta('Made for App IDs that no app on this iPhone runs on, deleted apps’ mostly. They do no harm.'),
-      h('div', {class: 'rows'}, S.unused.map(unused))),
+    // Folded by default too (Ann): the head carries the count, and
+    // the rows only show once unfolded, as Unused profiles below.
+    apps && card(
+      entryHead('apps', 'All sideloaded apps on this iPhone', String(apps.length), ui.appsOpen,
+        () => { ui.appsOpen = !ui.appsOpen; render(); }),
+      ui.appsOpen && (apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.'))),
+    // Folded by default (Ann): the list runs long with every app's
+    // extensions and older copies; the head carries the count, and
+    // the note and rows only show once unfolded, as Settings' groups.
+    apps && S.unused.length > 0 && card(
+      entryHead('file', 'Unused profiles', String(S.unused.length), ui.unusedOpen,
+        () => { ui.unusedOpen = !ui.unusedOpen; render(); }),
+      ui.unusedOpen && meta('Made for App IDs that no app on this iPhone runs on, deleted apps’ mostly. They do no harm.'),
+      ui.unusedOpen && h('div', {class: 'rows'}, S.unused.map(unused))),
   ];
 }
 const profileRows = p => [
@@ -3281,7 +3893,7 @@ function certsBody() {
   const certs = S.certs, t = taskFor('certs');
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
   const row = c => {
-    const e = expiry(c.expires, true);
+    const e = expiry(c.expires, 'date');
     return h('div', {class: 'row', 'data-k': c.serial},
       h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')),
         h('div', {class: 'meta'}, '…' + c.serial.slice(-6) + ' · ', h('span', {class: e.tone}, e.text))),
@@ -3311,10 +3923,7 @@ function exportCert() {
     art: 'CertsLogo', title: 'Export certificate', ok: 'Export',
     message: 'Saves the certificate and its private key as a .p12 file.',
     input: {type: 'password', placeholder: 'Password (optional)', autocomplete: 'new-password'},
-    onok: async password => {
-      const j = await act('export_cert', {password});
-      if (j.ok && j.file) offerFile(j.file);
-    },
+    onok: password => { act('export_cert', {password}); },
   });
 }
 
@@ -3379,17 +3988,9 @@ function importPairing(file) {
     if (!notice) return toast(j.message);
     // Ann: not this iPhone's file gets its own popup, and only these
     // buttons -- no Pair again, which makes no Lockdown record.
-    if (notice.kind === 'mismatch') {
-      localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
-        body: h('p', {class: 'msg'}, 'It wasn’t imported, and the pairing before it is unchanged.'),
-        actions: [importPairingButton({primary: true, label: 'Choose again'}), closing('Cancel', closeLocal)]})});
-    } else {
-      localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
-        body: h('p', {class: 'msg'}, notice.rolled_back ? 'The pairing before it has been put back.'
-          : 'This pairing file was made for another iPhone, or this one was erased or its computers’ trust reset since. Import a pairing file made for this iPhone.'),
-        actions: [primary('Import this iPhone’s pairing file', () => { closeLocal(); go('tools/pairing'); }, {icon: 'file'}),
-                  closing('I understand', closeLocal)]})});
-    }
+    localPopup({build: () => popup({icon: 'warn', tone: 'negative', title: 'Pairing file is not for this iPhone',
+      body: h('p', {class: 'msg'}, 'This file is for another iPhone, or this iPhone’s computer trust was reset. Choose this iPhone’s pairing file again.'),
+      actions: [importPairingButton({primary: true, label: 'Choose again'}), closing('Cancel', closeLocal)]})});
   });
 }
 
@@ -3398,24 +3999,43 @@ function importPairing(file) {
 const PAIRING_FILE = 'On a computer, open iLoader, choose Manage Pairing File, then Export (idevice_pair’s “Lockdown” file and ' +
                      'jitterbugpair’s work too). Put the file in Files, then import it here.';
 
-/** The two records a pairing file can hold, and what each is for. */
+/** The two records a pairing file can hold, and what each is for.
+ *  Ann: each row opens its own setup popup -- Lockdown the direct
+ *  one, RemotePairing Loopback's -- marked by the question mark
+ *  after the name, the whole row tappable in every state. */
 function recordRows(d) {
   const records = d.records || {};
-  const row = (name, present, verdict, yes, no) => {
+  const row = (name, present, verdict, yes, no, pending, onclick, quiet) => {
     const text = !present ? no
       : verdict === 'verified' ? yes
-      : verdict === 'refused' ? 'Not this iPhone'
-      : 'Still to verify';
-    const tone = !present || verdict === 'refused' ? 'off' : verdict === 'verified' ? 'on' : 'wait';
-    return h('div', {class: 'row record-row' + (present ? '' : ' record-missing'), 'data-k': name},
-      h('span', {class: 'k'}, name),
+      : verdict === 'refused' ? "Not this iPhone's record"
+      : pending;
+    const tone = !present || verdict === 'refused' ? 'off'
+      : verdict === 'verified' ? 'on' : quiet ? 'quiet' : 'wait';
+    return h('button', {class: 'row record-row' + (present ? '' : ' record-missing'),
+                        type: 'button', 'data-k': name, onclick},
+      h('span', {class: 'k'}, name, icon('help', 'record-help')),
       h('span', {class: 'v'}, text,
         h('span', {class: 'record-mark ' + tone}, recordMark(present, verdict))));
   };
   return [row('Lockdown record', records.lockdown, verdictOf(d, 'lockdown'),
-              'Direct connection available', 'Direct connection not supported'),
+              'Direct connection available', 'Direct connection not supported',
+              'Record still to verify', directLocal),
+          // Ann: RemotePairing pending says what to do -- turn on
+          // Loopback to verify; Lockdown's pending stays as it was.
+          // With Lockdown verified, RemotePairing pending is no
+          // warning: grey badge, it verifies when Loopback is used.
           row('RemotePairing record', records.remote, verdictOf(d, 'remote'),
-              'Loopback available', 'No VPN connection')];
+              'Loopback available', 'No VPN connection',
+              'Turn on Loopback to verify', () => loopbackLocal(true),
+              verdictOf(d, 'lockdown') === 'verified')];
+}
+/** Ann: 解除配对只在配对页，占原重新配对按钮的位置；解除后这里
+ *  显示配对这台 iPhone 和导入配对文件，不再单独给重新配对。 */
+function forgetPairing() {
+  localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
+    message: S.self_pair ? 'siboot V pairs again next time.' : 'siboot V needs a pairing file imported again.',
+    onok: () => act('forget_pairing')});
 }
 function pairingBody() {
   const d = S.device, t = S.targets, own = S.self_pair;
@@ -3423,15 +4043,19 @@ function pairingBody() {
     taskBox('pairing'),
     card(sectionTitle('phone', 'This iPhone'),
       d.paired ? h('div', {class: 'rows'}, kv('Name', raw(d.name || 'iPhone')), kv('Model', d.model), kv('iOS', d.ios), kv('UDID', d.udid), d.file_udid && d.file_udid !== d.udid && kv('UDID in the file', raw(d.file_udid)),
-                   kv('Pairing file', raw(d.imported)), recordRows(d))
+                   kv('Pairing file', d.imported ? raw(d.imported) : 'This iPhone'), recordRows(d))
                : meta(own ? 'Not paired yet.' : 'iOS ' + S.this_ios + ' can’t pair with itself: that takes iOS 27. Import a pairing file made on a computer instead.'),
-      h('div', {class: 'btns'},
-        own && primary(d.paired ? 'Pair again' : 'Pair this iPhone', () => act('pair_again'), {disabled: busy()}),
-        importPairingButton({primary: !own}),
-        d.paired && secondary('Export pairing file', async () => {
-          const j = await act('export_pairing');
-          if (j.ok && j.file) offerFile(j.file);
-        }, {icon: 'share'})),
+      d.paired ? [h('div', {class: 'btns'},
+                    secondary('Forget pairing', forgetPairing, {danger: true, disabled: busy()})),
+                  h('div', {class: 'btns halves'},
+                    importPairingButton({primary: !own}),
+                    secondary('Export pairing file', async () => {
+                      const j = await act('export_pairing');
+                      if (j.ok && j.file) offerFile(j.file);
+                    }, {icon: 'share'}))]
+               : h('div', {class: 'btns'},
+                   own && primary('Pair this iPhone', () => act('pair_again'), {disabled: busy()}),
+                   importPairingButton({primary: !own})),
       own ? !(d.records || {}).lockdown && meta('With a pairing file made on a computer (iLoader’s, or idevice_pair’s “Lockdown”), siboot V connects ' +
                               'with no VPN, over Wi-Fi or Personal Hotspot.')
           : meta(PAIRING_FILE)),
@@ -4255,10 +4879,9 @@ function sideRun(r) {
       h('div', {class: 'strong'}, t.running ? 'Installing ' + r.name + ' on their iPhone' : stopped ? 'Cancelled' : 'Install stopped'),
       t.running && secondary('Cancel', () => act('cancel_task'), {small: true})),
     r.their && meta(raw(r.their)),
-    h('ol', {class: 'steps'}, r.steps.flatMap((s, i) => [h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)),
-      i === 1 && hotspotStep()])),
+    installSteps(r.steps),
     t.running && h('div', {class: 'status'}, meta(t.status || 'Working'), bar(t.progress)),
-    !t.running && error && !stopped && [h('p', {class: 'error'}, error), steps(r.advice)],
+    !t.running && error && !stopped && [!S.error_popup && h('p', {class: 'error'}, error), steps(r.advice)],
     !t.running && h('div', {class: 'btns'}, primary('Try again', startSide, {small: true, icon: 'refresh', disabled: busy()}),
       secondary('Change details', () => side('again'), {small: true})))];
 }
@@ -4314,7 +4937,7 @@ function aboutBody() {
            'and it starts with the command sibootv.'),
       meta('It runs in ' + APP() + '. An install or a tool goes on while you use other apps, but closing ' + APP() +
            ' stops it. While you pair, a Picture in Picture keeps it running.')),
-    card(sectionTitle('about', raw('siboot V ' + S.version)), taskBox('about'),
+    card(sectionTitle('about', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build', S.beta_push ? ' ' + S.beta_push : '')), taskBox('about'),
       h('div', {class: 'btns'}, secondary('Check for updates', () => act('update'), {icon: 'refresh', disabled: busy()})),
       h('div', {class: 'rows'}, pageRow('Release notes', null, openNotes, {icon: 'list'}),
         pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))),
@@ -4387,15 +5010,15 @@ function settingsPage() {
   // though nothing in S changed (Ann: they stayed the other scheme's
   // colours until a tap forced a redraw).
   return {title: 'Settings', body: settingsBody, of: [schemeNow, S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
-    S.settings, S.signing, ui.pair, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.homeHelp, ui.iconSaving, ui.anisetteUrl,
-    taskFor('settings'), taskFor('signing'), taskFor('about'), S.version, busy(), ui.acctList,
+    S.settings, S.notify, S.anisette_probe, ui.importing, ui.log, ui.aniOpen, ui.cmdOpen, ui.dlOpen, ui.iphoneOpen, ui.lookOpen, ui.notifyOpen, ui.iconSaving, ui.anisetteUrl,
+    taskFor('settings'), taskFor('account'), taskFor('about'), S.version, busy(), ui.acctList, ui.checking, ui.checkDone,
     wg && wg.error]};
 }
 
 /** Settings unfolded: its floating fold button, once the page has scrolled
  *  away from the entries' own fold buttons. At the top they are in reach,
  *  so it stays out of the way there; folded, there is nothing for it to do. */
-const settingsUnfolded = () => ui.iphoneOpen || ui.lookOpen || ui.aniOpen || ui.cmdOpen ||
+const settingsUnfolded = () => ui.iphoneOpen || ui.lookOpen || ui.aniOpen || ui.cmdOpen || ui.notifyOpen ||
                                ui.dlOpen || ui.log != null;
 function drawCollapseAll() {
   const el = document.getElementById('collapse-all');
@@ -4409,7 +5032,7 @@ function drawCollapseAll() {
   el.tabIndex = show ? 0 : -1;
 }
 function collapseAllSettings() {
-  ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = false;
+  ui.iphoneOpen = ui.lookOpen = ui.aniOpen = ui.cmdOpen = ui.dlOpen = ui.notifyOpen = false;
   ui.log = null;
   render();
   window.scrollTo({top: 0, behavior: reduced ? 'auto' : 'smooth'});
@@ -4713,9 +5336,9 @@ const LANGUAGES = [['en', 'English'], ['es', 'Español'], ['it', 'Italiano'], ['
 const pickLanguage = async language => { if ((await act('settings', {settings: {language}})).ok) location.reload(); };
 
 /** Ann's switch: a button with a knob, as the keep-alive and hotspot rows have it. */
-const knobSwitch = (label, on, change) => h('button',
+const knobSwitch = (label, on, change, disabled) => h('button',
   {class: 'switch' + (on ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(!!on),
-   'aria-label': label, onclick: () => change(!on)}, h('span', {class: 'knob'}));
+   'aria-label': label, disabled: !!disabled, onclick: () => change(!on)}, h('span', {class: 'knob'}));
 const switchNoteRow = (label, note, key) => h('div', {class: 'row', 'data-k': key},
   h('div', {class: 'grow text'}, h('div', null, label), note && h('div', {class: 'meta'}, note)),
   knobSwitch(label, !!(S.settings || {})[key], on => saveSetting({[key]: on})));
@@ -4738,15 +5361,17 @@ function downloadsCard() {
   return card(entryHead('file', 'Downloaded IPAs',
       all.length ? (all.length === 1 ? '1 file' : all.length + ' files') : 'No downloads yet.',
       ui.dlOpen, toggle),
-    ui.dlOpen && !all.length && meta('No downloads yet.'),
     ui.dlOpen && !!all.length && h('div', {class: 'rows'}, all.map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(f.name + ' ' + f.version)),
           h('div', {class: 'meta'}, [downloadLabel(f), fmtSize(f.size)].filter(Boolean).join(' · '))),
         secondary('Delete', () => act('delete_download', {file: f.file}), {small: true, danger: true, disabled: busy()})))));
 }
-/** Add to Home Screen, unfolded: the icon in the main colour, a button
- *  that saves it to Photos, then the shortcut steps. */
-function homeHelp() {
+/** Desktop start (Ann): a popup, not an unfolded card. The icon in the
+ *  main colour, the shortcut steps, Save icon and Open Shortcuts side
+ *  by side, then under a divider the auto-start switch (the .profile
+ *  line, autostart.py). Closed by the × or a tap outside; no Close
+ *  button. */
+function desktopStartPopup() {
   const save = async () => {
     if (ui.iconSaving) return;
     ui.iconSaving = true; render();
@@ -4758,84 +5383,209 @@ function homeHelp() {
       if (j.message) toast(j.message, !j.ok);
     } finally { ui.iconSaving = false; render(); }
   };
-  return h('div', {class: 'home-help'},
-    h('div', {class: 'home-head'},
-      h('div', {class: 'home-icon'},
-        h('img', {src: logo('SibootLogo'), alt: '', draggable: 'false'})),
-      h('div', {class: 'home-title'},
-        h('div', {class: 'strong'}, 'Add to the Home Screen with a shortcut'))),
-    steps(['Tap the button to save the icon to Photos.',
-           'Open Shortcuts, make a new shortcut, add the “Execute Command” action (from ' + APP() +
-             '), type sibootv as the command.',
-           'Name it siboot V, tap ⓘ › Add to Home Screen, and pick the icon you just saved.']),
-    h('div', {class: 'home-note'}, icon('check'), h('span', null, 'After that, tap the Home Screen icon to open siboot V.')),
-    h('div', {class: 'btns'},
-      secondary('Save the icon to Photos', save, {icon: 'install', disabled: ui.iconSaving || busy()}),
-      secondary('Open Shortcuts', () => openLink('shortcuts://'))));
+  localPopup({outsideClose: true, build: () => popup({title: 'Desktop start', onclose: closeLocal,
+    body: [h('div', {class: 'home-head'},
+        h('div', {class: 'home-icon'},
+          h('img', {src: logo('SibootLogo'), alt: '', draggable: 'false'})),
+        h('div', {class: 'home-title'},
+          h('div', {class: 'strong'}, 'Add to the Home Screen with a shortcut'))),
+      steps(['Tap the button to save the icon to Photos.',
+             'Open Shortcuts, make a new shortcut, add the “Execute Command” action (from ' + APP() +
+               '), type sibootv as the command.',
+             'Name it siboot V, tap ⓘ › Add to Home Screen, and pick the icon you just saved.']),
+      h('div', {class: 'home-note'}, icon('check'), h('span', null, 'After that, tap the Home Screen icon to open siboot V.')),
+      h('div', {class: 'btns halves home-btns'},
+        secondary('Save the icon to Photos', save, {icon: 'install', disabled: ui.iconSaving || busy()}),
+        secondary('Open Shortcuts', () => openLink('shortcuts://'))),
+      h('div', {class: 'home-auto', 'data-k': 'auto_start'},
+        h('div', {class: 'grow text'},
+          h('div', null, 'Start automatically when a-Shell opens'),
+          h('div', {class: 'meta'}, S.auto_start == null
+            ? "Couldn't read ~/Documents/.profile, so it was left as it is. Check the file, then try again."
+            : 'Only for people who use a-Shell just for siboot V: it starts every time a-Shell opens.')),
+        knobSwitch('Start automatically when a-Shell opens', !!S.auto_start, async v => {
+          S.auto_start = v; render();
+          const j = await act('auto_start', {on: v});
+          if (!j.ok) { S.auto_start = 'auto_start' in j ? j.auto_start : !v; render(); }
+        }, S.auto_start == null))],
+    actions: null})});
+}
+/** Settings › Refresh reminders (Ann, option A): folded by default like
+ *  the other groups; unfolded, the expiry switch, lead-time pills that
+ *  pick more than one (at least one always), the next reminder, the
+ *  system state and a test button. */
+function notifyCard() {
+  const on = !!(S.settings || {}).notify_expiry;
+  const leads = (S.settings || {}).notify_leads || [24, 6];
+  const permission = (S.notify || {}).permission || 'not_asked';
+  const next = (S.notify || {}).next;
+  const summary = permission === 'denied' ? h('span', {class: 'negative'}, 'System off')
+    : on ? 'Reminders on' : 'Reminders off';
+  const head = entryHead('bell', 'Refresh reminders', summary, ui.notifyOpen,
+    () => { ui.notifyOpen = !ui.notifyOpen; render(); });
+  if (!ui.notifyOpen) return card(head);
+  const pick = lead => {
+    const picked = leads.includes(lead) ? leads.filter(x => x !== lead) : [...leads, lead];
+    if (!picked.length) { toast('Keep at least one. Use the switch above to turn reminders off.'); return; }
+    saveSetting({notify_leads: [24, 12, 6, 1].filter(x => picked.includes(x))});
+  };
+  const when = next && new Date(next.at * 1000).toLocaleString(LOCALE,
+    {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+  return card(head, h('div', {class: 'notify-more'},
+    h('div', {class: 'notify-line', 'data-k': 'notify_expiry'},
+      h('div', {class: 'grow text'}, h('div', null, 'Expiry reminder')),
+      knobSwitch('Expiry reminder', on, async v => {
+        const j = await act('notify_set', {on: v});
+        if (!j.ok && j.message) toast(j.message, true);
+      })),
+    meta('Remind me before apps expire. It works on the Lock Screen too.'),
+    h('div', {class: 'notify-head-row'},
+      h('div', {class: 'subhead'}, 'Remind me'),
+      h('div', {class: 'meta'}, 'You can pick more than one')),
+    h('div', {class: 'notify-pills', role: 'group', 'aria-label': 'Remind me'},
+      [24, 12, 6, 1].map(lead => h('button',
+        {class: 'notify-pill' + (leads.includes(lead) ? ' on' : ''), type: 'button',
+         'data-k': lead + ' hours', 'aria-pressed': String(leads.includes(lead)),
+         onclick: () => pick(lead)},
+        mix('%@ hours', raw(String(lead)))))),
+    h('div', {class: 'notify-line'}, icon('clock'),
+      h('div', {class: 'notify-next-label'}, 'Next reminder'),
+      h('span', {class: 'meta notify-next-value'}, next
+        ? [raw(when), ' · ', mix('%@ apps', raw(String(next.count)))]
+        : 'No reminder yet')),
+    h('div', {class: 'notify-line'},
+      h('div', {class: 'grow text'}, h('div', null, 'System notifications')),
+      permission === 'denied'
+        ? h('button', {class: 'linkish', type: 'button',
+                       onclick: () => act('notify_settings')}, 'Open Settings')
+        : h('span', {class: 'notify-state' + (permission === 'allowed' ? ' ok' : '')},
+            permission === 'allowed' ? 'Allowed' : 'Not asked yet')),
+    h('button', {class: 'btn notify-test', type: 'button', disabled: busy(),
+                 onclick: async () => {
+                   const j = await act('notify_test');
+                   if (j.message) toast(j.message, !j.ok);
+                 }}, h('span', null, 'Send a test notification'))));
 }
 
 function settingsBody() {
-  const a = S.account, d = S.device;
-  const radio = (label, on, pick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
-    h('span', {class: 'grow'}, label), on && icon('check', 'accent'));
+  const d = S.device;
+  const radio = (label, on, pick, status) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
+    h('span', {class: 'grow' + (status ? ' ani-name' : '')}, label), status,
+    h('span', {class: 'check-slot'}, on && icon('check', 'accent')));
+  // Unfolded, each anisette server says whether it answers (Ann): asked
+  // once on unfolding, and not again for five minutes -- siboot keeps
+  // that answer, this only keeps the page from asking on every redraw.
+  // Generated on this iPhone: nothing is asked and nothing is shown.
+  const aniLocal = !!S.settings.anisette_local, aniProbe = S.anisette_probe;
+  const aniServers = S.anisette_servers.concat(
+    S.anisette && !S.anisette_servers.includes(S.anisette) ? [S.anisette] : []);
+  const aniKey = aniServers.join(' ');
+  const askAni = () => { ui.aniProbeAsked = {key: aniKey, at: Date.now()}; act('anisette_probe', null, true); };
+  // First unfolding, a custom server just added, or local generation
+  // just turned off: ask. Sitting unfolded doesn't ask again -- the
+  // five minutes run from one unfolding to the next (the toggle below).
+  if (ui.aniOpen && !aniLocal && (!ui.aniProbeAsked || ui.aniProbeAsked.key !== aniKey)) askAni();
+  const aniStatus = url => {
+    if (aniLocal) return null;
+    const ms = aniProbe && url in aniProbe.results ? aniProbe.results[url] : undefined;
+    if (ms === undefined) return h('span', {class: 'ani-status'}, h('span', {class: 'dot'}), 'Checking…');
+    if (ms === null) return h('span', {class: 'ani-status bad'}, h('span', {class: 'dot'}), 'Unavailable');
+    return h('span', {class: 'ani-status ' + (ms >= 1000 ? 'slow' : 'ok')},
+      h('span', {class: 'dot'}), raw(ms + ' ms'));
+  };
+  const aniDone = aniProbe && aniServers.every(u => u in aniProbe.results);
+  const aniSummary = !aniLocal && aniDone
+    ? h('span', {class: 'ani-status'},
+        aniServers.filter(u => aniProbe.results[u] !== null).length + ' of ' + aniServers.length + ' available')
+    : null;
   const custom = S.anisette && !S.anisette_servers.includes(S.anisette);
   const useAnisette = () => {
     const url = ui.anisetteUrl.trim();
     if (!url) return;
     act('anisette', {url}).then(j => { if (j.ok) { ui.anisetteUrl = ''; render(); } });
   };
+  const deviceNote = !(d.paired || S.self_pair) ? null
+    : d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
+    : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
+    : d.direct ? (d.backup ? null
+        : 'Direct without Loopback over Wi-Fi or cellular hotspot — no Loopback software needed.')
+    : 'Over Wi-Fi with Loopback on. A lockdown pairing file from a computer needs no VPN.';
   const iphoneMore = ui.iphoneOpen ? h('div', {class: 'iphone-more'},
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Status'),
         h('div', {class: 'rows'},
-          kv('Paired', d.paired ? raw(d.name || d.imported) || 'Yes' : 'Not paired'),
+          pairedRow(d),
           reachRow(d),
-          d.backup && kv('Backup connection',
-                         d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off'),
-          S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
-          (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
-          kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off')),
-        (d.paired || S.self_pair) && meta(d.reach === 'network' && !d.direct ? 'Not on Wi-Fi'
-          : verdictOf(d, 'lockdown') === 'pending' ? 'Direct connection is still to verify'
-          : d.direct
-          ? (d.backup ? 'Direct without Loopback over Wi-Fi or cellular hotspot; until it is set up, Loopback software is still used.'
-                      : 'Direct without Loopback over Wi-Fi or cellular hotspot — no Loopback software needed.')
-          : 'Over Wi-Fi with Loopback on. A lockdown pairing file from a computer needs no VPN.')),
+          d.backup && statusKv('Backup connection',
+                         d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? d.via + ' connected' : 'Turned on') : 'Turned off',
+                         d.vpn == null || (d.direct && !d.vpn) ? 'muted' : d.vpn ? 'positive' : 'negative', loopbackLocal),
+          S.loopback.wireguard && S.loopback.wireguard.error && plainStatusKv('WireGuard', 'Another app answers it'),
+          (d.mobile || S.mobile.on) && plainStatusKv('Mobile Data Mode', S.mobile.on ? 'Turned on (beta)' : 'Offered when needed'),
+          statusKv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'Turned on' : 'Turned off',
+                   d.devmode == null ? 'muted' : d.devmode ? 'positive' : 'negative'),
+          // One row through every state: the morph key must not change
+          // with the label, or the new state is inserted as a second
+          // row while the old one folds away underneath it.
+          h('button', {class: 'row check-device' + (ui.checking ? ' checking' : ui.checkDone ? ' done' : ''),
+                       type: 'button', disabled: busy() || ui.checking || ui.checkDone,
+                       'data-k': 'check-device',
+                       onclick: checkConnection},
+            ui.checking ? [spinner(), h('span', null, 'Checking device connection')]
+              : ui.checkDone ? [icon('check'), h('span', null, 'Check complete')]
+              : h('span', null, 'Check device connection'))),
+        deviceNote && meta(deviceNote)),
       h('div', {class: 'group'}, h('div', {class: 'subhead'}, 'Switches'),
         h('div', {class: 'rows'}, keepaliveRow(), hotspotRows(),
           d.backup && switchNoteRow('Pause to switch VPNs',
-            'For Apple sign-in through another VPN; switch back to install.', 'pause_for_vpn'))),
-      d.backup && h('div', {class: 'rows'},
-        pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp)),
+            'For Apple sign-in through another VPN; switch back to install.', 'pause_for_vpn'),
+          // Ann: Device IP is the switches box's last row, not a box
+          // of its own below it.
+          d.backup && pageRow('Device IP', S.settings.device_ip || LOOPBACK_IP, deviceIp))),
       taskBox('settings'),
-      h('div', {class: 'btns'},
-        d.devmode !== true && secondary('Show the Developer Mode entry', () => act('devmode_show'), {disabled: busy() || !d.paired}),
-        d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
-          message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary(ui.checking ? 'Checking connection' : 'Check connection', checkConnection, {disabled: busy() || ui.checking, dots: ui.checking}),
-        d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal),
-        d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
-          message: S.self_pair ? 'siboot V pairs again next time.' : 'siboot V needs a pairing file imported again.',
-          onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))) : [];
-  return [
+      // Loopback's steps open from its status row above; the only
+      // button left here is Developer Mode's, while it's off.
+      d.devmode === false && h('div', {class: 'btns'},
+        secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
+          message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}))) : [];
+  const cards = [
     accountCard(),
-    card(entryHead('phone', 'iPhone', reachText(d), ui.iphoneOpen,
-        () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
-      iphoneMore),
-    card(entryHead('seal', 'Developer portal', 'Team details', false,
-        () => openSettings('portal'))),
-    lookCard(),
-    card(entryHead('lock', 'Anisette server', S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate', ui.aniOpen,
-        () => { ui.aniOpen = !ui.aniOpen; render(); }),
-      ui.aniOpen && [meta('Auto rotate tries each server in turn.'),
-        h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }),
+    card(entryHead('lock', 'Anisette server', S.settings.anisette_local ? 'Generated on this iPhone'
+        : h('span', {class: !aniLocal && aniDone
+            ? (aniServers.every(u => aniProbe.results[u] === null) ? 'negative'
+              : aniServers.some(u => aniProbe.results[u] === null) ? 'warning' : '') : ''},
+            S.anisette ? raw(hostOf(S.anisette)) : 'Auto rotate'), ui.aniOpen,
+        () => { ui.aniOpen = !ui.aniOpen;
+          if (ui.aniOpen && !aniLocal && (!ui.aniProbeAsked || ui.aniProbeAsked.key !== aniKey
+              || Date.now() - ui.aniProbeAsked.at >= 300000)) askAni();
+          render(); }),
+      ui.aniOpen && [h('div', {class: 'rows'}, switchNoteRow('Generate anisette on this iPhone',
+          'No anisette server: generated here. First sign-in downloads about 3.5 MB from Apple and takes about a minute.', 'anisette_local')),
+        meta(S.settings.anisette_local ? 'Auto rotate is off while this is on.'
+          : 'Auto rotate tries each server in turn.'),
+        h('div', {class: 'rows'}, radio('Auto rotate', !S.anisette, () => { ui.aniOpen = false; act('anisette', {url: ''}); }, aniSummary),
           S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u,
-            () => { ui.aniOpen = false; act('anisette', {url: u}); })),
-          custom && radio(hostOf(S.anisette), true, () => { ui.aniOpen = false; render(); })),
+            () => { ui.aniOpen = false; act('anisette', {url: u}); }, aniStatus(u))),
+          custom && radio(hostOf(S.anisette), true, () => { ui.aniOpen = false; render(); }, aniStatus(S.anisette))),
+        !aniLocal && meta('Available means the server answers. Apple may still refuse the identity it makes.'),
+        !aniLocal && h('div', {class: 'btns'},
+          secondary('Check again', () => {
+            ui.aniProbeAsked = {key: aniKey, at: Date.now()};
+            act('anisette_probe', {force: true}, true);
+          }, {small: true, disabled: !!(aniProbe && aniProbe.checking)})),
         h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: 'Custom server URL', value: ui.anisetteUrl,
           inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
           secondary('Use', useAnisette)),
         h('div', {class: 'rows'}, pageRow('Client config', Object.keys(clientSaved()).length ? 'Custom' : 'Default',
           () => openSettings('anisette'), {note: 'What siboot V tells Apple it is'}))]),
+    card(entryHead('phone', 'iPhone', h('span', {class: reachStatus(d)[1]}, reachText(d)), ui.iphoneOpen,
+        () => { ui.iphoneOpen = !ui.iphoneOpen; render(); }),
+      iphoneMore,
+      // Folded shut, the developer-mode result stays in sight under
+      // the entry instead of hidden in the fold.
+      !ui.iphoneOpen && taskBox('settings')),
+    card(entryHead('seal', 'Developer portal', 'Team details', false,
+        () => openSettings('portal'), 'nav')),
+    notifyCard(),
+    lookCard(),
     commandsCard(),
     downloadsCard(),
     card(h('div', {class: 'log-head', 'aria-expanded': ui.log != null ? 'true' : 'false'},
@@ -4843,7 +5593,7 @@ function settingsBody() {
                             onclick: () => { if (ui.log == null) loadLog(); else { ui.log = null; render(); } }},
           icon('list'),
           h('span', {class: 'entry-title'}, 'Running log'),
-          ui.log == null && h('span', {class: 'entry-value'}, 'View run history')),
+          h('span', {class: 'entry-value'}, 'View run history')),
         ui.log != null && h('div', {class: 'log-actions'},
           secondary('', () => loadLog(true), {small: true, icon: 'refresh', aria: 'Refresh the log',
             disabled: ui.logLoading, cls: ui.logLoading ? 'spinning' : ''}),
@@ -4858,14 +5608,15 @@ function settingsBody() {
       ui.log != null && [meta('Never includes passwords or codes.'),
         h('pre', {class: 'log'}, raw(ui.log) || 'Empty.'),
         h('div', {class: 'rows'}, pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))]),
-    card(sectionTitle('power', raw('siboot V ' + S.version)),
+    card(sectionTitle('power', raw('siboot V ' + S.version), S.channel === 'beta' && h('span', {class: 'badge'}, 'Beta build', S.beta_push ? ' ' + S.beta_push : '')),
       taskBox('about'),
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),
-        secondary('Add to Home Screen', () => { ui.homeHelp = !ui.homeHelp; render(); }),
-        ui.homeHelp && homeHelp(),
+        secondary('Desktop start', desktopStartPopup),
         secondary('Quit siboot V', quitPopup, {danger: true, disabled: busy()}))),
   ];
+  for (const el of cards) el.classList.add('settings-card');
+  return cards;
 }
 
 // ------------------------------------------- Tools › Certificates › Your own certificate
@@ -4873,14 +5624,75 @@ function settingsBody() {
 // the files picked so far, and which one is still needed.
 
 // Settings › Apple ID: the saved ones (apple/accounts.py), a tap on one making it the one in use, as in SideInstaller.
+
+/** The signed-out card's three features, in Ann's order, refined
+ *  after her preview: an iOS-style signature squiggle over a rule,
+ *  a pairing document with a gear badge, a phone taking a download
+ *  inside two circling arrows. Fine two-tone lines, no backing. */
+function featureIcon(kind) {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'icon');
+  s.setAttribute('aria-hidden', 'true');
+  const paths = {
+    signing: [['M3.2 15.6c1.7-5.4 3.2-7.6 4.3-5.2.7 1.6-.4 4.2.8 4.3 1.3.1 2.5-2.7 4-4.3' +
+               '1.2-1.3 2.1.5 3.3.2 1-.3 1.8-1.3 2.8-1.9'],
+              ['M3.2 19.4h17.6']],
+    pair: [['M7 3.5h6.2L17.8 8v12.5H7zM13.2 3.5V8h4.6'],
+           ['M9.8 11h4.8M9.8 14.2h3.4', 'detail'],
+           [ICONS.gear, 'badge', 'translate(12.5 12.5) scale(.42)']],
+    sideload: [['M9 5.2h6a1.6 1.6 0 0 1 1.6 1.6v10.4A1.6 1.6 0 0 1 15 18.8H9a1.6 1.6 0 0 1-1.6-1.6V6.8A1.6 1.6 0 0 1 9 5.2z'],
+               ['M12 8.2v5.6M9.9 11.7 12 13.8l2.1-2.1'],
+               ['M4.9 9.2a8.2 8.2 0 0 1 3-4.4M4.3 5v4h4M19.1 14.8a8.2 8.2 0 0 1-3 4.4M19.7 19v-4h-4', 'detail']],
+  }[kind];
+  for (const [d, cls, transform] of paths) {
+    const p = document.createElementNS(SVG, 'path');
+    p.setAttribute('d', d);
+    if (cls) p.setAttribute('class', cls);
+    if (transform) p.setAttribute('transform', transform);
+    if (kind === 'pair' && cls === 'badge') p.setAttribute('fill-rule', 'evenodd');
+    s.append(p);
+  }
+  return s;
+}
+
 function accountCard() {
-  const a = S.account;
+  const a = S.account, t = taskFor('account');
   const signs = x => !x.team ? 'Its team is asked for when it’s used.' :
     [(x.free == null ? '' : x.free ? 'Free' : 'Paid'), x.free == null ? null : raw(' · '), teamValue(x.team)];
-  if (!a.email) return card(sectionTitle('person', 'Apple ID'),
-    h('p', {class: 'meta centered'}, 'Not signed in'),
-    h('div', {class: 'btns'}, secondary('Sign in', () => act('account_add'), {disabled: busy()})));
-  if (ui.acctList) return card(h('div', {class: 'section-title'},
+  // Ann: the stage in the button it was started from, dots after it,
+  // × at the right to cancel; a popup is for the error alone. First
+  // sign-in it takes the Sign in button's place; adding another, the
+  // current account's rows stay and it takes the Sign out button's
+  // place, the card no taller.
+  const progress = t && t.running && h('div', {class: 'btns'},
+    h('div', {class: 'btn secondary signin-btn', role: 'status'},
+      h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
+      h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                   onclick: () => act('cancel_task')}, icon('close'))));
+  // Ann: the three rows arrive together or not at all. A sign-in
+  // lands the email first and reads the team after, so while an
+  // account task runs the card keeps showing what it showed -- the
+  // features, or the account in use -- and swaps the whole middle
+  // once the new account's rows are all there. A task that ends
+  // without them (the team couldn't be read) shows what there is.
+  const whole = x => !!(x && x.email && x.team && x.free != null);
+  let shown;
+  if (whole(a)) { shown = a; ui.acctShown = {email: a.email, team: a.team, free: a.free}; }
+  else if (progress) shown = ui.acctShown;
+  else { shown = a.email ? a : null; ui.acctShown = shown && {email: a.email, team: a.team, free: a.free}; }
+  const feature = (kind, title, said) => h('div', {class: 'acct-feature ' + kind},
+    featureIcon(kind),
+    h('div', {class: 'grow'}, h('div', {class: 'strong'}, title), h('div', {class: 'meta'}, said)));
+  const middle = h('div', {class: 'acct-body'}, shown
+    ? h('div', {class: 'acct-pane', 'data-k': 'acct-' + shown.email},
+        h('div', {class: 'rows'}, kv('Apple ID', emailValue(shown.email)), kv('Team ID', teamValue(shown.team)),
+          kv('Account type', shown.free == null ? '' : shown.free ? 'Free' : 'Paid')))
+    : h('div', {class: 'acct-pane acct-features', 'data-k': 'acct-features'},
+        feature('signing', 'Personal signing', 'Sign apps with your Apple ID'),
+        feature('pair', 'Device pairing', 'Make one pairing file to connect'),
+        feature('sideload', 'Sideload on this device', 'Install and refresh apps directly')));
+  if (ui.acctList && !progress) return card(h('div', {class: 'section-title'},
       h('button', {class: 'back acct-back', type: 'button', 'aria-label': 'Back',
                    onclick: () => { ui.acctList = false; render(); }}, icon('back')),
       icon('person'), h('span', {class: 'grow ellipsis'}, 'Switch Apple ID')),
@@ -4890,24 +5702,29 @@ function accountCard() {
                           'aria-pressed': String(on), disabled: busy(),
                           onclick: () => { ui.acctList = false;
                             if (!on || !x.team) act('account_use', {email: x.email}); else render(); }},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, emailValue(x.email)),
+        h('div', {class: 'grow text'}, h('div', {class: 'acct-email'},
+            h('span', {class: 'strong ellipsis'}, emailValue(x.email)),
+            h('span', {class: 'route-badge ' + (x.local ? 'local' : 'remote')}, x.local ? 'Local' : 'Remote')),
           h('div', {class: 'meta ellipsis'}, signs(x))),
         on && h('span', {class: 'acct-check'}, icon('check')));
     }),
     h('button', {class: 'row choice account add', type: 'button', 'data-k': 'add', disabled: busy(),
                  onclick: () => { ui.acctList = false; act('account_add'); }},
       icon('plus'), h('span', {class: 'grow'}, 'Add an Apple ID'))));
-  const swap = h('button', {class: 'acct-switch', type: 'button', 'aria-label': 'Switch Apple ID',
-                            disabled: busy(), onclick: () => { ui.acctList = true; render(); }}, icon('swap'));
-  return card(sectionTitle('person', 'Apple ID', swap),
-    h('div', {class: 'rows'}, kv('Apple ID', emailValue(a.email)), kv('Team ID', teamValue(a.team)),
-      kv('Account type', a.free == null ? '' : a.free ? 'Free' : 'Paid')),
-    h('div', {class: 'btns'},
+  // Signed out, the switch button's place is held empty, so the title
+  // row -- and the whole card -- is the same height either way.
+  const swap = shown ? h('button', {class: 'acct-switch', type: 'button', 'aria-label': 'Switch Apple ID',
+                            disabled: busy(), onclick: () => { ui.acctList = true; render(); }}, icon('swap'))
+                     : h('span', {class: 'acct-switch', 'aria-hidden': 'true'});
+  return card(sectionTitle('person', 'Apple ID', swap), middle,
+    progress || (shown ? h('div', {class: 'btns'},
       a.team && S.portal && S.portal.teams > 1 &&
         secondary('Change team', () => act('change_team'), {disabled: busy()}),
-      secondary('Sign out', () => localPopup({title: mix('Sign out of %@?', emailValue(a.email)), ok: 'Sign out', danger: true,
+      secondary('Sign out', () => localPopup({title: mix('Sign out of %@?', emailValue(shown.email)), ok: 'Sign out', danger: true,
         message: 'Installed apps keep working until they expire. Refreshing the ones it signed needs it again.',
-        onok: () => act('sign_out', {email: a.email})}), {danger: true, disabled: busy()})));
+        onok: () => act('sign_out', {email: shown.email})}), {danger: true, disabled: busy()}))
+      : h('div', {class: 'btns'},
+          secondary('Sign in', () => act('account_add'), {disabled: busy()}))));
 }
 
 function signingCard() {
@@ -4930,7 +5747,6 @@ function signingCard() {
           c.here === false && h('div', {class: 'meta warning'}, 'This iPhone isn’t in its provisioning profile.')],
           secondary('Remove', ev => { ev.stopPropagation(); removeSigning(c); }, {small: true, danger: true, disabled: busy()}));
       })),
-    taskBox('signing'),
     h('div', {class: 'btns'},
       fileButton(needs === 'certificate' ? 'Pick the .p12' : needs === 'profile' ? 'Pick the .mobileprovision' : 'Import certificate',
                  importSigning, {multiple: true}),
@@ -5115,15 +5931,17 @@ const portalRefused = part => S.portal && S.portal.refused[part];
 const portalRefresh = part => {
   const t = taskFor('portal');
   return h('div', {class: 'portal-actions portal-foot'},
-    refreshButton(t, portalReading(t), () => act('portal', {part})));
+    refreshButton(t, portalBusy(t), () => act('portal', {part})));
 };
 /** Refresh, in the team card; Change team beside it only when the Apple ID
- *  has another team to change to (`portal.teams`, read as the lists load). */
+ *  has another team to change to (`portal.teams`, read as the lists load).
+ *  While a portal task runs the refresh button has the row to itself:
+ *  the stage it says can be a long line (signing in, say). */
 const portalActions = () => {
   const t = taskFor('portal');
   return h('div', {class: 'portal-actions'},
-    refreshButton(t, portalReading(t), () => act('portal')),
-    S.portal && S.portal.teams > 1 &&
+    refreshButton(t, portalBusy(t), () => act('portal')),
+    !portalBusy(t) && S.portal && S.portal.teams > 1 &&
       secondary('Change team', () => act('change_team', {portal: true}), {disabled: busy()}));
 };
 function portalBody() {
@@ -5154,7 +5972,8 @@ function portalBody() {
         left != null && h('div', {class: 'portal-quota'},
           h('span', {class: 'n'}, String(left)), h('span', {class: 'label'}, 'Quota left'))),
       a.email ? portalActions()
-        : h('div', {class: 'btns'}, primary('Sign in', () => act('portal'), {disabled: busy()}))),
+        : h('div', {class: 'btns'}, primary(portalBusy(t) ? (t.status || t.title) : 'Sign in',
+            () => act('portal'), {disabled: busy(), dots: portalBusy(t)}))),
     card(h('div', {class: 'rows'}, row('app_ids', 'App IDs', 'apps'), row('profiles', 'Provisioning profiles', 'file'),
       row('certs', 'Certificates', 'seal', () => go('tools/certs')), row('groups', 'App groups', 'shared'),
       row('devices', 'Devices', 'phone'))),
@@ -5181,13 +6000,13 @@ const PORTAL = {
     more: list => list.length > 1 && secondary('Delete all', () => localPopup({title: 'Delete all ' + list.length + ' profiles?', ok: 'Delete all',
       danger: true, message: 'Those made by hand too. Installed apps keep opening until they expire, and Apple makes siboot V a new ' +
       'profile at the next install or refresh.', onok: () => act('delete_profiles')}), {danger: true, disabled: busy()}),
-    row: p => { const e = expiry(p.expires, true);
+    row: p => { const e = expiry(p.expires, 'date');
       const open = () => entryPopup('file', raw(p.name), [kv('App ID', p.identifier),
-        kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], [
-        p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share'}),
+        kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], () => [
+        p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share', disabled: busy()}),
         p.id && secondary('Delete', () => localPopup({title: 'Delete this profile?', ok: 'Delete', danger: true,
           message: '“' + p.name + '” goes from Apple’s portal. Installed apps keep opening until they expire.',
-          onok: () => act('delete_profile', {id: p.id})}), {danger: true})]);
+          onok: () => act('delete_profile', {id: p.id})}), {danger: true, disabled: busy()})]);
       return h('div', {class: 'row', 'data-k': p.id || p.uuid},
         h('button', {class: 'grow text', type: 'button', style: 'text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit',
                      onclick: open},
@@ -5202,12 +6021,12 @@ const PORTAL = {
       {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
       {placeholder: 'group.com.example.app', value: 'group.', enterkeyhint: 'go'}],
       send: (name, identifier) => act('add_group', {name, identifier})})],
-    row: g => pageRow(raw(g.name), null, () => entryPopup('shared', raw(g.name), [kv('Identifier', g.identifier), kv('ID', g.id)], [
-      secondary('Rename', () => renamePopup(g.name, name => act('rename_group', {id: g.id, name}))),
+    row: g => pageRow(raw(g.name), null, () => entryPopup('shared', raw(g.name), [kv('Identifier', g.identifier), kv('ID', g.id)], () => [
+      secondary('Rename', () => renamePopup(g.name, name => act('rename_group', {id: g.id, name})), {disabled: busy()}),
       secondary('Copy the identifier', () => copyText(g.identifier)),
       secondary('Delete', () => localPopup({title: 'Delete this app group?', ok: 'Delete', danger: true,
         message: 'Apps that share files through “' + g.identifier + '” can’t once they’re signed again.',
-        onok: () => act('delete_group', {id: g.id})}), {danger: true})]),
+        onok: () => act('delete_group', {id: g.id})}), {danger: true, disabled: busy()})]),
       {key: g.id, note: g.identifier, strong: true}),
   },
   devices: {
@@ -5223,12 +6042,12 @@ const PORTAL = {
     }],
     row: d => pageRow([raw(d.name) || 'Device', sameUdid(d.udid, S.device.udid) && h('span', {class: 'badge'}, 'This iPhone')],
       d.disabled ? h('span', {class: 'warning'}, 'Disabled') : null,
-      () => entryPopup('phone', raw(d.name) || 'Device', [kv('Kind', KINDS[d.kind] || d.kind), kv('UDID', d.udid), d.disabled && kv('Status', 'Disabled')], [
-        secondary('Rename', () => renamePopup(d.name, name => act('rename_device', {udid: d.udid, name}))),
+      () => entryPopup('phone', raw(d.name) || 'Device', [kv('Kind', KINDS[d.kind] || d.kind), kv('UDID', d.udid), d.disabled && kv('Status', 'Disabled')], () => [
+        secondary('Rename', () => renamePopup(d.name, name => act('rename_device', {udid: d.udid, name})), {disabled: busy()}),
         secondary('Copy the UDID', () => copyText(d.udid)),
         !d.disabled && secondary('Remove', () => localPopup({title: 'Remove this device?', ok: 'Remove', danger: true,
           message: 'Profiles made for “' + d.name + '” stop counting for it. Apple may keep it in the list as disabled, and on a ' +
-          'paid team it still takes its place this membership year.', onok: () => act('delete_device', {udid: d.udid})}), {danger: true})]),
+          'paid team it still takes its place this membership year.', onok: () => act('delete_device', {udid: d.udid})}), {danger: true, disabled: busy()})]),
       {key: d.udid, note: d.udid, strong: true}),
   },
 };
@@ -5255,7 +6074,8 @@ function portalList(part) {
  *  are only in its profile, so they're read there, on a tap, before others are set in their place. */
 function appIdBody(id) {
   const a = appId(id), groups = portalHas('groups'), idle = !busy();
-  if (!a) return [taskBox('portal'), card(meta(S.app_ids ? 'This App ID isn’t in the list any more.' : 'The App IDs aren’t loaded.')),
+  if (!a) return [taskBox('portal'),
+    card(meta(S.app_ids ? 'This App ID isn’t in the list any more.' : 'The App IDs aren’t loaded.')),
     portalRefresh('app_ids')];
   const now = a.grouped ? S.portal && S.portal.assigned[id] : [];
   const picked = new Set(ui.groups && ui.groups.id === id ? ui.groups.picked : now || []);
@@ -5297,7 +6117,10 @@ function appIdBody(id) {
 
 /** A popup on one entry of a list: what it is, and what can be done with it. */
 function entryPopup(ic, title, rows, actions) {
-  localPopup({build: () => popup({icon: ic, title, body: h('div', {class: 'rows'}, rows), actions: [actions, closing('Close', closeLocal)]})});
+  // Actions as a function are made again at every drawing, so a
+  // button's busy disabling follows the task, not the opening.
+  localPopup({build: () => popup({icon: ic, title, body: h('div', {class: 'rows'}, rows),
+    actions: [typeof actions === 'function' ? actions() : actions, closing('Close', closeLocal)]})});
 }
 function renamePopup(name, send) {
   localPopup({icon: 'sliders', title: 'Rename', ok: 'Rename', input: {type: 'text', value: name, placeholder: 'Name', enterkeyhint: 'go'},
@@ -5311,10 +6134,9 @@ function formPopup(key, {title, message, ok, fields, send}) {
 }
 /** A file siboot gets from Apple, then offered to be saved. */
 async function askFile(action, args) {
+  if (busy()) return;   // the task under way keeps its question; nothing is topped over it
   if (ui.local) closeLocal();
-  toast('Asking Apple for it…');
-  const j = await act(action, args);
-  if (j.ok && j.file) offerFile(j.file);
+  await act(action, args);   // a task: its stage in the refresh button, the file offered as it lands (track)
 }
 
 async function loadLog(refresh) {
@@ -5365,11 +6187,13 @@ async function saveFile(f) {
   if (j.ok) toast(j.message);
 }
 
-function popup({art, icon: ic, tone, title, body, actions, cls, actionsCls}) {
+function popup({art, icon: ic, tone, title, body, actions, cls, actionsCls, onclose}) {
   return h('div', {class: 'popup' + (cls ? ' ' + cls : '')},
     h('div', {class: 'head'}, art && h('img', {src: logo(art), alt: ''}),
-      ic && icon(ic, tone || 'accent'), h('h2', null, title)),
-    body, h('div', {class: 'actions' + (actionsCls ? ' ' + actionsCls : '')}, actions));
+      ic && icon(ic, tone || 'accent'), h('h2', null, title),
+      onclose && h('button', {class: 'x', type: 'button', 'aria-label': 'Close',
+                              onclick: onclose}, icon('close'))),
+    body, actions && h('div', {class: 'actions' + (actionsCls ? ' ' + actionsCls : '')}, actions));
 }
 
 const steps = list => list && list.length ? h('ol', {class: 'guide'}, list.map(s => h('li', null, h('span', null, s)))) : null;
@@ -5382,6 +6206,7 @@ const notes = list => list && list.length ? h('ul', {class: 'notes'}, list.map(s
  */
 function drawOverlay() {
   const el = document.getElementById('overlay');
+  el.onclick = e => { if (e.target === el && ui.local && ui.local.outsideClose) closeLocal(); };
   let sig, shape, build;
   if (quit) {
     sig = shape = 'quit';
@@ -5403,6 +6228,16 @@ function drawOverlay() {
     sig = JSON.stringify([S.question, ui.backupFor]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
+  } else if (S.error_popup) {
+    // A sign-in's error, and every account and portal error (Ann),
+    // certificates, entitlements and app refreshes likewise:
+    // progress is said in its button, so this popup is the error
+    // alone, one button. It has its own slot: a new task or leaving
+    // the page never overwrites it, and reading it clears nothing else.
+    shape = 'task-error'; sig = JSON.stringify([S.error_popup.title, S.error_popup.error]);
+    build = () => popup({icon: 'warn', tone: 'negative', title: S.error_popup.title || 'Sign-in failed',
+      body: h('p', {class: 'msg'}, S.error_popup.error),
+      actions: closing('I understand', () => { S.error_popup = null; render(); act('dismiss', {what: 'error'}); })});
   } else if (S.pairing) {
     sig = JSON.stringify([S.pairing, S.run.running, S.run.status, S.task && S.task.status]);
     shape = 'pairing';
@@ -5411,7 +6246,14 @@ function drawOverlay() {
     sig = shape = 'mobile-connecting';
     build = connectingPopup;
   } else if (ui.local) {
-    sig = shape = 'local' + ui.local.id;
+    // A built popup (an entry's) follows busy, so its buttons disable
+    // and enable with the task; a typed-in one never redraws. The shape
+    // is the popup itself, the signature its state: a state change
+    // (busy, the auto-start switch, saving the icon) patches the popup
+    // where it stands -- same element, same scroll -- and only another
+    // popup crosses over it.
+    shape = 'local' + ui.local.id;
+    sig = shape + (ui.local.build ? ':' + busy() + ':' + S.auto_start + ':' + !!ui.iconSaving : '');
     build = () => localBuild(ui.local);
   } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
     sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);
@@ -5622,15 +6464,20 @@ function connectionPopup(q) {
 
 /** Loopback's steps (SideInstaller's LoopbackSetup). `waiting`: what siboot waits for, when it's siboot's question;
  *  `after`: shown once this iPhone wasn't reached with no VPN. */
-function loopbackBody(waiting, after) {
-  const L = S.loopback, direct = S.device.direct;
+function loopbackBody(waiting, after, explain) {
+  const L = S.loopback;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    after ? h('p', {class: 'strong'}, 'Still not connecting? Use the backup connection:')
-          : h('p', {class: 'lead'}, direct ? 'You only need this when siboot V can’t connect to this iPhone by itself.' : WHY_LOOPBACK),
-    h('p', {class: 'msg'}, (direct ? 'It goes through Loopback, a VPN you turn on in the free WireGuard app.'
-                                   : 'Loopback is a VPN you turn on in the free WireGuard app.') +
-                           ' It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'),
+    after && h('p', {class: 'strong'}, 'Still not connecting? Use the backup connection:'),
+    // Ann: two entries, two texts. From a connection card, just
+    // turning Loopback on -- no record, no direct-connection pitch.
+    // From the RemotePairing record row, what that record is first,
+    // then Loopback's steps. Waiting takes the connection text;
+    // the backup variant keeps its lead and the short text.
+    explain && h('p', {class: 'msg'}, 'A RemotePairing record is the credential left from pairing this iPhone with itself or importing a pairing file. With it, turn on Loopback to connect; without a direct-connection record, this is the one siboot V relies on. A pairing file exported with iLoader on a computer holds both records.'),
+    h('p', {class: 'msg'}, explain || after
+      ? 'Loopback is turned on in the free WireGuard app. It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'
+      : 'Turn on Loopback to connect to this iPhone. Loopback is turned on in the free WireGuard app. It stays on this iPhone and carries only siboot V’s connection, not your internet traffic.'),
     steps(['Get WireGuard from the App Store.',
            'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
            APP() + ' › siboot.',
@@ -5639,22 +6486,23 @@ function loopbackBody(waiting, after) {
       secondary('Save ' + L.conf, save, {icon: 'file', small: true})),
     notes(['Loopback works only on Wi-Fi, and only while siboot V is open.',
            'iOS runs one VPN at a time, so turning on Loopback turns off any other.',
-           'Still have LocalDevVPN? Connecting it works too.',
-           !direct && 'Have a computer? With a pairing file made there (iLoader’s, or idevice_pair’s “Lockdown”), siboot V needs no VPN: ' +
-                      'import it in Tools › Pairing.'].filter(Boolean)),
+           'Still have LocalDevVPN? Connecting it works too.']),
     waitLine(waiting),
   ];
 }
 
 /** Loopback's steps from a tap (the Install tab, Settings). Opened while it's off, they close by themselves once it's on. */
-function loopbackLocal() {
+function loopbackLocal(explain) {
+  const record = explain === true;   // the record row's entry; other taps pass their event
   const check = async () => {
     const j = await act('check', {now: true});
     if (j.ok && !j.on) toast(j.message, true);
   };
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    build: () => popup({icon: 'link', title: S.device.direct ? 'Backup connection' : 'Turn on Loopback', body: loopbackBody(null),
-      actions: [primary('Check again', check, {icon: 'refresh'}), closing('Close', closeLocal)]})});
+    build: () => popup({icon: 'link', title: record ? 'Backup connection' : 'Turn on Loopback',
+      body: loopbackBody(null, false, record),
+      actions: [primary('Check again', check, {icon: 'refresh'}),
+                record && importPairingButton({}), closing('Close', closeLocal)].filter(Boolean)})});
 }
 
 function connectingPopup() {

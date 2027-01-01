@@ -43,8 +43,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 
 from . import app as app_mod
-from . import ashell, awake, bridge as bridge_mod, catalog, devicekind, devportal, language, location, maps, notes, owncert, routes
-from . import photos, state, update
+from . import ashell, autostart, awake, bridge as bridge_mod, catalog, devicekind, devportal, language, location, maps, notes, owncert, routes
+from . import notify, photos, state, update
 from .apple import anisette
 from .device import wireguard
 from . import log as log_mod
@@ -166,18 +166,21 @@ def page(accept=""):
     # palette before state lands: a fixed scheme is known here, following
     # the system is settled by the page's first script (web.html) from
     # prefers-color-scheme before its style is read.
-    pages = {"original": {"light": "#eef4ff", "dark": "#050b18"},
-             "mist": {"light": "#f7eef1", "dark": "#2b1c24"}}
     scheme = s["appearance"] if s["appearance"] in ("light", "dark") else "light"
     # Following the system, the declaration names both schemes: a single
     # value pins the page (and prefers-color-scheme with it) to that one.
     declared = scheme if s["appearance"] in ("light", "dark") else "light dark"
-    colour = pages.get(s["theme"], pages["mist"])[scheme]
+    grounds = {name: "#%02x%02x%02x" % state.page_colour(s, name) for name in ("light", "dark")}
+    glows = {name: "%d %d %d" % state.glow_colour(s, name) for name in ("light", "dark")}
+    colour = grounds[scheme]
     return pkgutil.get_data(__package__, "web.html").replace(
         b'<html lang="en">',
-        ('<html lang="%s" data-theme="%s" data-appearance="%s" data-scheme="%s" data-colors="%s,%s">'
+        ('<html lang="%s" data-theme="%s" data-appearance="%s" data-scheme="%s" data-colors="%s,%s"'
+         ' data-page="%s,%s" data-glow="%s;%s">'
          % (lang, s["theme"], s["appearance"], scheme,
-            s["main_color"], s["secondary_color"])).encode(), 1).replace(
+            s["main_color"], s["secondary_color"],
+            grounds["light"], grounds["dark"],
+            glows["light"], glows["dark"])).encode(), 1).replace(
         b'<meta name="color-scheme" content="light">',
         ('<meta name="color-scheme" content="%s">' % declared).encode(), 1).replace(
         b'<meta name="theme-color" content="#f7eef1">',
@@ -294,8 +297,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"siboot": True, "boot": app_mod.boot_id(), "busy": app.busy(), "front": web.front(),
                                "awake": awake.on(),
                                "pid": os.getpid()})
+        icon = re.fullmatch(r"/api/package-icon/(user-[0-9a-f]+)\.png", route)
+        if icon and catalog.is_user(icon[1]):
+            try:
+                with open(catalog.package_icon_path(icon[1]), "rb") as f:
+                    return self._send(200, f.read(), "image/png", "private, max-age=86400")
+            except OSError:
+                return self._send(404)
         if route == "/api/log":
-            text = state.read_text("siboot.log")
+            text = log_mod.read()
             return self._send(200, "".join(l + "\n" for l in text.splitlines()[-400:]), "text/plain; charset=utf-8")
         self._send(404)
 
@@ -638,7 +648,9 @@ def action(app, r, web):
     """What a tap on the page asks for. Long work runs as a task, and the page
     follows it in the state."""
     a = _s(r, "action")
-    if a not in ("answer", "check", "delete_log", "page_error"):
+    # "settings" saves on every change (a colour drag: a line each 300 ms);
+    # logging it buried the log (Ann).
+    if a not in ("answer", "check", "delete_log", "page_error", "settings"):
         log("page: %s" % " ".join(filter(None, (a, _s(r, "do")))))
     ok = {"ok": True}
     # `auto`: the page's own load as a tool's page opens, not a tap. `alone`: a Shortcut's command (main.run_there).
@@ -646,14 +658,34 @@ def action(app, r, web):
                                                          alone=r.get("alone") is True))
     try:
         if a == "choose":
-            app.choose_build(catalog.from_key(_s(r, "build")) or catalog.SIDEINSTALLER,
+            app.choose_build(catalog.from_key(_s(r, "build")) or catalog.visible_packages()[0]["key"],
                              catalog.NIGHTLY if _s(r, "channel") == catalog.NIGHTLY else catalog.STABLE)
+            return ok
+        if a == "package_add":
+            return {"ok": True, "message": app.add_package(
+                _s(r, "name"), "link" if _s(r, "kind") == "link" else "repo", _s(r, "address"))}
+        if a == "package_edit":
+            return {"ok": True, "message": app.edit_package(
+                _s(r, "build"), _s(r, "name"),
+                "link" if _s(r, "kind") == "link" else "repo", _s(r, "address"))}
+        if a == "package_remove":
+            app.remove_package(_s(r, "build"))
+            return ok
+        if a == "package_restore":
+            app.restore_package(_s(r, "build"))
+            return ok
+        if a == "package_order":
+            keys = r.get("builds")
+            app.reorder_packages([k for k in keys if isinstance(k, str)] if isinstance(keys, list) else [])
             return ok
         if a == "version":
             app.choose_version(_index(r, "index"))
             return ok
         if a == "load_versions":
             app.load_versions()
+            return ok
+        if a == "load_latest":
+            app.load_latest()
             return ok
         if a == "install":
             app.start_install()
@@ -664,11 +696,8 @@ def action(app, r, web):
         if a == "cancel_task":
             app.cancel_task()
             return ok
-        if a == "hotspot_cancel":
-            app.decline_hotspot()
-            return ok
         if a == "dismiss":
-            app.dismiss()
+            app.dismiss(_s(r, "what") or None)
             return ok
         if a == "answer":
             value = r.get("value")
@@ -688,7 +717,7 @@ def action(app, r, web):
             return dict(app.customizer.open(app_key(r)), ok=True)
         if a == "customize_get":
             key = app_key(r)
-            return task("customize", "Downloading %s" % catalog.SHORT[key], lambda x: x.customizer.fetch(key))
+            return task("customize", "Downloading %s" % catalog.short_of(key), lambda x: x.customizer.fetch(key))
         if a == "customize_set":
             return dict(app.customizer.set(app_key(r), _dict(r, "choices")), ok=True)
         if a == "customize_icon":
@@ -707,11 +736,6 @@ def action(app, r, web):
             return task("apps", "Deleting", lambda x: x.delete_app(bid))
         if a == "signing_import":
             return dict(app.import_signing(_files(r), _s(r, "password")), ok=True)
-        if a == "signing_order":
-            link = _s(r, "link")
-            if owncert.order_id(link) is None:
-                return {"ok": False, "message": "That isn't a link to an order at sideinstaller.net."}
-            return task("signing", "Getting your certificate", lambda x: x.order_certificate(link))
         if a == "signing_choose":
             owncert.choose(_s(r, "id"))
             app.signing_changed()
@@ -726,7 +750,9 @@ def action(app, r, web):
             serial = _s(r, "serial")
             return task("certs", "Revoking", lambda x: x.revoke(serial))
         if a == "export_cert":
-            return {"ok": True, "file": app.export_certificate(_s(r, "password"))}
+            password = _s(r, "password")
+            return task("certs", "Export certificate",
+                        lambda x: {"file": x.export_certificate(password)})
         if a == "import_cert":
             # A wrong password is answered here, with its popup still open.
             key = app.open_certificate(_s(r, "data"), _s(r, "password"))
@@ -777,15 +803,21 @@ def action(app, r, web):
             sent = [_strings(r, k) if k == "groups" else _s(r, k) for k in fields]
             return task("portal", title, lambda x: x.developer.change(a, *sent))
         if a == "app_profile":
-            return {"ok": True, "file": app.developer.app_profile(_s(r, "id"))}
+            ident = _s(r, "id")
+            return task("portal", "Save its profile",
+                        lambda x: {"file": x.developer.app_profile(ident)})
         if a == "profile":
-            return {"ok": True, "file": app.developer.profile(_s(r, "id"))}
+            ident = _s(r, "id")
+            return task("portal", "Save the file",
+                        lambda x: {"file": x.developer.profile(ident)})
         if a == "settings":
             # Tools › JIT's script per app, Settings' switch, colors and Device IP (state.settings).
             patch = _dict(r, "settings")
             if isinstance(patch.get("device_ip"), str):
                 app.set_device_ip(patch.pop("device_ip"))
             state.save_settings(patch)
+            if {"notify_leads", "language", "signing_certificate"} & patch.keys():
+                app.notify_reschedule()
             if {"theme", "appearance"} & patch.keys():
                 web.bridge.restyle()
             return ok
@@ -845,10 +877,10 @@ def action(app, r, web):
             key, url = _s(r, "key"), _s(r, "url")
             return task("install", "Downloading from the source", lambda x: x.source_download(key, url))
         if a == "account_add":
-            return task("settings", "Signing in", lambda x: x.add_account())
+            return task("account", "Signing in", lambda x: x.add_account())
         if a == "account_use":
             if app.use_account(_s(r, "email")):
-                return task("settings", "Reading your developer teams", lambda x: x.read_team())
+                return task("account", "Reading your developer teams", lambda x: x.read_team())
             return ok
         if a == "sign_out":
             app.sign_out(_s(r, "email"))
@@ -856,7 +888,7 @@ def action(app, r, web):
         if a == "change_team":
             # From the portal its lists are read again for the team picked.
             portal = r.get("portal") is True
-            return task("portal" if portal else "settings", "Reading your developer teams",
+            return task("portal" if portal else "account", "Reading your developer teams",
                         lambda x: x.change_team(portal))
         if a == "forget_pairing":
             app.forget_pairing()
@@ -866,6 +898,9 @@ def action(app, r, web):
             return ok
         if a == "anisette_client":
             return {"ok": True, "message": app.set_anisette_client(_dict(r, "fields"))}
+        if a == "anisette_probe":
+            app.probe_anisette(r.get("force") is True)
+            return ok
         if a == "anisette_server_info":
             return dict(app.anisette_server_info(), ok=True)
         if a == "anisette_import":
@@ -880,21 +915,7 @@ def action(app, r, web):
             log_mod.clear()
             return ok
         if a == "save_icon":
-            # The Home Screen shortcut's icon, into Photos to be picked in
-            # Shortcuts' Add to Home Screen. The copy in Files is written
-            # first either way: it is what Photos reads, and the fallback
-            # where Photos can't be used (photos.py).
-            path = os.path.join(state.exports(), "siboot V 图标.png")
-            with open(path, "wb") as f:
-                f.write(icon_png(_s(r, "data")))
-            saved = photos.save(path)
-            if saved == "saved":
-                return {"ok": True, "message": "Icon saved to Photos."}
-            where = (devicekind.mine(), ashell.app_name())
-            if saved == "denied":
-                return {"ok": True, "message": "Photos access is off, so the icon was saved in "
-                                               "Files: %s \u203a %s \u203a siboot" % where}
-            return {"ok": True, "message": "Icon saved in Files: %s \u203a %s \u203a siboot" % where}
+            return {"ok": True, "message": save_icon(_s(r, "data"))}
         if a == "delete_download":
             catalog.delete_kept(_s(r, "file"))
             return ok
@@ -916,6 +937,26 @@ def action(app, r, web):
             return ok
         if a == "update":
             return task("about", "Checking for updates", lambda x: x.update_siboot())
+        if a == "notify_set":           # Settings › Refresh reminders' switch
+            ok, message = app.notify_set(r.get("on") is True)
+            return {"ok": ok, "message": message}
+        if a == "auto_start":        # Desktop start's switch: the .profile line itself
+            on = r.get("on") is True
+            try:
+                saved = autostart.set_enabled(on)
+            except autostart.Unreadable:
+                return {"ok": False, "auto_start": autostart.status(),
+                        "message": "Couldn't read ~/Documents/.profile, so it was left as it is. "
+                                   "Check the file, then try again."}
+            if saved:
+                return {"ok": True, "auto_start": autostart.status()}
+            return {"ok": False, "auto_start": autostart.status(),
+                    "message": "Couldn't save that. Try again."}
+        if a == "notify_test":
+            ok, message = notify.test()
+            return {"ok": ok, "message": message}
+        if a == "notify_settings":      # the system page for this app's notifications
+            return {"ok": app.open_app("app-settings:")}
         if a == "hotspot_on":
             return {"ok": app.turn_on_hotspot()}
         if a == "open_url":
@@ -963,6 +1004,40 @@ def icon_png(data):
             or (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) != (216, 216)):
         raise app_mod.Failure("The file wasn't received whole.")
     return png
+
+
+def save_icon(data):
+    """The Home Screen shortcut's icon, into Photos to be picked in
+    Shortcuts' Add to Home Screen. Photos reads it from a hidden temp
+    file, deleted once saved, so no copy is left in Files; a copy an
+    older version left there goes too. Only where Photos can't be used
+    (photos.py) is the icon kept in Files, and the message says so."""
+    png = icon_png(data)
+    os.makedirs(state.home(), exist_ok=True)
+    temp = state.path("icon.png")
+    with open(temp, "wb") as f:
+        f.write(png)
+    try:
+        saved = photos.save(temp)
+    finally:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+    if saved == "saved":
+        old = os.path.join(os.path.dirname(state.home()), "siboot", "siboot V 图标.png")
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+        return "Icon saved to Photos."
+    with open(os.path.join(state.exports(), "siboot V 图标.png"), "wb") as f:
+        f.write(png)
+    where = (devicekind.mine(), ashell.app_name())
+    if saved == "denied":
+        return ("Photos access is off, so the icon was saved in "
+                "Files: %s \u203a %s \u203a siboot" % where)
+    return "Icon saved in Files: %s \u203a %s \u203a siboot" % where
 
 
 def save_file(name, data):

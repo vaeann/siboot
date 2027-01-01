@@ -38,7 +38,8 @@ import sys
 import threading
 import time
 
-from . import VERSION, ashell, held, language, state
+from . import BETA_PUSH, BRANCH, VERSION, ashell, autostart, held, language, state
+from . import log as log_mod
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
@@ -116,10 +117,14 @@ def say(text="", as_is=False):
         pass
 
 
+def words(text):
+    """`text` in the terminal's language, for a line say() can't look up
+    whole because part of it is styled already."""
+    return language.translate(text, spoken) if spoken else text
+
+
 def style(code, text):
-    if spoken:
-        text = language.translate(text, spoken)
-    return "\x1b[%sm%s\x1b[0m" % (code, text)
+    return "\x1b[%sm%s\x1b[0m" % (code, words(text))
 
 
 def usage():
@@ -432,6 +437,19 @@ def main(argv, restarted=False, kept=None):
         folder = os.path.dirname(state.home())
     asked = leave_group_folder()
     argv = [] if restarted else argv
+    if argv == ["--opening"]:
+        # .profile's line (autostart.py): start only in the first window
+        # of an a-Shell run, never in one a Shortcut or link opened, and
+        # never over a siboot that's already running.
+        context = ashell.context()
+        if asked or context == ashell.EXTENSION or context.startswith(ashell.LONG_COMMAND):
+            return 0
+        if not autostart.claim():
+            return 0
+        running = Running.load()
+        if running and running.answers():
+            return 0
+        argv = []
     if argv and (argv[0] in ("refresh", "openjit") or argv[0] in commands.KNOWN):
         shortcut = Shortcut(asked, ashell.context())
         try:
@@ -462,7 +480,7 @@ def run(argv, restarted, folder):
         say(usage(), as_is=True)
         return 0 if command in ("-h", "--help", "help") else 2
     if command == "log":
-        text = state.read_text("siboot.log").rstrip()
+        text = log_mod.read().rstrip()
         say(text or language.translate("siboot V hasn't run yet.", state.spoken_language()))
         return 0
     running = Running.load()
@@ -879,7 +897,7 @@ def serve(saved, restarted, kept, page="", steps=None):
     from . import bridge as bridge_mod
     from . import sidebyside, web
     if not restarted:
-        say(style(BOLD, "siboot V %s" % VERSION))
+        say(style(BOLD, "siboot V %s" % VERSION) + (style(DIM, " · ") + style(DIM, "Beta build") + (style(DIM, " %d" % BETA_PUSH) if BETA_PUSH else "") if BRANCH != "main" else ""))
         credit = "By FrizzleM · siboot V maintained by vaeann"
         if spoken:
             credit = language.translate(credit, spoken)
@@ -914,6 +932,7 @@ def serve(saved, restarted, kept, page="", steps=None):
         open_page(bridge, running, restarted, moved=saved is None or port != saved.port, page=page)
         app.refresh_catalog()
         app.look_for_update()
+        app.fetch_package_icons()
         if steps is not None:
             threading.Thread(target=begin, args=(steps, running), daemon=True, name="command").start()
         event = serving(running, events, kept)
@@ -930,11 +949,11 @@ def serve(saved, restarted, kept, page="", steps=None):
     loopback(False)
     held.stop()
     if event == "updated":
-        say(style(GREEN, "✓") + " siboot V updated; starting it.")
+        say(style(GREEN, "✓") + " " + words("siboot V updated; starting it."))
         return UPDATED
     if event == "restart":
         log("restarting")
-        say(style(GREEN, "✓") + " siboot V restarting.")
+        say(style(GREEN, "✓") + " " + words("siboot V restarting."))
         return RESTART
     log("quit")
     say("siboot V closed. Type sibootv to open it again.")
@@ -1000,7 +1019,7 @@ def serving(running, events, kept):
             if word in ("q", "quit", "exit"):
                 return "quit"
             if word in ("log", "siboot log"):
-                say(state.read_text("siboot.log").rstrip(), as_is=True)
+                say(log_mod.read().rstrip(), as_is=True)
             else:
                 threading.Thread(target=done_here, args=(running, word), daemon=True, name="typed").start()
     except KeyboardInterrupt:

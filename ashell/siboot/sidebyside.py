@@ -36,6 +36,14 @@ from .sign import bundle, p12
 
 TITLE = "Side by Side"
 APPS = (catalog.SIDEINSTALLER, catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.ALTSTORE, catalog.CUSTOM)
+
+
+def apps():
+    """What can go on their iPhone: the built-in ones Side by Side sets
+    up, packages of the user's, and an IPA of theirs -- the visible
+    install list, without LiveContainer alone or Madeira."""
+    return [b["key"] for b in catalog.visible_packages()
+            if b["key"] in APPS or not b["builtin"]]
 STEPS = ("pair", "signin", "download", "sign", "install", "finish")
 FOLDER = "side-by-side"
 # The name apps show a handed-over pairing file under, as SideInstaller's does.
@@ -88,7 +96,7 @@ def sweep():
 
 
 def titles(build):
-    name = catalog.NAMES[build]
+    name = catalog.name_of(build)
     return {"pair": "Pair with their iPhone", "signin": "Sign in to Apple ID",
             "download": "Use your imported IPA" if build == catalog.CUSTOM else "Download %s" % name,
             "sign": "Sign the app", "install": "Install on their iPhone", "finish": "Finish setup"}
@@ -124,7 +132,7 @@ class SideBySide:
     def __init__(self, app):
         self.app = app
         saved = state.settings()["side_app"]
-        self.build = saved if saved in APPS and saved != catalog.CUSTOM else catalog.SIDEINSTALLER
+        self.build = saved if saved in apps() and saved != catalog.CUSTOM else apps()[0]
         self.channel = catalog.STABLE
         self.by_ip, self.ip = True, ""
         self.own_account = False        # signed with the Apple ID in use here, not theirs
@@ -137,7 +145,7 @@ class SideBySide:
 
     @staticmethod
     def _fresh(build="", name="", known=None):
-        steps = [k for k in STEPS if known or k != "finish"] if build else []
+        steps = [k for k in STEPS if known or catalog.is_user(build) or k != "finish"] if build else []
         return {"app": build, "name": name, "steps": [{"key": k, "title": titles(build)[k], "state": app_mod.PENDING}
                                                       for k in steps],
                 "their": "", "asks": "", "code": None, "left": None, "unseen": False, "error": "", "advice": [],
@@ -145,7 +153,8 @@ class SideBySide:
 
     def shown(self):
         """What the page shows of it, with the app's lock."""
-        return {"app": self.build, "apps": list(APPS), "channel": self.channel, "by_ip": self.by_ip, "ip": self.ip,
+        return {"app": self.build if self.build in apps() else apps()[0], "apps": apps(),
+                "channel": self.channel, "by_ip": self.by_ip, "ip": self.ip,
                 "own_account": self.own_account,
                 "run": dict(self.run, steps=[dict(s) for s in self.run["steps"]]),
                 "paired": self.record is not None, "signed_in": self.apple[1].email if self.apple is not None else ""}
@@ -153,7 +162,7 @@ class SideBySide:
     def choose(self, r):
         """What was picked on the page: the keys it sends."""
         with self.app.lock:
-            if r.get("app") in APPS:
+            if r.get("app") in apps():
                 self.build = r["app"]
                 if self.build != catalog.CUSTOM:        # that IPA may be gone by the next start
                     state.save_settings({"side_app": self.build})
@@ -195,7 +204,8 @@ class SideBySide:
         checked before it is."""
         self.choose(r)
         with self.app.lock:
-            build, channel, custom = self.build, self.channel, self.app.i["custom"]
+            build, custom = self.build if self.build in apps() else apps()[0], self.app.i["custom"]
+            channel = self.channel if self.channel in catalog.channels(build) else catalog.channels(build)[0]
             typed = state.ipv4(self.ip) if self.by_ip else ""
             if build == catalog.CUSTOM and (custom is None or not os.path.isfile(custom["path"])):
                 raise SideError("Choose an IPA first.")
@@ -207,8 +217,9 @@ class SideBySide:
         if links.known and not links.wifi:
             raise SideError(WIFI_OFF)
         account = accounts.in_use() if self.own_account else None
-        name = custom["name"] if build == catalog.CUSTOM else catalog.NAMES[build]
-        known = custom["recognized"] if build == catalog.CUSTOM else build
+        name = custom["name"] if build == catalog.CUSTOM else catalog.name_of(build)
+        known = custom["recognized"] if build == catalog.CUSTOM else \
+            None if catalog.is_user(build) else build
         run = self._fresh(build, name, known)
 
         def job(app):
@@ -262,7 +273,7 @@ class SideBySide:
         app, session, name = self.app, None, run["name"]
         step = lambda key, st: self._step(run, key, st)
         log("side by side: installing %s onto %s" % (
-            "an imported IPA%s" % (", set up as %s" % catalog.NAMES[known] if known else "") if build == catalog.CUSTOM
+            "an imported IPA%s" % (", set up as %s" % catalog.name_of(known) if known else "") if build == catalog.CUSTOM
             else "%s (%s)" % (name, channel), "their iPhone at %s" % (typed or self.address) if typed or self.address
             else "the iPhone that pairs from its Settings"))
         try:
@@ -294,6 +305,11 @@ class SideBySide:
                 ipa, _ = app.get_build(build, {"channel": channel, "version": None}, theirs["ios"],
                                        "connect the VPN that reaches GitHub, then try again.")
                 self._runs_on(theirs["ios"], name, bundle.peek(ipa).minimum_os)
+                if catalog.is_user(build):
+                    peek, names = bundle.peek(ipa), bundle.names(ipa)
+                    known = catalog.recognize(peek.id, any(
+                        "/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
+                        for n in names))
             step("download", app_mod.DONE)
 
             # 4 · Sign the app.
@@ -525,7 +541,7 @@ class SideBySide:
             log("side by side: SideInstaller goes on without the pairing: iOS %s takes no lockdown record through "
                 "Loopback" % ios)
             return ios
-        raise SideError(NOT_FOR_IT % (ios, catalog.NAMES[known]))
+        raise SideError(NOT_FOR_IT % (ios, catalog.name_of(known)))
 
     # ------------------------------------------------------------ 2. the Apple ID
 
