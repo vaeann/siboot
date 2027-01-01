@@ -32,14 +32,15 @@ class Client:
 
 
 class Updates(Case):
-    def look(self, answers, running="aa" * 32, push=0, branch="main"):
+    def look(self, answers, running="aa" * 32, push=0, branch="main", version=VERSION):
         """What `update.newer` says with install.sh as `answers` has it,
-        running a build of `branch` at beta push `push`."""
+        running `version` on `branch` at beta push `push`."""
         client = Client({base + "/ashell/install.sh": a for base, a in answers.items()})
         self.patch(update, "installed", lambda: True)
         self.patch(update, "current", lambda: "siboot.zip")
         self.patch(update, "sha256_of", lambda path: running)
         self.patch(update, "bases", lambda: ["https://one", "https://two"])
+        self.patch(update, "VERSION", version)
         self.patch(update, "BETA_PUSH", push)
         self.patch(update, "BRANCH", branch)
         self.patch(update.catalog, "client", lambda timeout: client)
@@ -96,6 +97,40 @@ class Updates(Case):
         self.patch(update.catalog, "fetch",
                    lambda *a: self.fail("a stale build was downloaded"))
         self.assertIsNone(update.run(lambda said: None))
+
+    def test_a_new_version_restarts_the_beta_count(self):
+        # The build in parentheses is part of the version, and the beta
+        # count restarts at each version: 2.6.0(21) push 2 is newer
+        # than 2.6.0(20) push 34, not a stale mirror's downgrade
+        # (2027-01-01: nobody on push 3-34 was offered push 1 or 2).
+        beta = lambda sha, version, push=None, branch="beta": (
+            "SHA256=%s\nVERSION=\"%s\"\nBRANCH=%s\n" % (sha * 32, version, branch)
+            + ("" if push is None else "BETA_PUSH=%d\n" % push))
+        old = dict(version="2.6.0(20)", push=34, branch="beta")
+        self.assertEqual(self.look({"https://one": beta("bb", "2.6.0(21)", 2)}, **old),
+                         "2.6.0(21)")
+        self.assertEqual(self.look({"https://one": beta("bb", "2.6.0(21)")}, **old),
+                         "2.6.0(21)", "no push carried doesn't block a newer version")
+        self.assertEqual(self.look({"https://one": beta("bb", "2.6.1(1)", 1)},
+                                   version="2.6.0(21)", push=34, branch="beta"),
+                         "2.6.1(1)", "an upstream bump restarts the count too")
+        # Within one version the count still guards against a stale
+        # mirror, and an older version is older however high its push
+        # ran -- and settles nothing, so the next place is still asked.
+        new = dict(version="2.6.0(21)", push=2, branch="beta")
+        self.assertIsNone(self.look({"https://one": beta("bb", "2.6.0(21)", 1)}, **new),
+                          "same version, older push")
+        self.assertIsNone(self.look({"https://one": beta("bb", "2.6.0(20)", 34)}, **new),
+                          "older version, higher push")
+        self.assertEqual(self.look({"https://one": beta("bb", "2.6.0(20)", 34),
+                                    "https://two": beta("cc", "2.6.0(21)", 3)}, **new),
+                         "2.6.0(21)", "the older version doesn't decide")
+        # Leaving the beta: a release at a newer parenthesised version
+        # is offered, one at an older is not, count aside either way.
+        self.assertEqual(self.look({"https://one": beta("bb", "2.6.0(21)", 0, "main")}, **old),
+                         "2.6.0(21)")
+        self.assertIsNone(self.look({"https://one": beta("bb", "2.6.0(20)", 0, "main")}, **new),
+                          "an older release is still older")
 
     def test_the_banner(self):
         self.patch(update, "newer", lambda: "99.0.0")

@@ -225,15 +225,19 @@ class InstallLine(unittest.TestCase):
             for bad in ("<<", "$(", "`"):
                 self.assertNotIn(bad, line)
             self.assertNotRegex(line, r"^\s*(exit|cd)\b")
-        # check.py is written by printf, which mangles UTF-8 in a-Shell:
-        # its lines stay ASCII, Chinese as \u escapes (Ann's iPhone,
-        # 2026-12-30, printed mojibake for 已安装).
+        # check.py is written by printf, which mangles Chinese in a-Shell,
+        # UTF-8 and \u escapes alike (Ann's iPhone printed mojibake for
+        # 已安装, 2026-12-30 and again 2027-01-01): its lines stay ASCII,
+        # carry no escapes, and print nothing. It leaves a status word
+        # and the shell says the Chinese with echo.
         writing = False
         for line in code:
             if "printf '%s" in line:
                 writing = True
             if writing:
                 self.assertTrue(line.isascii(), line)
+                self.assertNotIn("\\u", line)
+                self.assertNotIn("print(", line)
             if 'check.py"' in line:
                 writing = False
 

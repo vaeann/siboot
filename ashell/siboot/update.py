@@ -72,20 +72,34 @@ def published(client, base):
             int(push[1]) if push else None, branch[1] if branch else "")
 
 
+def _version_key(version):
+    """A siboot V version as numbers, the build in parentheses counting:
+    "2.6.0(21)" is newer than "2.6.0(20)", which catalog.version_numbers
+    alone calls the same version. The beta push count restarts at each
+    such version, so it is only compared within one (below)."""
+    numbers = catalog.version_numbers(version or "")
+    build = re.search(r"\((\d+)\)\s*$", (version or "").strip())
+    return numbers + [int(build[1])] if build else numbers
+
+
 def _offered(sha256, version, push, branch):
     """Whether the published build may replace this one: another build
     (a different SHA-256 -- the same push rebuilt is a repair, and is
-    offered), of no older version, and on this branch no older beta
-    push. A mirror still serving an older push, or a copy from before
-    the push was written into install.sh, is never offered over a newer
-    beta: that is the downgrade a stale mirror used to cause. Another
-    branch's build (the release, leaving the beta) is judged by version
-    alone, so going back to it is never blocked by the push count."""
+    offered), of no older version, and at this version on this branch
+    no older beta push. A newer version restarts the push count, so
+    its smaller count is no downgrade: 2.6.0(21) push 2 replaces
+    2.6.0(20) push 34. At the same version, a mirror still serving an
+    older push, or a copy from before the push was written into
+    install.sh, is never offered over a newer beta: that is the
+    downgrade a stale mirror used to cause. Another branch's build
+    (the release, leaving the beta) is judged by version alone, so
+    going back to it is never blocked by the push count."""
     if sha256 == sha256_of(current()):
         return False
-    if catalog.version_numbers(version) < catalog.version_numbers(VERSION):
+    offered, mine = _version_key(version), _version_key(VERSION)
+    if offered < mine:
         return False
-    if branch and branch != BRANCH:
+    if offered > mine or (branch and branch != BRANCH):
         return True
     if BETA_PUSH and (push is None or push < BETA_PUSH):
         return False
@@ -93,16 +107,21 @@ def _offered(sha256, version, push, branch):
 
 
 def _conclusive(version, push, branch):
-    """Whether a copy that isn't offered settles it: this branch, no
-    older version, and a push at least this build's (any push, off the
-    beta). A stale copy -- older push, older version, no push carried
-    on the beta -- settles nothing: the next place may be new, and is
+    """Whether a copy that isn't offered settles it: this branch, and
+    either a newer version (only this very build, by SHA-256, is not
+    offered then) or this version at a push at least this build's
+    (any push, off the beta). A stale copy -- older push at this
+    version, older version however high its push, no push carried on
+    the beta -- settles nothing: the next place may be new, and is
     asked. A conclusive copy is this build or its rebuild, and mirrors
     copy the same branch, so asking the rest would only repeat it."""
     if branch and branch != BRANCH:
         return False
-    if catalog.version_numbers(version) < catalog.version_numbers(VERSION):
+    offered, mine = _version_key(version), _version_key(VERSION)
+    if offered < mine:
         return False
+    if offered > mine:
+        return True
     return not BETA_PUSH or (push is not None and push >= BETA_PUSH)
 
 
