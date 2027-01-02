@@ -881,11 +881,16 @@ class Page(unittest.TestCase):
         self.assertIn("on ? 'On Install' : 'Add to Install'", page)
         self.assertIn("b.kind === 'repo' ? 'Repository' : 'Direct link'", page)
         # Ann: the folded picker row shows no Repository/Direct link
-        # badge; the update mark -- Lucide's circle-arrow-up alone,
-        # no Update text -- sits right behind the name instead of at
-        # the row's right edge.
+        # badge and no update arrow behind the name (option B) -- an
+        # orange dot on the up/down icon's top-right corner says any
+        # app in the list has an update. The list rows keep the
+        # circle-arrow-up mark behind each name.
         self.assertNotIn("sourceBadge(now)", page)
-        self.assertIn("buildName(now)),\n      updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')", page)
+        self.assertNotIn("updateTag(now)", page)
+        self.assertIn("h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(now)))", page)
+        self.assertIn("builds.some(x => x.update)", page)
+        self.assertIn("class: 'update-dot', role: 'img', 'aria-label': 'Update'", page)
+        self.assertIn(".update-dot { position: absolute; top: -3px; right: -3px;", page)
         self.assertIn("class: 'update-mark', role: 'img', 'aria-label': 'Update'", page)
         self.assertIn("icon('circleUp')", page)
         self.assertNotIn("icon('up'), 'Update'", page)
@@ -899,8 +904,12 @@ class Page(unittest.TestCase):
         # Repository/Direct link share one column, and the tick
         # keeps its slot on unchosen rows too, so nothing shifts.
         # The Edit row's icon centres in the app-icon column.
-        self.assertIn("grid-template-columns: 2px 28px minmax(0, 1fr) auto 24px 2px", page)
-        self.assertIn("grid-template-columns: subgrid", page)
+        # One geometry written on both the folded row and the list
+        # rows -- subgrid left the list shifted on the phone.
+        self.assertIn(".field.picker, .menu button { display: grid; "
+                      "grid-template-columns: 28px minmax(0, 1fr) auto 24px;", page)
+        self.assertIn("column-gap: 12px; padding: 10px 14px; }", page)
+        self.assertNotIn("grid-template-columns: subgrid", page)
         self.assertIn("h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(x)), updateTag(x))", page)
         self.assertIn("h('span', {class: 'source-slot'}, sourceBadge(x))", page)
         self.assertIn("h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick'))", page)

@@ -293,11 +293,26 @@ a { color: var(--accent); text-decoration: none; }
 
 .field { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 16px;
          border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: left; }
-.field.picker { padding-left: 10px; }
-/* Ann: the folded picker row carries no Repository/Direct link badge;
-   the Update badge sits right behind the name, so the name shrinks
-   (ellipsis) instead of growing and pushing the badge to the edge. */
-.field.picker .pickname { flex: 0 1 auto; min-width: 0; }
+/* Ann: the folded picker row and the open list share one geometry --
+   same side padding, same columns (app icon, name, source, right
+   icon) -- written out on both rows rather than shared through
+   subgrid, which the phone did not lay out as written and left the
+   list's icons and names shifted against the folded row. The folded
+   row carries no Repository/Direct link badge, but keeps its empty
+   column, so its name and up/down icon land exactly where the
+   list's names and tick land. */
+.field.picker, .menu button { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px;
+                              align-items: center; column-gap: 12px; padding: 10px 14px; }
+.pickname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pickname .ellipsis { flex: 0 1 auto; min-width: 0; }
+.source-slot { display: flex; justify-content: center; }
+.tick-slot { display: grid; place-items: center; color: var(--accent); }
+/* Ann (option B): the folded row carries no update arrow behind the
+   name -- an orange dot on the up/down icon's top-right corner says
+   some app in the list has an update; open it to see which. */
+.fold-mark { position: relative; display: inline-flex; }
+.update-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px;
+              border-radius: 50%; background: var(--warning); border: 2px solid var(--control); }
 .field.packcard { padding: 12px 16px; }
 .appicon.pack { width: 44px; height: 44px; border-radius: 11px; }
 .packname { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -331,30 +346,16 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pickrow > .field { flex: 1 1 0; min-width: 0; padding: 10px 12px; gap: 8px; justify-content: center; }
 .pickrow .grow { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Ann: the picker rows share one set of columns -- app icon, name
-   with the Update badge right behind it, Repository/Direct link,
-   and a tick slot kept on every row -- so the source badges line
-   up and choosing a row never shoves them sideways. The Edit row's
-   icon sits in the app-icon column, centred like the icons above. */
-.menu { display: grid; grid-template-columns: 2px 28px minmax(0, 1fr) auto 24px 2px;
-        border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
+/* The open list: each row repeats the folded row's columns (above),
+   the tick slot kept on every row so choosing one never shoves the
+   source badge sideways. The Edit row's icon sits in the app-icon
+   column, centred like the icons above. */
+.menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
         box-shadow: 0 14px 36px rgb(var(--shadow) / .18); transform-origin: top center; }
-.menu button { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
-               align-items: center; column-gap: 12px; width: 100%; padding: 10px 0; background: none;
-               border: 0; border-bottom: 1px solid var(--hairline); text-align: left; font-size: 17px;
-               transition: background-color .2s; }
-/* The 2px end columns plus the 12px gaps make the rows' 14px side
-   padding, inside the shared columns rather than around them. */
-.menu button > :nth-child(1) { grid-column: 2; }
-.menu button > :nth-child(2) { grid-column: 3; }
-.menu button > :nth-child(3) { grid-column: 4; }
-.menu button > :nth-child(4) { grid-column: 5; }
+.menu button { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--hairline);
+               text-align: left; font-size: 17px; transition: background-color .2s; }
 .menu button:active { background: var(--control); }
 .menu button:last-child { border-bottom: 0; }
-.menu .pickname { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.menu .pickname .ellipsis { flex: 0 1 auto; min-width: 0; }
-.menu .source-slot { display: flex; justify-content: center; }
-.menu .tick-slot { display: grid; place-items: center; color: var(--accent); }
 .menu button.edit-row { color: var(--accent); font-weight: 600; }
 .menu button.edit-row > .icon { justify-self: center; }
 .menu button .badge { margin-left: 0; }
@@ -2968,10 +2969,12 @@ const buildName = b => b.builtin
 const sourceBadge = b => b.key !== 'custom' && (b.kind === 'repo' || b.kind === 'link') &&
   h('span', {class: 'badge'}, b.kind === 'repo' ? 'Repository' : 'Direct link');
 /* Ann: an update is the circle-and-up-arrow alone, no Update text --
-   the same mark on the picker and source rows and the
-   version-choice head. Not on the package-management rows. With a
-   channel (the version-choice head) only that channel's update
-   shows: a Nightly update alone does not mark 正式版 too. */
+   the same mark on the picker list rows, source rows and the
+   version-choice head. Not on the package-management rows, and not
+   behind the folded picker's name: there the up/down icon wears an
+   orange dot when any app in the list has an update (option B).
+   With a channel (the version-choice head) only that channel's
+   update shows: a Nightly update alone does not mark 正式版 too. */
 const updateBadge = () => h('span', {class: 'update-mark', role: 'img', 'aria-label': 'Update'},
   icon('circleUp'));
 const updateTag = (b, channel) =>
@@ -2979,8 +2982,12 @@ const updateTag = (b, channel) =>
 function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
-      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'pickname ellipsis'}, buildName(now)),
-      updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')),
+      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}),
+      h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(now))),
+      h('span', {class: 'source-slot'}),
+      h('span', {class: 'tick-slot'}, h('span', {class: 'fold-mark'}, icon('updown', 'muted'),
+        builds.some(x => x.update) &&
+          h('span', {class: 'update-dot', role: 'img', 'aria-label': 'Update'})))),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
       h('img', {class: 'appicon', src: buildIcon(x), alt: ''}),
