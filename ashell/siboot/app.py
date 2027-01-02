@@ -784,6 +784,12 @@ class App:
             updates = package_updates(shown, self._package_releases, on_phone)
             builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
                       for b in shown]
+            # Below the management list's divider (Ann): hidden from
+            # the picker, no update mark, dragged back above it to
+            # show again -- no restore button.
+            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]))
+                             for b in catalog.managed_packages(i["madeira_stable"] is True)
+                             if b["hidden"]]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
@@ -827,7 +833,7 @@ class App:
                 "version": VERSION, "channel": BRANCH, "beta_push": BETA_PUSH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
-                "builds": builds,
+                "builds": builds, "hidden_builds": hidden_builds,
                 "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"], "error_popup": i["error_popup"],
@@ -2440,9 +2446,9 @@ class App:
         catalog.remove_package(key)
         self._packages_changed()
 
-    def reorder_packages(self, keys):
+    def reorder_packages(self, keys, hidden=()):
         try:
-            catalog.reorder_packages(keys)
+            catalog.reorder_packages(keys, hidden)
         except catalog.CatalogError as e:
             raise Failure(str(e))
         self._packages_changed()

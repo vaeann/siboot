@@ -672,8 +672,10 @@ def action(app, r, web):
             app.remove_package(_s(r, "build"))
             return ok
         if a == "package_order":
-            keys = r.get("builds")
-            app.reorder_packages([k for k in keys if isinstance(k, str)] if isinstance(keys, list) else [])
+            keys, hidden = r.get("builds"), r.get("hidden")
+            app.reorder_packages(
+                [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else [],
+                [k for k in hidden if isinstance(k, str)] if isinstance(hidden, list) else [])
             return ok
         if a == "version":
             app.choose_version(_index(r, "index"))

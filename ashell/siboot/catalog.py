@@ -100,8 +100,11 @@ NO_BETA = "Couldn't get the SideInstaller beta (%s). Try again in a few minutes.
 
 # ---------------------------------------------------------- install packages
 # The Install tab's list is the user's to arrange (Ann): every package
-# on it can be edited and deleted, built-in ones included -- there is
-# no hiding and no restore list. A built-in edited onto another source
+# on it can be edited and deleted, built-in ones included. In Edit
+# install packages a divider separates the shown packages from the
+# hidden ones below it (Ann): dragging a row across it hides or shows
+# it again -- there is no restore button. Hidden packages stay out of
+# the Install picker. A built-in edited onto another source
 # is a package of the user's from then on, under its old key; editing
 # it back onto its own source makes it the built-in again. Packages of
 # their own are added from a GitHub repository (its stable release,
@@ -168,10 +171,10 @@ def _clean_edited(key, item):
 
 
 def _saved_packages():
-    """The saved list, normalized: {order, removed, edited, custom}. A
-    missing or unreadable file is the built-in list as it always was.
-    A built-in hidden by an older siboot V is removed now (Ann: no
-    hiding any more), so it stays off the list instead of coming back."""
+    """The saved list, normalized: {order, removed, hidden, edited,
+    custom}. A missing or unreadable file is the built-in list as it
+    always was. Order is the shown packages first, then the hidden
+    ones below the divider, Custom .ipa last."""
     path = state.path(PACKAGES_FILE)
     try:
         st = os.stat(path)
@@ -196,16 +199,19 @@ def _saved_packages():
             seen.add(entry["key"])
             custom.append(entry)
     removed = []
-    for field in ("removed", "hidden"):
-        for k in (saved.get(field) if isinstance(saved.get(field), list) else []):
-            if k in ALL and k != CUSTOM and k not in removed:
-                removed.append(k)
+    for k in (saved.get("removed") if isinstance(saved.get("removed"), list) else []):
+        if k in ALL and k != CUSTOM and k not in removed:
+            removed.append(k)
     edited = {}
     for key, item in (saved.get("edited") if isinstance(saved.get("edited"), dict) else {}).items():
         entry = _clean_edited(key, item)
         if entry and key not in removed:
             edited[key] = entry
     known = [k for k in ALL if k not in removed] + [e["key"] for e in custom]
+    hidden = []
+    for k in (saved.get("hidden") if isinstance(saved.get("hidden"), list) else []):
+        if k in known and k != CUSTOM and k not in hidden:
+            hidden.append(k)
     order = []
     for key in (saved.get("order") if isinstance(saved.get("order"), list) else []):
         if key in known and key not in order and key != CUSTOM:
@@ -213,8 +219,12 @@ def _saved_packages():
     for key in known:
         if key != CUSTOM and key not in order:
             order.append(key)
+    # Shown above the divider, hidden below it, each in its own order.
+    order = [k for k in order if k not in hidden] + [k for k in order if k in hidden]
+    hidden = [k for k in order if k in hidden]
     order.append(CUSTOM)
-    out = {"order": order, "removed": removed, "edited": edited, "custom": custom}
+    out = {"order": order, "removed": removed, "hidden": hidden,
+           "edited": edited, "custom": custom}
     with _packages_lock:
         _packages_cache[0], _packages_cache[1] = mark, json.loads(json.dumps(out))
     return out
@@ -226,19 +236,18 @@ def _write_packages(saved):
         _packages_cache[0] = _packages_cache[1] = None
 
 
-def packages(madeira_stable_released=False):
-    """Every install package in the user's order: {key, name, short,
-    channels, builtin, edited, own, kind, repo, url}. `own` is a
-    package that comes from where the user pointed it -- one they
-    added, or a built-in they edited onto another source; a built-in
-    only renamed keeps its own source and `own` stays False."""
+def _packages(madeira_stable_released, managed):
     saved = _saved_packages()
     own = {e["key"]: e for e in saved["custom"]}
     out = []
     for key in saved["order"]:
+        hidden = key in saved["hidden"]
+        if hidden and not managed:
+            continue
         if key in own:
             e = own[key]
-            out.append(dict(e, short=e["name"], builtin=False, edited=False, own=True))
+            out.append(dict(e, short=e["name"], builtin=False, edited=False,
+                            own=True, hidden=hidden))
             continue
         entry = {"key": key, "name": NAMES[key], "short": SHORT[key],
                  "channels": _builtin_channels(key, madeira_stable_released),
@@ -246,7 +255,8 @@ def packages(madeira_stable_released=False):
                  "kind": "repo" if key in REPOS else "link" if key == ALTSTORE else "builtin",
                  "repo": REPOS.get(key, ""), "url": ALTSTORE_SOURCE if key == ALTSTORE else "",
                  "asset": ASSETS.get(key, ""), "nightly_asset": ASSETS.get(key, ""),
-                 "bundle_id": BUNDLE_IDS.get(key, ""), "version": ""}
+                 "bundle_id": BUNDLE_IDS.get(key, ""), "version": "",
+                 "hidden": hidden}
         edited = saved["edited"].get(key)
         if edited:
             entry.update(name=edited["name"], short=edited["name"], edited=True)
@@ -256,8 +266,24 @@ def packages(madeira_stable_released=False):
     return out
 
 
+def packages(madeira_stable_released=False):
+    """The shown install packages in the user's order (the picker):
+    {key, name, short, channels, builtin, edited, own, kind, repo,
+    url, hidden}. `own` is a package that comes from where the user
+    pointed it -- one they added, or a built-in they edited onto
+    another source; a built-in only renamed keeps its own source and
+    `own` stays False. Hidden packages are left out."""
+    return _packages(madeira_stable_released, False)
+
+
+def managed_packages(madeira_stable_released=False):
+    """Every package the management list shows, hidden ones included
+    (below its divider), in order."""
+    return _packages(madeira_stable_released, True)
+
+
 def package(key):
-    return next((p for p in packages() if p["key"] == key), None)
+    return next((p for p in managed_packages() if p["key"] == key), None)
 
 
 def is_user(key):
@@ -357,8 +383,8 @@ def set_package_bundle_id(key, bundle_id):
 
 
 def remove_package(key):
-    """The edit list's minus: the package is deleted, built-in or not
-    (Ann: no hiding). Its kept downloads stay in Downloads. Custom
+    """The edit list's minus: the package is deleted, built-in or not,
+    shown or hidden. Its kept downloads stay in Downloads. Custom
     .ipa stays."""
     saved = _saved_packages()
     if any(e["key"] == key for e in saved["custom"]):
@@ -369,6 +395,7 @@ def remove_package(key):
     else:
         return
     saved["order"] = [k for k in saved["order"] if k != key]
+    saved["hidden"] = [k for k in saved["hidden"] if k != key]
     _write_packages(saved)
     try:
         os.remove(package_icon_path(key))
@@ -376,14 +403,20 @@ def remove_package(key):
         pass
 
 
-def reorder_packages(keys):
-    """The packages in a new order (the edit list's drag); Custom .ipa
-    stays last."""
+def reorder_packages(keys, hidden=()):
+    """The packages in a new order (the edit list's drag), with the
+    ones below the divider hidden (Ann: dragging across it hides or
+    shows a package; no restore button). Hidden ones are the tail of
+    the list; Custom .ipa stays last and is never hidden."""
     saved = _saved_packages()
     shown = [k for k in saved["order"] if k != CUSTOM]
-    if sorted(keys) != sorted(shown) or len(keys) != len(shown):
+    hidden = list(hidden or ())
+    if sorted(keys) != sorted(shown) or len(keys) != len(shown) \
+            or len(set(hidden)) != len(hidden) \
+            or list(keys)[len(keys) - len(hidden):] != hidden:
         raise CatalogError("That list isn't the install packages any more.")
     saved["order"] = list(keys) + [CUSTOM]
+    saved["hidden"] = hidden
     _write_packages(saved)
 
 
@@ -593,22 +626,24 @@ def check_package(name, kind, address):
 
 
 def add_package(name, kind, address, bundle_id=""):
-    """Checks and adds a package of the user's, before Custom .ipa in
-    the list; the entry added."""
+    """Checks and adds a package of the user's, at the end of the shown
+    packages above the divider; the entry added."""
     entry = check_package(name, kind, address)
     if bundle_id and re.fullmatch(r"[\w.-]+", bundle_id):
         entry["bundle_id"] = bundle_id[:160]
     saved = _saved_packages()
-    taken = {p["name"].lower() for p in packages()}
+    taken = {p["name"].lower() for p in managed_packages()}
     if entry["name"].lower() in taken:
         raise CatalogError("There's already a package called %s." % entry["name"])
-    for e in packages():
+    for e in managed_packages():
         if e["own"] and ((entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or
                 (entry["kind"] == "link" and e["url"] == entry["url"])):
             raise CatalogError("You've already added that one as %s." % e["name"])
     entry = dict(entry, key="user-" + uuid.uuid4().hex[:12])
     saved["custom"].append(entry)
-    saved["order"] = [k for k in saved["order"] if k != CUSTOM] + [entry["key"], CUSTOM]
+    saved["order"] = ([k for k in saved["order"]
+                       if k != CUSTOM and k not in saved["hidden"]]
+                      + [entry["key"]] + saved["hidden"] + [CUSTOM])
     _write_packages(saved)
     return package(entry["key"])
 
@@ -636,15 +671,25 @@ def add_from_source(name, bundle_id, urls):
     """A source app onto the Install list as its GitHub repository
     (Ann): added at once, stable and nightly found there as any
     repository package. (entry, added) -- an app already there, by
-    bundle ID or repository, is returned as it stands; a built-in the
-    user deleted comes back, since adding it is asking for it again.
-    None when no version link names a repository."""
+    bundle ID or repository, is returned as it stands; one hidden
+    below the divider, or a built-in the user deleted, comes back
+    shown, since adding it is asking for it again. None when no
+    version link names a repository."""
     repo = next((r for r in (repo_from_url(u) for u in urls or []) if r), "")
-    for p in packages():
+    for p in managed_packages():
         if bundle_id and p.get("bundle_id") == bundle_id or repo and p.get("repo", "").lower() == repo.lower():
             if p["own"] and bundle_id and not p.get("bundle_id"):
                 set_package_bundle_id(p["key"], bundle_id)
                 p = package(p["key"])
+            if p["hidden"]:
+                saved = _saved_packages()
+                saved["hidden"] = [k for k in saved["hidden"] if k != p["key"]]
+                saved["order"] = ([k for k in saved["order"]
+                                   if k not in (CUSTOM, p["key"])
+                                   and k not in saved["hidden"]]
+                                  + [p["key"]] + saved["hidden"] + [CUSTOM])
+                _write_packages(saved)
+                return package(p["key"]), True
             return p, False
     saved = _saved_packages()
     for key in ALL:
@@ -652,13 +697,15 @@ def add_from_source(name, bundle_id, urls):
                 bundle_id and BUNDLE_IDS.get(key) == bundle_id
                 or repo and REPOS.get(key, "").lower() == repo.lower()):
             saved["removed"] = [k for k in saved["removed"] if k != key]
-            saved["order"] = [k for k in saved["order"] if k != CUSTOM] + [key, CUSTOM]
+            saved["order"] = ([k for k in saved["order"]
+                               if k != CUSTOM and k not in saved["hidden"]]
+                              + [key] + saved["hidden"] + [CUSTOM])
             _write_packages(saved)
             return package(key), True
     if not repo:
         return None
     wanted = (name or repo.split("/")[-1]).strip()[:40]
-    taken = {p["name"].lower() for p in packages()}
+    taken = {p["name"].lower() for p in managed_packages()}
     if wanted.lower() in taken:
         wanted = ("%s (%s)" % (wanted, repo.split("/")[0]))[:40]
     return add_package(wanted, "repo", repo, bundle_id), True
@@ -692,7 +739,7 @@ def edit_package(key, name, kind, address):
     if old is None or key == CUSTOM:
         raise CatalogError("That package is gone.")
     wanted = name.strip()[:40] or (NAMES[key] if old["builtin"] and not old["own"] else old["name"])
-    if wanted.lower() in {p["name"].lower() for p in packages() if p["key"] != key}:
+    if wanted.lower() in {p["name"].lower() for p in managed_packages() if p["key"] != key}:
         raise CatalogError("There's already a package called %s." % wanted)
     saved = _saved_packages()
     kept = _kept_of(key)

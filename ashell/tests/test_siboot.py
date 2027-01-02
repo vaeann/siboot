@@ -900,12 +900,18 @@ class Page(unittest.TestCase):
         packages = page[page.index("function packagesBody()"):page.index("function segment(")]
         self.assertNotIn("updateTag", packages)
         self.assertNotIn("updateBadge", packages)
-        # Ann: built-ins delete and edit like one's own -- no hiding,
-        # no Hidden group, no restore; every row opens its form with
-        # its source filled in, and the minus asks Delete for all.
-        self.assertNotIn("hidden_builds", page)
+        # Ann: built-ins delete and edit like one's own; one list
+        # with a divider, hidden greyed below it, no restore button
+        # -- dragging across the divider shows a package again.
+        # Every row opens its form with its source filled in, and
+        # the minus asks Delete for all.
+        self.assertIn("S.hidden_builds", page)
+        self.assertIn("class: 'pkg-divider'", packages)
+        self.assertIn("h('span', {}, 'Hidden')", packages)
+        self.assertIn("hiddenRows.map(row)", packages)
+        self.assertIn(".row.pkg.pkg-hidden { color: var(--muted); }", page)
         self.assertNotIn("package_restore", page)
-        self.assertNotIn("'Hidden'", packages)
+        self.assertNotIn("'Restore'", packages)
         self.assertNotIn("if (!b.builtin)", packages)
         self.assertIn("const source = b => b.kind === 'repo' ? b.repo : b.url;", packages)
         self.assertIn("onclick: () => localPopup({title: mix('Delete %@?', raw(b.name))", packages)
@@ -2645,7 +2651,8 @@ class Page(unittest.TestCase):
         self.assertNotIn("setPointerCapture(e.pointerId);\n        row.classList.add('dragging');", page)
         self.assertIn("onpointerdown: hold, oncontextmenu: e => e.preventDefault()", page)
         self.assertIn("if (!ui.pkgDragging) fill('body'", page)
-        self.assertIn("if (after.join() !== before.join()) act('package_order', {builds: after});", page)
+        self.assertIn("act('package_order', {builds: after, hidden: afterHidden});", page)
+        self.assertIn("row.classList.toggle('pkg-hidden', hiddenKeys().includes(row.dataset.pkg));", page)
         # Ann's video: the displaced rows jumped in one frame and read
         # as a ghost over the dragged row, and the swap was judged by
         # painted positions, so a glide still running moved the
@@ -2657,7 +2664,7 @@ class Page(unittest.TestCase):
         # transition lagged it behind the finger and slid the swap's
         # jump, so package rows carry no transform transition (the
         # exact rule asserted above).
-        self.assertIn("const heights = new Map(rows().map(x => [x, x.offsetHeight]));", page)
+        self.assertIn("const heights = new Map(items().map(x => [x, x.offsetHeight]));", page)
         self.assertIn("x._pkgGlide = x.animate(", page)
         self.assertIn("if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;", page)
         self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
@@ -2665,16 +2672,30 @@ class Page(unittest.TestCase):
     def test_certificate_rows_are_three_lines(self):
         # Ann: name, serial and expiry each on its own line; sharing
         # one line, the expiry wrapped mid-date beside Export/Revoke.
-        # The serial in full, not shortened, and the buttons centred
-        # against the whole row, not up by the name.
+        # The serial is shortened to the room on its line instead of
+        # wrapping onto another (in full it did), its last six
+        # characters always showing; "In use" follows the expiry
+        # date, not the name, where a long name wrapped around it.
+        # Buttons centred against the whole row, not up by the name.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("h('div', {class: 'meta break'}, raw(c.serial)),\n"
-                      "        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text))),", page)
-        self.assertNotIn("c.serial.slice(-6)", page)
+        self.assertIn("h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),\n"
+                      "        h('div', {class: 'meta cert-serial'},", page)
+        self.assertNotIn("raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')", page)
+        self.assertIn("raw(serial.length > 6 ? serial.slice(0, -6) : serial)", page)
+        self.assertIn("serial.length > 6 && h('span', {class: 'serial-tail'}, raw(serial.slice(-6)))", page)
+        self.assertIn("h('div', {class: 'meta cert-expiry'}, h('span', {class: e.tone}, e.text),\n"
+                      "          c.current && h('span', {class: 'badge'}, 'In use'))),", page)
+        self.assertNotIn("h('div', {class: 'meta break'}, raw(c.serial))", page)
         self.assertIn("class: 'row cert'", page)
-        self.assertIn(".row.cert { align-items: center; }", page)
+        self.assertIn(".row.cert { align-items: center; gap: 8px; }", page)
         self.assertIn(".row.cert .btn.small { align-self: center; }", page)
+        self.assertIn(".row.cert .serial-head { min-width: 0; overflow: hidden; "
+                      "text-overflow: ellipsis; white-space: nowrap; }", page)
+        self.assertIn(".row.cert .serial-tail { flex: none; white-space: nowrap; }", page)
+        self.assertIn(".row.cert .cert-expiry { display: flex; align-items: center; gap: 6px; min-width: 0; }", page)
+        self.assertIn(".row.cert .cert-expiry .badge { flex: none; margin-left: 0; }", page)
+        self.assertNotIn(".row.cert .cert-serial .badge", page)
 
     def test_edit_packages_is_the_native_navigation_layout(self):
         # Ann, option A: Edit/Done top right as in iOS's own lists; at
@@ -2689,7 +2710,7 @@ class Page(unittest.TestCase):
         # One's own row is a div at rest and in Edit alike: as a button
         # at rest the patcher saw it leave and a new row arrive, and
         # the two overlapped on every Edit/Done (Ann's video).
-        self.assertIn("class: 'row pkg tappable', role: 'button'", page)
+        self.assertIn("class: 'row pkg tappable' + (b.hidden ? ' pkg-hidden' : ''), role: 'button'", page)
         self.assertNotIn("h('button', {class: 'row pkg'", page)
         self.assertIn("secondary('Add',", page)
         self.assertNotIn("pkg-edit", page)
@@ -2701,7 +2722,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("Built-in packages can be hidden and restored later.", page)
         self.assertNotIn("source(b) && h('div', {class: 'meta ellipsis'}", page)
         # Custom .ipa has no locked row here (Ann); it stays in the picker.
-        self.assertIn("S.builds.filter(b => b.key !== 'custom').map(row)", page)
+        self.assertIn("const shown = S.builds.filter(b => b.key !== 'custom');", page)
         self.assertNotIn("row pkg locked", page)
         # Ann: editing one's own package, then Edit and deleting it,
         # left its form behind and Save said it wasn't one she added.

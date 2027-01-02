@@ -408,6 +408,20 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .btn.pkg-add .icon { width: 28px; height: 28px; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
                     will-change: transform; cursor: grabbing; }
+/* Ann: one list with a divider -- shown packages above it, hidden
+   ones greyed below it, no restore button; in Edit a row dragged
+   across the divider hides or shows again. The divider is always
+   there while any package is, so there is somewhere to drag to. */
+.pkg-divider { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+               color: var(--accent); font-size: 13px; font-weight: 600;
+               -webkit-user-select: none; user-select: none; }
+.pkg-divider::before, .pkg-divider::after { content: ''; flex: 1;
+               border-top: 1px solid var(--hairline2); }
+.pkg-divider span { flex: none; padding: 2px 10px; border-radius: 999px;
+               background: rgb(var(--tint) / .10); }
+.row.pkg.pkg-hidden { color: var(--muted); }
+.row.pkg.pkg-hidden .appicon { opacity: .55; }
+.row.pkg.pkg-hidden .badge { opacity: .7; }
 .pkg-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* The selection slides between the segments. */
@@ -494,9 +508,22 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
 /* Certificates (Ann): three lines of text, Export/Revoke centred
-   against the whole row, not up by the name line. */
-.row.cert { align-items: center; }
+   against the whole row, not up by the name line. The serial stays
+   on one line, shortened to the room there is: its head gives way
+   with an ellipsis and the last six characters always show, the
+   way it read before (…FC9A97) when there is hardly any room. The
+   "In use" badge follows the expiry date on the third line, not
+   the name, where a long name wrapped around it; the row gap is
+   a little tighter so date and badge fit beside both buttons
+   without the date wrapping mid-date. */
+.row.cert { align-items: center; gap: 8px; }
 .row.cert .btn.small { align-self: center; }
+.row.cert .cert-serial { display: flex; min-width: 0; }
+.row.cert .cert-serial-text { display: flex; min-width: 0; }
+.row.cert .serial-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.cert .serial-tail { flex: none; white-space: nowrap; }
+.row.cert .cert-expiry { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.row.cert .cert-expiry .badge { flex: none; margin-left: 0; }
 .row.choice.on { background: rgb(var(--tint) / .09); }
 /* Settings › Anisette server unfolded: whether each server answers, on its
    own row (Ann) -- a dot and how long it took, red when it didn't. */
@@ -2788,7 +2815,7 @@ function render() {
     fill('header', 'header', () => h('h1', {class: 'page-title pkg-title'}, 'Install packages'));
     // While a row is being dragged the list stays as the finger has it:
     // a patch would put the rows back and strip the lift mid-drag.
-    if (!ui.pkgDragging) fill('body', J([S.builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
+    if (!ui.pkgDragging) fill('body', J([S.builds, S.hidden_builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -3005,8 +3032,11 @@ function appPicker(builds, now, at, open, pick, off, edit) {
 /** Install › Edit install packages, as iOS lists do it (Ann, option
  *  A): at rest just icon and name -- every row opens its form when
  *  tapped, built-in ones included -- and Edit (top right) brings out
- *  the minus (delete, built-in or not: there is no hiding) and the
- *  drag handle. Add one's own from a GitHub repository or an IPA link. */
+ *  the minus (delete, built-in or not) and the drag handle. One list
+ *  with a divider (Ann): shown packages above it, hidden ones greyed
+ *  below it and out of the Install picker, no restore button --
+ *  dragging a row across the divider hides or shows it again. Add
+ *  one's own from a GitHub repository or an IPA link. */
 function packagesBody() {
   const off = busy();
   const source = b => b.kind === 'repo' ? b.repo : b.url;
@@ -3032,21 +3062,29 @@ function packagesBody() {
   const startDrag = (row, pointerId, startY) => {
     const box = row.parentElement;
     const rows = () => [...box.querySelectorAll('[data-pkg]')];
+    /* The divider is a slot of its own in the drag: crossing it is
+       what hides or shows the row (Ann), so its height counts. */
+    const items = () => [...box.children];
     const keys = () => rows().map(x => x.dataset.pkg);
-    const before = keys();
+    const hiddenKeys = () => {
+      const at = items().findIndex(x => x.dataset.divider);
+      return at < 0 ? [] : items().slice(at + 1).map(x => x.dataset.pkg).filter(Boolean);
+    };
+    const before = keys(), beforeHidden = hiddenKeys();
+    const beforeChildren = items();
     /* Slots are worked out from the DOM order and the rows' heights,
      * never from where a row happens to be painted: a neighbour
      * gliding out of the way (below) or a patch glide still running
      * would otherwise move the centres the swap is judged by, and
      * the rows swapped back and forth and flashed (Ann's video). */
-    for (const x of rows()) if (x._flip) { x._flip.cancel(); x._flip = null; }
-    const heights = new Map(rows().map(x => [x, x.offsetHeight]));
+    for (const x of items()) if (x._flip) { x._flip.cancel(); x._flip = null; }
+    const heights = new Map(items().map(x => [x, x.offsetHeight]));
     const height = heights.get(row);
     const boxTop = () => box.getBoundingClientRect().top + box.clientTop;
     const slots = () => {
       let y = boxTop();
       const at = new Map();
-      for (const x of rows()) { at.set(x, y); y += heights.get(x); }
+      for (const x of items()) { at.set(x, y); y += heights.get(x); }
       return [at, y];
     };
     const grab = startY - slots()[0].get(row);
@@ -3063,7 +3101,7 @@ function packagesBody() {
     const glide = visual => {
       if (reduced) return;
       const [at] = slots();
-      for (const x of rows()) {
+      for (const x of items()) {
         if (x === row || !visual.has(x)) continue;
         const d = visual.get(x) - at.get(x);
         if (Math.abs(d) < 1) continue;
@@ -3076,7 +3114,7 @@ function packagesBody() {
     const move = ev => {
       if (ev.pointerId !== pointerId) return;
       ev.preventDefault();
-      const all = rows();
+      const all = items();
       const [at, bottom] = slots();
       const want = Math.max(boxTop(), Math.min(bottom - height, ev.clientY - grab));
       const edge = want >= at.get(row) ? want + height : want;
@@ -3087,6 +3125,9 @@ function packagesBody() {
         box.insertBefore(row, next);
         glide(visual);
       }
+      /* Greyed the moment it crosses below the divider, plain again
+         above it, so the finger sees what letting go would do. */
+      row.classList.toggle('pkg-hidden', hiddenKeys().includes(row.dataset.pkg));
       dy = want - slots()[0].get(row);
       row.style.transform = `translateY(${dy}px)`;
     };
@@ -3097,10 +3138,10 @@ function packagesBody() {
       window.removeEventListener('pointercancel', cancel);
       document.removeEventListener('touchmove', noScroll);
       row.classList.remove('dragging');
-      const visual = new Map(rows().map(x => [x, x.getBoundingClientRect().top]));
+      const visual = new Map(items().map(x => [x, x.getBoundingClientRect().top]));
       if (!save) {
-        const byKey = new Map(rows().map(x => [x.dataset.pkg, x]));
-        for (const k of before) box.appendChild(byKey.get(k));
+        for (const x of beforeChildren) box.appendChild(x);
+        row.classList.toggle('pkg-hidden', beforeHidden.includes(row.dataset.pkg));
         glide(visual);
         dy = visual.get(row) - slots()[0].get(row);
       }
@@ -3112,8 +3153,9 @@ function packagesBody() {
       row.style.transform = '';
       ui.pkgDragging = false;
       if (!save) return;
-      const after = keys();
-      if (after.join() !== before.join()) act('package_order', {builds: after});
+      const after = keys(), afterHidden = hiddenKeys();
+      if (after.join() !== before.join() || afterHidden.join() !== beforeHidden.join())
+        act('package_order', {builds: after, hidden: afterHidden});
     };
     const up = finish(true), cancel = finish(false);
     window.addEventListener('pointermove', move);
@@ -3159,14 +3201,14 @@ function packagesBody() {
              here at all (Ann): updates show on the Install picker. */
           !ui.pkgEditing && sourceBadge(b)))];
     if (ui.pkgEditing)
-      return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
+      return h('div', {class: 'row pkg' + (b.hidden ? ' pkg-hidden' : ''), 'data-k': b.key, 'data-pkg': b.key,
                        onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
         minus(b), kids, drag(b));
     /* A div in both states, never a button at rest: the patcher
        matches rows by tag, so button-to-div read as one row leaving
        and another arriving -- the two overlapped and pushed the rows
        below down and back on every Edit/Done (Ann's video). */
-    return h('div', {class: 'row pkg tappable', role: 'button',
+    return h('div', {class: 'row pkg tappable' + (b.hidden ? ' pkg-hidden' : ''), role: 'button',
                      tabindex: off ? '-1' : '0',
                      'aria-disabled': off ? 'true' : null,
                      'data-k': b.key, 'data-pkg': b.key,
@@ -3179,7 +3221,7 @@ function packagesBody() {
   const add = ui.pkg;
   const save = async () => {
     if (add.saving) return;
-    if (add.editing && !S.builds.some(b => b.key === add.editing)) {
+    if (add.editing && ![...S.builds, ...(S.hidden_builds || [])].some(b => b.key === add.editing)) {
       ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
       render(); return toast('That package is gone.', true);
     }
@@ -3196,8 +3238,14 @@ function packagesBody() {
     }
     render();
   };
+  const shown = S.builds.filter(b => b.key !== 'custom');
+  const hiddenRows = S.hidden_builds || [];
   return [
-    card(h('div', {class: 'rows'}, S.builds.filter(b => b.key !== 'custom').map(row)),
+    card(h('div', {class: 'rows'}, shown.map(row),
+           (shown.length || hiddenRows.length) &&
+             h('div', {class: 'pkg-divider', 'data-k': 'pkg-divider', 'data-divider': '1'},
+               h('span', {}, 'Hidden')),
+           hiddenRows.map(row)),
       !add.open && secondary('Add', () => {
                                ui.pkgEditing = false;
                                ui.pkg = {open: true, editing: null, kind: 'repo', name: '',
@@ -4030,13 +4078,22 @@ function certsBody() {
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
   const row = c => {
     const e = expiry(c.expires, 'date');
+    // Three lines (Ann): the name, the serial, the expiry -- sharing
+    // one line, the expiry wrapped mid-date beside Export/Revoke.
+    // The serial is shortened to fit its line instead of wrapping
+    // onto another: the head truncates with an ellipsis (.serial-head)
+    // and the last six characters always show. "In use" follows the
+    // expiry date, not the name, so a long name gets the whole line
+    // and does not wrap around the badge.
+    const serial = c.serial || '';
     return h('div', {class: 'row cert', 'data-k': c.serial},
-      // Three lines (Ann): the name, the whole serial (no shortening),
-      // the expiry -- sharing one line, the expiry wrapped mid-date
-      // beside Export/Revoke.
-      h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')),
-        h('div', {class: 'meta break'}, raw(c.serial)),
-        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text))),
+      h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),
+        h('div', {class: 'meta cert-serial'},
+          h('span', {class: 'cert-serial-text'},
+            h('span', {class: 'serial-head'}, raw(serial.length > 6 ? serial.slice(0, -6) : serial)),
+            serial.length > 6 && h('span', {class: 'serial-tail'}, raw(serial.slice(-6))))),
+        h('div', {class: 'meta cert-expiry'}, h('span', {class: e.tone}, e.text),
+          c.current && h('span', {class: 'badge'}, 'In use'))),
       c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),
       secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,
         message: 'Apps signed with “' + c.name + '” stop opening until they’re signed again.',

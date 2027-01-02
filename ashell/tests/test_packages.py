@@ -1,5 +1,5 @@
 """The install list the user edits: every package editable and
-deletable, built-in ones included (no hiding), reorder, and packages
+deletable, built-in ones included, hidden below a divider, reorder, and packages
 of their own from a GitHub repository or an IPA link."""
 
 import io
@@ -142,9 +142,8 @@ class Packages(unittest.TestCase):
         self.assertEqual(catalog.channels(catalog.SIDESTORE), [catalog.STABLE, catalog.NIGHTLY])
 
     def test_delete_builtin_and_reorder(self):
-        # Ann: built-ins delete like one's own; there is no hidden
-        # list and no restore. Adding it back from a source is the
-        # way back, as the built-in it was.
+        # Ann: built-ins delete like one's own. Adding it back from
+        # a source is the way back, as the built-in it was.
         catalog.remove_package(catalog.MADEIRA)
         self.assertNotIn(catalog.MADEIRA, self.keys())
         self.assertIsNone(catalog.package(catalog.MADEIRA))
@@ -161,17 +160,51 @@ class Packages(unittest.TestCase):
                          (catalog.MADEIRA, False, False))
         self.assertEqual(self.keys()[-2], catalog.MADEIRA)
 
-    def test_hidden_by_an_older_version_stays_deleted(self):
+    def test_hidden_below_the_divider(self):
+        # Ann: one management list with a divider -- hidden below it,
+        # out of the picker, no restore button; dragging back above
+        # it (a reorder naming the hidden tail) shows it again.
         with open(self.path, "w") as f:
             json.dump({"order": list(catalog.ALL), "hidden": [catalog.MADEIRA],
                        "custom": []}, f)
         catalog._packages_cache = [None, None]
-        self.assertNotIn(catalog.MADEIRA, self.keys(),
-                         "hidden before is deleted now, not back on the list")
-        catalog.remove_package(catalog.ALTSTORE)
+        self.assertNotIn(catalog.MADEIRA, self.keys())
+        managed = catalog.managed_packages()
+        self.assertEqual([b["key"] for b in managed if b["hidden"]],
+                         [catalog.MADEIRA])
+        self.assertEqual(managed[-2]["key"], catalog.MADEIRA,
+                         "hidden ones sit below the divider, Custom last")
+        order = [k for k in self.keys() if k != catalog.CUSTOM]
+        catalog.reorder_packages(order + [catalog.MADEIRA], [catalog.MADEIRA])
+        with self.assertRaises(catalog.CatalogError):
+            catalog.reorder_packages([catalog.MADEIRA] + order, [catalog.MADEIRA])
+        # A hidden package still edits, and a newly added one lands
+        # above the divider, not below it with the hidden ones.
+        renamed = catalog.edit_package(catalog.MADEIRA, "Madeira 我的",
+                                       "repo", "willfaust/Madeira")
+        self.assertTrue(renamed["hidden"])
+        a, b = self.repo([release("v1", ["Foo.ipa"])])
+        with a, b:
+            foo = catalog.add_package("Foo", "repo", "someone/Foo")
+        self.assertFalse(foo["hidden"])
+        managed = [b["key"] for b in catalog.managed_packages()]
+        self.assertLess(managed.index(foo["key"]), managed.index(catalog.MADEIRA))
+        # Adding it from a source shows it again, at the shown end.
+        entry, added = catalog.add_from_source(
+            "Madeira", catalog.BUNDLE_IDS[catalog.MADEIRA],
+            ["https://github.com/willfaust/Madeira/releases/download/v0.2.0/Madeira.ipa"])
+        self.assertTrue(added)
+        self.assertFalse(entry["hidden"])
+        self.assertEqual(self.keys()[-2], catalog.MADEIRA)
+        # Hiding then deleting: gone from both lists, edit dropped.
+        order = [k for k in self.keys() if k != catalog.CUSTOM]
+        catalog.reorder_packages(order, [catalog.MADEIRA])
+        catalog.remove_package(catalog.MADEIRA)
+        self.assertNotIn(catalog.MADEIRA,
+                         [b["key"] for b in catalog.managed_packages()])
         saved = json.load(open(self.path, encoding="utf-8"))
-        self.assertEqual(sorted(saved["removed"]), [catalog.ALTSTORE, catalog.MADEIRA])
-        self.assertNotIn("hidden", saved)
+        self.assertEqual(saved["hidden"], [])
+        self.assertIn(catalog.MADEIRA, saved["removed"])
 
     def test_custom_cannot_be_deleted_and_broken_file_falls_back(self):
         catalog.remove_package(catalog.CUSTOM)
@@ -588,7 +621,7 @@ class Packages(unittest.TestCase):
         self.assertEqual(saved["removed"], [catalog.ALTSTORE])
         self.assertEqual(saved["edited"], {})
         self.assertEqual(saved["custom"], [])
-        self.assertNotIn("hidden", saved)
+        self.assertEqual(saved["hidden"], [])
 
 
 if __name__ == "__main__":
