@@ -382,6 +382,38 @@ class Packages(unittest.TestCase):
         self.assertTrue(info[entry["key"]]["update"])
         self.assertEqual(info[entry["key"]]["update_channels"], [catalog.NIGHTLY])
 
+    def test_newer_release_drops_the_kept_old_package(self):
+        # Ann: once a newer version is out, the kept old package is
+        # deleted, so the Install tab does not still offer it. A
+        # version picked by hand is kept apart and stays.
+        os.makedirs(catalog.downloads_dir(), exist_ok=True)
+        def keep(channel, version, picked=None):
+            path = catalog.kept_path(catalog.SIDEINSTALLER, channel, picked)
+            with open(path, "wb") as f:
+                f.write(b"ipa")
+            catalog.keep_info(path, {"build": catalog.SIDEINSTALLER, "channel": channel,
+                                     "version": version, "key": version, "size": 3})
+            return path
+        old = keep(catalog.STABLE, "2.7.4")
+        picked = keep(catalog.STABLE, "2.7.4", picked="2.7.4")
+        self.assertEqual(catalog.drop_stale_kept(
+            catalog.SIDEINSTALLER, {catalog.STABLE: {"version": "2.7.4", "date": "2027-01-01"}}), [])
+        self.assertTrue(os.path.exists(old))
+        self.assertEqual(catalog.drop_stale_kept(
+            catalog.SIDEINSTALLER, {catalog.STABLE: {"version": "2.7.5", "date": "2027-01-02"}}),
+            [catalog.STABLE])
+        self.assertFalse(os.path.exists(old))
+        self.assertFalse(os.path.exists(old[:-4] + ".json"))
+        self.assertTrue(os.path.exists(picked))
+        # A nightly kept as "nightly" is judged by date.
+        nightly = keep(catalog.NIGHTLY, "nightly")
+        past = time.mktime((2026, 12, 25, 12, 0, 0, 0, 0, -1))
+        os.utime(nightly, (past, past))
+        self.assertEqual(catalog.drop_stale_kept(
+            catalog.SIDEINSTALLER, {catalog.NIGHTLY: {"version": "", "date": "2027-01-02"}}),
+            [catalog.NIGHTLY])
+        self.assertFalse(os.path.exists(nightly))
+
     def test_registry_file_shape(self):
         catalog.remove_package(catalog.ALTSTORE)
         saved = json.load(open(self.path, encoding="utf-8"))

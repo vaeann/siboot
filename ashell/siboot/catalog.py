@@ -784,6 +784,40 @@ def delete_kept(name):
         pass
 
 
+def drop_stale_kept(build, latest):
+    """Deletes the kept package of each channel in `latest`
+    (package_releases' {channel: {version, date}}) once a newer one
+    is out (Ann): the old file left on the Install tab reads as the
+    one that would install. Only the channel's own kept file goes --
+    a version picked by hand is kept apart and stays. A nightly with
+    no version to compare is judged by its date against the day the
+    kept file arrived. Returns the channels dropped."""
+    dropped = []
+    for channel, rel in (latest or {}).items():
+        path = kept_path(build, channel)
+        k = kept(path)
+        if not k or k.get("build") != build or k.get("channel") != channel:
+            continue
+        def numbers(v):
+            return [] if not v or str(v).startswith("nightly") else version_numbers(str(v))
+        offered, have = numbers(rel.get("version")), numbers(k.get("version"))
+        stale = bool(offered and have and newer_version(rel.get("version"), k.get("version")))
+        if not stale and not (offered and have) and rel.get("date"):
+            try:
+                arrived = time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(path)))
+            except OSError:
+                continue
+            stale = arrived < rel["date"]
+        if not stale:
+            continue
+        _remove(path)
+        _remove(_info_path(path))
+        log("catalog: %s %s %s is superseded by %s: kept package deleted"
+            % (name_of(build), channel, k.get("version") or "?", rel.get("version") or rel.get("date")))
+        dropped.append(channel)
+    return dropped
+
+
 def client(timeout):
     return http.Client(timeout=timeout, user_agent="siboot/%s" % VERSION)
 

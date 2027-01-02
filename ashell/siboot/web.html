@@ -291,6 +291,10 @@ a { color: var(--accent); text-decoration: none; }
 .field { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 16px;
          border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: left; }
 .field.picker { padding-left: 10px; }
+/* Ann: the folded picker row carries no Repository/Direct link badge;
+   the Update badge sits right behind the name, so the name shrinks
+   (ellipsis) instead of growing and pushing the badge to the edge. */
+.field.picker .pickname { flex: 0 1 auto; min-width: 0; }
 .field.packcard { padding: 12px 16px; }
 .appicon.pack { width: 44px; height: 44px; border-radius: 11px; }
 .packname { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -990,7 +994,8 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
 .news summary { color: var(--accent); font-size: 14px; font-weight: 500; cursor: pointer; list-style: none; }
 .news summary::-webkit-details-marker { display: none; }
 .news .desc { margin: 6px 0 0; font-size: 14px; }
-.tag { font-size: 12px; font-weight: 500; padding: 3px 8px; border: 1px solid var(--hairline); border-radius: 99px; flex: none; }
+.tag { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 500; padding: 3px 8px; border: 1px solid var(--hairline); border-radius: 99px; flex: none; }
+.tag .icon { width: 12px; height: 12px; stroke-width: 2.2; }
 .tag.warning { color: var(--warning); background: rgb(var(--warning-rgb) / .14); border-color: transparent; }
 .tag.positive { color: var(--positive); background: rgb(var(--positive-rgb) / .14); border-color: transparent; }
 /* Ann: a source app row long-presses to Add to Install, so the hold
@@ -2245,6 +2250,13 @@ let pollTimer = 0;
 let acting = 0;        // actions on their way to siboot
 let actions = 0;       // actions sent so far
 
+/** A render that throws is said in siboot's log (web.py `page_error`),
+ *  and never stops the polling or the start below. */
+function reportPageError(e) {
+  fetch('api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                       body: JSON.stringify({action: 'page_error', message: String(e && e.stack || e)})}).catch(() => {});
+}
+
 async function poll() {
   clearTimeout(pollTimer);
   if (quit) return render();
@@ -2258,7 +2270,10 @@ async function poll() {
     // A siboot started again (after an update): its page may be another, so it's loaded anew.
     if (S && next.boot !== S.boot) { location.reload(); return; }
     // An answer that may predate a tap would undo what the tap showed.
-    if (calm && since === actions) {
+    // The first state is always taken: nothing is shown yet to undo,
+    // and the start's own connection check would otherwise make the
+    // page drop it and wait a round on the connecting spinner.
+    if (!S || (calm && since === actions)) {
       if (ui.unsaved) Object.assign(next.settings, ui.unsaved);
       track(S, next);
       S = next;
@@ -2267,12 +2282,7 @@ async function poll() {
     lost++;
   }
   try { render(); pipFollow(); }
-  catch (e) {
-    // A render that throws must not stop the polling, and siboot's log
-    // should say what threw (web.py `page_error`).
-    fetch('api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                         body: JSON.stringify({action: 'page_error', message: String(e && e.stack || e)})}).catch(() => {});
-  }
+  catch (e) { reportPageError(e); }
   const quick = S && (busy() || S.question || S.pairing || (S.location.playing && ui.route === 'tools/location'));
   pollTimer = setTimeout(poll, pipWanted ? 600 : document.hidden ? 5000 : quick ? 600 : 1500);
 }
@@ -2923,12 +2933,16 @@ const buildName = b => b.builtin
    a GitHub repository is Repository, a fixed IPA address Direct link. */
 const sourceBadge = b => b.key !== 'custom' && (b.kind === 'repo' || b.kind === 'link') &&
   h('span', {class: 'badge'}, b.kind === 'repo' ? 'Repository' : 'Direct link');
-const updateTag = b => b.update && h('span', {class: 'tag warning'}, 'Update');
+/* Ann: the Update badge carries an up arrow, not the round refresh
+   arrow -- the same badge on the picker, the channel rows and
+   source apps. */
+const updateBadge = () => h('span', {class: 'tag warning'}, icon('up'), 'Update');
+const updateTag = b => b.update && updateBadge();
 function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
-      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(now)),
-      sourceBadge(now), updateTag(now), icon('updown', 'muted')),
+      h('img', {class: 'appicon', src: buildIcon(now), alt: ''}), h('span', {class: 'pickname ellipsis'}, buildName(now)),
+      updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
       h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(x)),
@@ -3181,7 +3195,8 @@ function segment(label, options, now, pick, off) {
     options.map(([value, text], i) => h('button', {type: 'button', role: 'radio', disabled: off, 'aria-checked': i === at ? 'true' : 'false',
       onclick: () => { if (i !== at) pick(value); }}, text)));
 }
-const channelPicker = (b, now, pick, off) => b.channels.length > 1 && segment('Channel', b.channels.map(ch => [ch, channelName(ch)]), now, pick, off);
+/* Ann: Stable/Nightly stay in English, side by side, not translated. */
+const channelPicker = (b, now, pick, off) => b.channels.length > 1 && segment('Channel', b.channels.map(ch => [ch, raw(channelName(ch))]), now, pick, off);
 
 function appCard() {
   const running = S.run.running;
@@ -3500,8 +3515,8 @@ function advanced() {
   if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
   const shown = pickedVersion ? pickedVersion.version
     : (b.version || ((b.latest || {})[S.choice.channel] || {}).version || latest);
-  const label = S.choice.channel === 'nightly' ? 'Nightly build' : 'Release';
-  const said = shown ? (shown === 'nightly' ? label : raw(tr(label) + ' ' + shown))
+  const label = channelName(S.choice.channel);
+  const said = shown ? (shown === 'nightly' ? raw(label) : raw(label + ' ' + shown))
     : !pickedVersion && latest === undefined ? 'Loading versions' : '';
   const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
     ui.advanced = !open;
@@ -3529,24 +3544,9 @@ function advanced() {
   else body = [h('div', {class: 'rows'}, row('latest', 'Latest', '', !picked, () => pick(null, null)),
     v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
     v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
-  /* Ann: stable and nightly each on its own row, with its version and
-     date, and Update on whichever is newer than the installed copy.
-     Picking an app lands on the stable row; nightly is one tap. */
-  const channelRow = ch => {
-    const rel = (b.latest || {})[ch] || {};
-    const version = rel.version || (ch === S.choice.channel ? shown : '') || '';
-    const name = ch === 'nightly' ? 'Nightly build' : 'Release';
-    return h('button', {class: 'row choice' + (S.choice.channel === ch && !picked ? ' on' : ''),
-      type: 'button', 'data-k': 'channel-' + ch, disabled: S.run.running,
-      onclick: () => choose(b.key, ch)},
-      h('div', {class: 'grow text'},
-        h('div', {class: 'strong'}, version && version !== 'nightly'
-          ? raw(tr(name) + ' ' + version) : name),
-        rel.date && h('div', {class: 'meta'}, fmtDay(rel.date))),
-      (b.update_channels || []).includes(ch) && h('span', {class: 'tag warning'}, 'Update'),
-      S.choice.channel === ch && !picked && icon('check', 'accent'));
-  };
-  return card(head, h('div', {class: 'rows'}, b.channels.map(channelRow)), body);
+  /* Ann: Stable and Nightly side by side again, in English; the
+     version list below is the picked channel's. */
+  return card(head, channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running), body);
 }
 
 /** Asks for the newest version on the picked channel, once each time the pick changes. */
@@ -4334,7 +4334,7 @@ function sourcesBody() {
       sourceHold(a, () => go('tools/sources/' + encodeURIComponent(a.key)))),
       remoteIcon(a.icon), h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
         h('div', {class: 'meta ellipsis'}, raw(a.subtitle || a.developer || (a.versions[0] ? a.versions[0].source : '')))),
-      update ? h('span', {class: 'tag warning'}, 'Update')
+      update ? updateBadge()
              : S.on_iphone[a.key] !== undefined && h('span', {class: 'tag positive'}, 'Installed'),
       icon('chevron', 'muted'));
   };
@@ -6771,7 +6771,10 @@ lower.observe(document.getElementById('overlay'));
 // -------------------------------------------------------------------- start
 
 readHash();
-render();
+// Polling, the check and the timers below start before the first
+// render, and that render is guarded like the poll's: one that throws
+// (the Tools badge reading the state before it arrived did) must not
+// leave the tab bar over a blank page with nothing polling.
 poll();
 ping();
 act('check', null, true);
@@ -6787,6 +6790,7 @@ setInterval(() => { if (S && !document.hidden && statusPage() && !busy())
   act('check', ui.route === 'settings' ? {backup: true} : null, true); }, 30000);
 // While Loopback's steps are open, it's checked often: they close once it answers.
 setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', {backup: true}, true); }, 3000);
+try { render(); } catch (e) { reportPageError(e); }
 })();
 </script>
 </body>

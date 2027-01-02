@@ -855,19 +855,45 @@ class Page(unittest.TestCase):
         self.assertIn("const updates = S && S.updates ? S.updates.length : 0;", page)
         self.assertIn("badge.textContent = updates;", page)
 
+    def test_start_polls_before_it_renders_and_takes_the_first_state(self):
+        # Ann: the blank page recovered on its own; checking the start
+        # found two more of the same kind. The first render ran bare
+        # before poll(), so a throw there stopped the polling, the
+        # connection check and the timers with it. And the start's own
+        # check made the poll drop the first state as possibly older
+        # than a tap, so the page waited a round on the spinner.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        start = page[page.rindex("readHash();"):]
+        self.assertLess(start.index("poll();"), start.index("try { render(); }"))
+        self.assertLess(start.index("setInterval"), start.index("try { render(); }"))
+        self.assertIn("try { render(); } catch (e) { reportPageError(e); }", start)
+        self.assertIn("if (!S || (calm && since === actions)) {", page)
+
     def test_source_apps_add_to_install_and_packages_say_their_source(self):
         # Ann: a source app adds to Install from its page or by long
         # press, as its repository; install packages say Repository or
-        # Direct link, and stable/nightly are rows with update tags.
+        # Direct link, and Stable/Nightly sit side by side in English.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("sourceHold(a, () => go('tools/sources/'", page)
         self.assertIn("'data-k': 'add-to-install'", page)
         self.assertIn("on ? 'On Install' : 'Add to Install'", page)
         self.assertIn("b.kind === 'repo' ? 'Repository' : 'Direct link'", page)
-        self.assertIn("sourceBadge(now), updateTag(now)", page)
-        self.assertIn("b.channels.map(channelRow)", page)
-        self.assertIn("(b.update_channels || []).includes(ch)", page)
+        # Ann: the folded picker row shows no Repository/Direct link
+        # badge; the Update badge, up arrow and all (not the round
+        # refresh arrow), sits right behind the name instead of at
+        # the row's right edge.
+        self.assertNotIn("sourceBadge(now)", page)
+        self.assertIn("buildName(now)),\n      updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')", page)
+        self.assertIn("icon('up'), 'Update'", page)
+        self.assertNotIn("icon('refresh'), 'Update'", page)
+        # Ann: Stable/Nightly side by side in English again, not
+        # Chinese rows one under the other.
+        self.assertNotIn("channelRow", page)
+        self.assertIn("channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running)", page)
+        self.assertIn("[ch, raw(channelName(ch))]", page)
+        self.assertIn("const label = channelName(S.choice.channel);", page)
         self.assertIn("picked.channels.includes('stable') ? 'stable' : picked.channels[0]", page)
 
     def test_check_device_row_changes_state_in_place(self):

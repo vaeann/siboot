@@ -669,6 +669,11 @@ class App:
                 if catalog.LIVECONTAINER in found and catalog.LIVECONTAINER_ONLY in keys:
                     found[catalog.LIVECONTAINER_ONLY] = found[catalog.LIVECONTAINER]
             finally:
+                # A newer release drops the kept old package (Ann),
+                # never under a running install or task.
+                if found and not self.working():
+                    for key, rel in found.items():
+                        catalog.drop_stale_kept(key, rel)
                 with self.lock:
                     self._package_releases.update(found)
                     self._package_releases_at = time.time()
