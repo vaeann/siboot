@@ -288,6 +288,65 @@ class OpeningCheck(unittest.TestCase):
         self.assertEqual(forgotten, ["a.two"])
         self.assertEqual(replanned, [True])
 
+    def test_opening_check_writes_the_actual_version_back(self):
+        # Ann: siboot recorded combined LiveContainer 459, SideStore
+        # put 460 there; on opening the 460 is written back, so the
+        # Install list stops prompting without My apps being read.
+        # A version changed on the Customize page is what the iPhone
+        # says, not the app's own, and stands.
+        from siboot import install
+        entries = [install.Installed(
+                       bundle_id="com.kdt.livecontainer.TEAM123456",
+                       original_id="com.kdt.livecontainer",
+                       version="3.8.16.459", installed_at=1767225600),
+                   install.Installed(bundle_id="a.two", version="1.0",
+                                     shown_version="9.9", installed_at=5)]
+        saved = install.installed, install.save, app_mod.services.installed_apps
+        install.installed = lambda: list(entries)
+        install.save = lambda kept: entries.__setitem__(slice(None), kept)
+        app_mod.services.installed_apps = lambda s: [
+            {"CFBundleIdentifier": "com.kdt.livecontainer.TEAM123456",
+             "CFBundleShortVersionString": "3.8.16.460"},
+            {"CFBundleIdentifier": "a.two", "CFBundleShortVersionString": "9.9"}]
+        app = self.bare_app()
+        app.device_for_tool = lambda: object()
+        app.mobile = type("M", (), {
+            "begin": lambda self, name, quiet=False: object(),
+            "finish": lambda self, action: None})()
+        app.notify_reschedule = lambda: None
+        try:
+            app.opening_check()
+        finally:
+            install.installed, install.save, app_mod.services.installed_apps = saved
+        self.assertEqual((entries[0].version, entries[0].installed_at),
+                         ("3.8.16.460", 0))
+        self.assertEqual((entries[1].version, entries[1].shown_version,
+                          entries[1].installed_at), ("1.0", "9.9", 5))
+
+    def test_a_version_from_another_team_is_written_back(self):
+        # The same app signed for another team carries that team's
+        # ID; one record alone is named by the original identifier.
+        # Two such records are ambiguous and neither is touched.
+        from siboot import install
+        entries = [install.Installed(bundle_id="com.example.foo.TEAM123456",
+                                     original_id="com.example.foo",
+                                     version="1.0", installed_at=5)]
+        saved = install.installed, install.save
+        install.installed = lambda: list(entries)
+        install.save = lambda kept: entries.__setitem__(slice(None), kept)
+        app = self.bare_app()
+        try:
+            self.assertTrue(app.sync_recorded_versions(
+                [("com.example.foo.OTHERTEAM1", "2.0")]))
+            entries.append(install.Installed(
+                bundle_id="com.example.foo.THIRDTEAM1",
+                original_id="com.example.foo", version="1.0"))
+            self.assertFalse(app.sync_recorded_versions(
+                [("com.example.foo.OTHERTEAM1", "3.0")]))
+        finally:
+            install.installed, install.save = saved
+        self.assertEqual([e.version for e in entries], ["2.0", "1.0"])
+
     def test_an_unreachable_iphone_forgets_nothing(self):
         from siboot import install
         entries = [install.Installed(bundle_id="a.one", name="One")]

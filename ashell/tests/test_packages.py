@@ -405,26 +405,22 @@ class Packages(unittest.TestCase):
             self.assertEqual(catalog.versions(catalog.LIVECONTAINER, catalog.NIGHTLY, "27.0"), [],
                              "unreadable falls back to the plain Latest row")
 
-    def test_combined_livecontainer_update_uses_the_version_on_the_iphone(self):
+    def test_combined_livecontainer_update_uses_the_recorded_version(self):
         # Ann: combined LiveContainer 460 was put there by SideStore
-        # over siboot's older record; both 正式版 (459) and Nightly
-        # (460, no version in its release) showed an update mark.
-        # The version read off the iPhone wins over the record's, and
-        # the prompt stays on the combined row, not the standalone.
+        # over siboot's 459 record; both 正式版 (459) and Nightly
+        # (460) showed an update mark. Reading the iPhone writes its
+        # version back to the record (test_notify), so the prompt
+        # compares that, and stays on the combined row alone.
         builds = [{"key": catalog.LIVECONTAINER, "bundle_id": "com.kdt.livecontainer"},
                   {"key": catalog.LIVECONTAINER_ONLY, "bundle_id": "com.kdt.livecontainer"}]
         releases = {key: {catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01"},
                           catalog.NIGHTLY: {"version": "3.8.16.460", "date": "2027-01-01"}}
                     for key in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)}
-        def entries(on_phone):
+        def entries(recorded, installed_at=0):
             return [app_mod.install.Installed(
                         bundle_id="com.kdt.livecontainer.TEAM123456",
                         original_id="com.kdt.livecontainer", build=catalog.LIVECONTAINER,
-                        version="3.8.16.441", installed_at=1767225600),
-                    app_mod.install.Installed(
-                        bundle_id="com.kdt.livecontainer.TEAM123456",
-                        original_id="com.kdt.livecontainer", version=on_phone,
-                        channel="on-phone")]
+                        version=recorded, installed_at=installed_at)]
         info = app_mod.package_updates(builds, releases, entries("3.8.16.460"))
         self.assertEqual(info[catalog.LIVECONTAINER]["installed_version"], "3.8.16.460")
         self.assertFalse(info[catalog.LIVECONTAINER]["update"])
@@ -432,8 +428,8 @@ class Packages(unittest.TestCase):
         self.assertFalse(info[catalog.LIVECONTAINER_ONLY]["update"])
         self.assertEqual(info[catalog.LIVECONTAINER_ONLY]["installed_version"], "")
         # On 459 only Nightly is an update, never 正式版 as well; and
-        # a nightly with no version read is not judged by the stale
-        # record's day once the iPhone's version differs from it.
+        # a nightly with no version read is not judged by a day the
+        # write-back cleared (the 460 arrived elsewhere, day unknown).
         info = app_mod.package_updates(builds, releases, entries("3.8.16.459"))
         self.assertEqual(info[catalog.LIVECONTAINER]["update_channels"], [catalog.NIGHTLY])
         dateless = {key: {catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01"},

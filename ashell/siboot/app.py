@@ -401,13 +401,13 @@ def package_updates(builds, releases, entries):
     """Install-list update prompts (Ann): each package's newest stable
     and nightly, and whether either is newer than the copy on the
     iPhone -- one prompt, whichever channel the new one is on.
-    `entries` is siboot's install records plus, once the iPhone's apps
-    were read, a recordless entry per app as it stands there: that
-    version wins over a record's, which is stale when the app was
-    updated elsewhere (Ann's combined LiveContainer 460, put there by
-    SideStore over siboot's older record, showed both channels as
-    updates). `releases`: package key -> catalog.package_releases'
-    answer."""
+    `entries` is siboot's install records -- their versions already
+    brought up to date from the iPhone where it was read
+    (`sync_recorded_versions`; Ann's combined LiveContainer 460, put
+    there by SideStore over siboot's 459 record, showed both channels
+    as updates until then) -- plus, once the iPhone's apps were read,
+    a recordless entry per app siboot has no record of. `releases`:
+    package key -> catalog.package_releases' answer."""
     out = {}
     for b in builds:
         latest = releases.get(b["key"]) or {}
@@ -422,17 +422,12 @@ def package_updates(builds, releases, entries):
                          and any(e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
                                  for e in matches)
                          else matches[0] if matches else None)
-        version, installed_at = "", 0
-        if have is not None:
-            # The copy as read off the iPhone (marked in snapshot),
-            # under the same identifier, says the version there now.
-            on_phone = next((e for e in matches if e.channel == "on-phone" and e.version
-                             and e.bundle_id == have.bundle_id), None)
-            version = on_phone.version if on_phone else have.version
-            # The record's day is when siboot put its copy there; a
-            # different version on the iPhone arrived some other day,
-            # unknown, so a dateless nightly is not judged against it.
-            installed_at = have.installed_at if version == have.version else 0
+        # The record's version is the iPhone's, written back when it
+        # was read; its day is cleared then too if the version had
+        # changed elsewhere, so a dateless nightly is only judged
+        # against a day that copy really arrived.
+        version = have.version if have is not None else ""
+        installed_at = have.installed_at if have is not None else 0
         update_channels = []
         if have is not None:
             for channel, rel in latest.items():
@@ -569,6 +564,49 @@ class App:
                 self.i["apps"] = None
         return gone
 
+    def sync_recorded_versions(self, phone, only=None):
+        """Write the versions read off the iPhone back to siboot's
+        install records (`phone`: [(bundle ID, version)]). An app
+        updated elsewhere (Ann's combined LiveContainer 460, put
+        there by SideStore over the 459 siboot recorded) otherwise
+        keeps prompting as an update on every opening until My apps
+        happens to be read. The same identifier matches first; the
+        same app signed for another team matches by its original
+        identifier, where that names one record alone and the
+        recorded copy itself isn't also on the iPhone. A version
+        changed on the Customize page (`shown_version`) is what the
+        iPhone says, not the app's own, and is left alone; any other
+        version there replaces the record's, and the day siboot
+        installed its copy no longer says when this one arrived, so
+        it is cleared rather than judged against a dateless nightly.
+        `only` limits the records touched (those recorded at
+        opening). Returns whether anything changed."""
+        entries = install.installed()
+        on_phone = {bundle_id for bundle_id, _ in phone}
+        changed = False
+        for bundle_id, version in phone:
+            if not bundle_id or not version:
+                continue
+            allowed = [e for e in entries if only is None or e.bundle_id in only]
+            matches = [e for e in allowed if e.bundle_id == bundle_id] or \
+                [e for e in allowed if e.original_id and e.bundle_id not in on_phone
+                 and sources.is_from(bundle_id, e.original_id)]
+            if len(matches) != 1:
+                continue
+            record = matches[0]
+            if version == record.shown_version:
+                continue
+            if record.version != version:
+                record.version, record.installed_at = version, 0
+                changed = True
+            if record.shown_version:
+                record.shown_version = ""
+                changed = True
+        if changed:
+            install.save(entries)
+            log("apps: recorded versions brought up to date from the iPhone")
+        return changed
+
     def opening_check(self):
         """Once on opening (Ann): are the recorded apps still on the
         iPhone? One deleted from the Home Screen is forgotten and the
@@ -587,11 +625,17 @@ class App:
                 action = self.mobile.begin("Checking apps", quiet=True)
                 try:
                     session = self.device_for_tool()
-                    on_device = [_text(a, "CFBundleIdentifier")
-                                 for a in services.installed_apps(session)]
+                    phone = [(_text(a, "CFBundleIdentifier"),
+                              _text(a, "CFBundleShortVersionString"))
+                             for a in services.installed_apps(session)]
                     # Only what was recorded at opening: an app being
                     # installed meanwhile isn't in the list just read.
-                    self.forget_gone(on_device, only=recorded)
+                    self.forget_gone([bundle_id for bundle_id, _ in phone],
+                                     only=recorded)
+                    # And the version actually there, written back:
+                    # updated elsewhere since siboot recorded it, the
+                    # Install list would prompt for it forever.
+                    self.sync_recorded_versions(phone, only=recorded)
                 finally:
                     self.mobile.finish(action)
         except Exception as e:
@@ -731,12 +775,12 @@ class App:
             self._refresh_package_releases(shown)
             # Apps read from the iPhone count too, not only siboot's own
             # install records: an update prompt is about what's on it.
-            # Marked "on-phone" so package_updates takes that version
-            # over a record's stale one (updated elsewhere since).
+            # Records come first and already carry the iPhone's version
+            # (written back when it was read); these recordless entries
+            # are for apps siboot never installed.
             on_phone = entries + [install.Installed(
                 bundle_id=a.get("bundle_id") or "", original_id=a.get("original_id") or "",
-                name=a.get("name") or "", version=a.get("own_version") or "",
-                channel="on-phone")
+                name=a.get("name") or "", version=a.get("own_version") or "")
                 for a in (i["apps"] or []) if a.get("own_version")]
             updates = package_updates(shown + hidden, self._package_releases, on_phone)
             builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
@@ -3286,6 +3330,12 @@ class App:
                 record.expires, changed = a["expires"], True
         if changed:
             install.save(kept)
+        # The version actually there likewise (updated elsewhere):
+        # written back after the expiry save above, which would
+        # otherwise overwrite it with the record as first read.
+        self.sync_recorded_versions(
+            [(_text(a, "CFBundleIdentifier"),
+              _text(a, "CFBundleShortVersionString")) for a in apps])
         self._keep(apps=listed, unused=[p for p in profiles if p not in used])
         self.notify_reschedule()
         return ""
