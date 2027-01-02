@@ -28,9 +28,10 @@ _FILE_RUN = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")
 
 
 def _scrub():
-    """Takes old whole-file lines out of the log on disk, in place.
-    With the lock; the append handle is closed first, as the file is
-    replaced under it."""
+    """Runs the log on disk through redact.py in place, so lines written
+    before a rule existed (a whole file in base64 once, the claimed
+    client's machine and build) don't stay readable in it. With the lock;
+    the append handle is closed first, as the file is replaced under it."""
     global _file, _scrubbed
     _scrubbed = True
     if _file is not None:
@@ -42,7 +43,7 @@ def _scrub():
             text = f.read()
     except OSError:
         return
-    cleaned = _FILE_RUN.sub("‹removed›", text)
+    cleaned = redact(_FILE_RUN.sub("‹removed›", text))
     if cleaned != text:
         try:
             state.write_private(path, cleaned)

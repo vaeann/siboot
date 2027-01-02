@@ -135,7 +135,8 @@ SPD = {"adsid": "1", "GsIdmsToken": "t"}
 class CodeFlow(unittest.TestCase):
     def run_flow(self, apple, answers, by_phone=True, sent=False, flow=None):
         ask = Ask(apple, answers)
-        gsa.second_factor(apple, SPD, by_phone, sent, ask, flow)
+        self.statuses = []
+        gsa.second_factor(apple, SPD, by_phone, sent, ask, flow, self.statuses.append)
         return ask
 
     def test_one_destination_popup_first_then_send_then_type(self):
@@ -148,6 +149,9 @@ class CodeFlow(unittest.TestCase):
         self.assertIn("Texting a code to +86", ask.seen[0][1])
         self.assertIn("Enter the code Apple texted to +86", ask.seen[1][1])
         self.assertEqual(len(apple.sends()), 1)
+        # The status line follows the real steps: the code is on its
+        # way and waited for, then checked.
+        self.assertEqual(self.statuses, ["Waiting for the verification code", "Verifying the code"])
 
     def test_several_destinations_choose_before_any_send(self):
         apple = FakeApple(numbers=((1, "+86 ••• 1234", False), (2, "+1 ••• 77", False)),
@@ -156,6 +160,8 @@ class CodeFlow(unittest.TestCase):
         self.assertEqual([(p, s) for p, _, s, _ in ask.seen],
                          [("choose", 0), ("sending", 0), ("input", 1)])
         self.assertEqual(apple.sends()[0][2], {"phoneNumber": {"id": 2}, "mode": "sms"})
+        self.assertEqual(self.statuses, ["Choose how the code is sent.",
+                                         "Waiting for the verification code", "Verifying the code"])
 
     def test_pushed_code_goes_straight_to_typing(self):
         apple = FakeApple(no_devices=False)
@@ -181,6 +187,9 @@ class CodeFlow(unittest.TestCase):
         ask = self.run_flow(apple, ["654321", "123456"])
         self.assertIn("wrong or has expired", ask.seen[-1][1])
         self.assertEqual(len(apple.sends()), 1)
+        # Wrong code: verifying, then waiting again for the next try.
+        self.assertEqual(self.statuses, ["Waiting for the verification code", "Verifying the code",
+                                         "Waiting for the verification code", "Verifying the code"])
 
     def test_too_many_codes_asks_for_the_last_one(self):
         apple = FakeApple()
@@ -226,7 +235,7 @@ class Brake(unittest.TestCase):
         account. Returns (claims tried, result-or-exception)."""
         tried = []
 
-        def login_through(gs, email, password, ask, trying, keep, flow):
+        def login_through(gs, email, password, ask, trying, keep, flow, status=None):
             outcome, code_sent = failures[len(tried)]
             tried.append(gs)
             if code_sent:

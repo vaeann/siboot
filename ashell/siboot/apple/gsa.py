@@ -463,7 +463,7 @@ def _other(f, *args):
 # What srp_login ends in: ("logged_in", spd), ("devices", spd, sent) where
 # `sent` means Apple pushed a code already (hsc 409), or ("phone", spd).
 
-def srp_login(gs, email, password):
+def srp_login(gs, email, password, status=None):
     url = _other(gs.url, "gsService")
     headers = _other(gs.headers)
     client = srp.Client(srp.GRANDSLAM)
@@ -473,6 +473,8 @@ def srp_login(gs, email, password):
         return request_body({"A2k": client.public(), "cpd": h.cpd(), "o": "init", "ps": ["s2k", "s2k_fo"],
                              "u": email})
 
+    if status:
+        status("Signing in to Apple")   # headers are in hand; the password exchange starts now
     r1 = _post(gs, url, init(headers), app)
     # Windows-library servers get hsc 434 (-22421) on a machine's first
     # sign-in, with resync data for ADI; once applied, the same request works.
@@ -760,7 +762,7 @@ def answer_of(text):
     return ("code", "".join(ch for ch in text if ch.isascii() and ch.isdigit()))
 
 
-def second_factor(gs, spd, by_phone, sent, ask, flow=None):
+def second_factor(gs, spd, by_phone, sent, ask, flow=None, status=None):
     """The second factor, in one popup: choose a destination when there are
     several, the popup up saying "sending" before the code goes out when
     there is one (or after the choice), then type it. A code Apple already
@@ -774,6 +776,10 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
     with nowhere to send one, is NoCode at once, so the other client is
     tried: Apple may not ask that one for a code."""
     flow = flow if flow is not None else {}
+
+    def say(text):
+        if status:
+            status(text)
     if sent:
         flow["code_sent"] = True
     ways = account_ways(gs, spd)
@@ -793,6 +799,7 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
     hint, retry, last_code, wrong = None, False, None, 0
     need_send = not sent
     if need_send and destinations > 1:
+        say("Choose how the code is sent.")
         answer = ask(CodePrompt("Choose how the code is sent.", _way_options(ways), phase="choose"))
         if answer is None:
             raise Cancelled()
@@ -814,6 +821,7 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
                     why, new_way, note = send_code(gs, spd, way)
                 except LoginError as e:
                     log("gsa: sending the code did not finish (%s); asking for the last code received" % e)
+                    say("Waiting for the verification code")
                     return prompt(way, ways, "It isn't confirmed the code was sent: if one arrived, "
                                              "enter the last one you received; if none did, choose "
                                              "Send the code again.")
@@ -821,8 +829,10 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
                     flow["code_sent"] = was_sent
                     if not chosen and not was_sent:
                         raise NoCode(why)
+                    say("Waiting for the verification code")
                     return prompt(way, ways, "Apple did not send it that way (%s): choose another." % why)
                 box["way"] = new_way
+                say("Waiting for the verification code")
                 return prompt(new_way, ways, note)
 
             # `ask` shows the sending popup, runs work() under it, and the
@@ -832,6 +842,7 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
             way = box["way"]
             need_send = False
         else:
+            say("Waiting for the verification code")
             answer = ask(prompt(way, ways, hint, retry=retry))
         hint, retry = None, False
         if answer is None:
@@ -846,6 +857,7 @@ def second_factor(gs, spd, by_phone, sent, ask, flow=None):
             # itself never reached Apple ("retry").
             last_code = last_code if a[0] == "retry" else a[1]
             a = ("code", last_code)
+            say("Verifying the code")
             try:
                 ok = check_code(gs, spd, way, a[1])
             except LoginError as e:
@@ -897,24 +909,26 @@ def app_token(gs, account):
     account.xcode_expiry_ms = entry.get("expiry") if isinstance(entry.get("expiry"), int) else 0
 
 
-def login_on(gs, email, password, ask, flow=None):
+def login_on(gs, email, password, ask, flow=None, status=None):
     """Full sign-in on one anisette server. `flow` carries the code-sent
     brake across the second SRP and the app token (`second_factor`)."""
-    stage = srp_login(gs, email, password)
+    stage = srp_login(gs, email, password, status)
     for _ in range(2):
         if stage[0] == "logged_in":
             break
         if stage[0] == "devices":
-            second_factor(gs, stage[1], False, stage[2], ask, flow)
+            second_factor(gs, stage[1], False, stage[2], ask, flow, status)
         else:
-            second_factor(gs, stage[1], True, False, ask, flow)
-        stage = srp_login(gs, email, password)
+            second_factor(gs, stage[1], True, False, ask, flow, status)
+        stage = srp_login(gs, email, password, status)
     if stage[0] != "logged_in":
         raise Other("Apple kept asking for a second factor")
     spd = stage[1]
     s = lambda k: spd.get(k) if isinstance(spd.get(k), str) else ""
     b = lambda k: bytes(spd.get(k)) if isinstance(spd.get(k), bytes) else b""
     account = Account(email, s("adsid"), s("GsIdmsToken"), b("sk"), b("c"), s("fn"), s("ln"))
+    if status:
+        status("Signing in to Apple")   # the app token: the last step of signing in
     app_token(gs, account)
     return account
 
@@ -1085,24 +1099,57 @@ def login_through(gs, email, password, ask, trying, keep, flow=None, status=None
     the identity was made with (the shared C02000000000 from 2027-01-01), so
     another identity with a fresh random one is tried, saying so through
     `status`; a second -20970, a wrong password, or one set by hand (never
-    overridden) stops as before, with the same words."""
-    asked = []
+    overridden) stops as before, with the same words. `status` also says
+    each real step as it starts -- provisioning a new identity, the
+    password exchange, waiting for and verifying a code -- so the line
+    never sits on an old stage while sign-in moves on."""
     flow = flow if flow is not None else {}
-    serial_retry = False
+    said = [None]
+
+    def say(text):
+        # Each milestone once, as its step starts; the same words twice
+        # in a row (trying, then the password exchange) are one stage.
+        if status and text != said[0]:
+            said[0] = text
+            status(text)
 
     def asking(prompt):
         asked.append(prompt)
         return ask(prompt)
 
+    # Provisioning happens deep inside asking for headers, whenever the
+    # identity in hand isn't made yet (a fresh one, a swapped one, one
+    # Apple aged out): the anisette says so at that moment, and only
+    # then. The local route reports its own stages and doesn't call it.
+    gs.anisette.on_provision = lambda: say("Setting up a new sign-in identity")
+
+    def trying_now():
+        text = trying()
+        if isinstance(text, str):
+            said[0] = text
+
+    try:
+        return _login_through(gs, email, password, asking, trying_now, keep, flow, say)
+    finally:
+        gs.anisette.on_provision = None
+
+
+def _login_through(gs, email, password, asking, trying, keep, flow, say):
+    asked = []
+    serial_retry = False
+
+    def ask(prompt):
+        asked.append(prompt)
+        return asking(prompt)
+
     for n in range(1, IDENTITIES + 1):
         if serial_retry:
             serial_retry = False
-            if status:
-                status("Retrying with a new random serial number")
+            say("Retrying with a new random serial number")
         else:
             trying()
         try:
-            return login_on(gs, email, password, asking, flow)
+            return login_on(gs, email, password, ask, flow, say)
         except WrongPassword as e:
             if (not str(e.args[0]).startswith("-20970") or asked or flow.get("code_sent")
                     or "customSerialNumber" in gs.anisette.config
@@ -1153,8 +1200,10 @@ def login(email, password, ask, status, store_client, home="", local=None, progr
         def trying():
             nonlocal attempts
             attempts += 1
-            status("Signing in to Apple" if attempts == 1
-                   else "Signing in to Apple (attempt %d)" % attempts)
+            text = ("Signing in to Apple" if attempts == 1
+                    else "Signing in to Apple (attempt %d)" % attempts)
+            status(text)
+            return text
         gs = None
         try:
             gs = GrandSlam("local", {}, anisette.CURRENT_MAC, home, progress, cancel)
@@ -1226,7 +1275,10 @@ def _login_servers(email, password, ask, status, store_client, home=""):
     def trying():
         nonlocal attempts
         attempts += 1
-        status("Signing in to Apple" if attempts == 1 else "Signing in to Apple (attempt %d)" % attempts)
+        text = ("Signing in to Apple" if attempts == 1
+                else "Signing in to Apple (attempt %d)" % attempts)
+        status(text)
+        return text
 
     for server in candidate_servers(store_client, home):
         host = server.removeprefix("https://")
@@ -1252,7 +1304,10 @@ def _login_servers(email, password, ask, status, store_client, home=""):
             if mismatched.count(machine) >= 2:
                 log("gsa: %s skipped: Apple refused every identity siboot V offered as %s" % (host, machine))
                 continue
-            log("gsa: trying %s as %s (%s)" % (host, claim, info["client_info"]))
+            # The claim's name only: the client info itself (machine, system,
+            # build) is built in and never written to the log (redact.py
+            # takes it out of any other line that carries it).
+            log("gsa: trying %s as %s" % (host, claim))
             try:
                 gs = GrandSlam(server, adv, claim, home)
                 account = login_through(gs, email, password, ask, trying, route == (server, claim) and

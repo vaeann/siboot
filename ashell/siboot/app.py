@@ -8,12 +8,12 @@ thread from outside, so Cancel ends the run on the page at once and the
 thread stops at its next step, question or download piece."""
 
 import base64
+import json
 import os
 import re
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 
 from . import (BETA_PUSH, BRANCH, VERSION, ashell, awake, catalog, devicekind, customize, devportal, handoff, held, http, install, lcapps, location,
                autostart, loopback, maps, mobiledata, notify, owncert, planner, report, routes, sidebyside, sources, state, update)
@@ -479,9 +479,14 @@ class App:
         self.crashes = []           # crash logs read from the iPhone (report.crash)
         self.mobile = mobiledata.Mode(self, Cancelled)
         self._icon_fetching = set()     # user packages whose icon is being read a piece at a time
-        self._package_releases = {}     # install package -> newest stable/nightly (Ann's update prompt)
-        self._package_releases_at = 0.0
+        # Install package -> newest stable/nightly (Ann's update
+        # prompt), kept on disk with when the round last ran: a
+        # restart inside the half hour shows the marks it had and
+        # asks GitHub nothing again.
+        self._package_releases, self._package_releases_at = self._load_package_releases()
         self._package_releases_running = False
+        self._package_releases_pending = set()   # single checks queued behind a round
+        self._versions_cache = {}       # "key|channel" -> (when, [Release]): the picker, half an hour
         self.pending_notes = []     # notes waiting for the task slot (note)
         self.pending_error_popups = []  # error popups waiting to be read
         self.developer = devportal.Developer(self)
@@ -691,31 +696,91 @@ class App:
             return False, "Native notifications need a-Shell."
         return True, ""
 
-    def _refresh_package_releases(self, shown, force=False):
+    # The update check's memory (package-releases.json): the newest
+    # stable/nightly per package and when the whole round last ran.
+    def _load_package_releases(self):
+        try:
+            with open(state.path("package-releases.json"), "rb") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            return {}, 0.0
+        releases, at = {}, 0.0
+        if isinstance(saved, dict):
+            if isinstance(saved.get("at"), (int, float)) \
+                    and saved["at"] <= time.time() + 1800:
+                at = float(saved["at"])
+            found = saved.get("releases")
+            if isinstance(found, dict):
+                for key, channels in found.items():
+                    if not isinstance(key, str) or not isinstance(channels, dict):
+                        continue
+                    kept = {c: {"version": str(v.get("version") or ""),
+                                "date": str(v.get("date") or "")}
+                            for c, v in channels.items()
+                            if c in (catalog.STABLE, catalog.NIGHTLY)
+                            and isinstance(v, dict)}
+                    if kept:
+                        releases[key] = kept
+        return releases, at
+
+    def _save_package_releases(self):
+        try:
+            state.write_private(state.path("package-releases.json"), json.dumps(
+                {"at": getattr(self, "_package_releases_at", 0.0),
+                 "releases": getattr(self, "_package_releases", {})}))
+        except OSError:
+            pass
+
+    def _refresh_package_releases(self, shown, force=False, only=()):
         """The Install list's newest stable/nightly per repository
         package, read in the background at most every half hour
-        (Ann's update prompt). A repository that doesn't answer keeps
-        what was read before; direct links have nothing to read."""
-        if not ashell.is_ashell() or self._package_releases_running:
+        (Ann's update prompt), the result kept on disk so a restart
+        inside the half hour asks nothing. `only` reads just those
+        packages -- one added, pointed elsewhere, or dragged back
+        above the divider -- and doesn't move the round's clock.
+        A repository that doesn't answer keeps what was read before;
+        GitHub's limit stops the round whole until it lifts, forced
+        or not. Direct links have nothing to read."""
+        if not ashell.is_ashell():
             return
-        if not force and time.time() - self._package_releases_at < 1800:
+        if getattr(self, "_package_releases_running", False):
+            if only:            # not lost behind the round: read after it
+                if not hasattr(self, "_package_releases_pending"):
+                    self._package_releases_pending = set()
+                self._package_releases_pending.update(only)
+            return
+        if not only and not force and time.time() - self._package_releases_at < 1800:
             return
         keys = [b["key"] for b in shown if b["key"] != catalog.CUSTOM and
-                (b.get("repo") or b["key"] == catalog.ALTSTORE)]
+                (b.get("repo") or b["key"] == catalog.ALTSTORE)
+                and (not only or b["key"] in only)]
         if not keys:
             return
         self._package_releases_running = True
         ios = self.i["device"]["ios"] or "27.0"
 
         def load():
-            found = {}
+            found, limited_until = {}, 0.0
             try:
-                def one(key):
+                # LiveContainer alone and combined are one repository
+                # and one pair of versions; read it once. One at a
+                # time, so the limit stops the round where it stands
+                # instead of every package walking into it at once;
+                # one repository behind two packages is one asking
+                # anyway (catalog.api's ETag cache).
+                read_keys = [k for k in keys if k != catalog.LIVECONTAINER_ONLY
+                             or catalog.LIVECONTAINER not in keys]
+                for key in read_keys:
                     try:
                         rel = catalog.package_releases(key, ios)
+                    except catalog.RateLimited as e:
+                        limited_until = e.reset_at
+                        log("packages: GitHub's API limit is used up; "
+                            "the update check stops until it lifts")
+                        break
                     except Exception as e:
                         log("packages: no update check for %s (%s)" % (catalog.name_of(key), e))
-                        return key, None
+                        continue
                     # A nightly whose release names no version
                     # (LiveContainer's doesn't): read the one its IPA
                     # says, a piece at a time as the version list
@@ -734,15 +799,7 @@ class App:
                                 % (catalog.name_of(key), e))
                     for channel in rel.values():
                         channel.pop("url", None)
-                    return key, rel
-                # LiveContainer alone and combined are one repository
-                # and one pair of versions; read it once.
-                read_keys = [k for k in keys if k != catalog.LIVECONTAINER_ONLY
-                             or catalog.LIVECONTAINER not in keys]
-                with ThreadPoolExecutor(max(1, min(len(read_keys), 6))) as pool:
-                    for key, rel in pool.map(one, read_keys):
-                        if rel is not None:
-                            found[key] = rel
+                    found[key] = rel
                 if catalog.LIVECONTAINER in found and catalog.LIVECONTAINER_ONLY in keys:
                     found[catalog.LIVECONTAINER_ONLY] = found[catalog.LIVECONTAINER]
             finally:
@@ -753,8 +810,17 @@ class App:
                         catalog.drop_stale_kept(key, rel)
                 with self.lock:
                     self._package_releases.update(found)
-                    self._package_releases_at = time.time()
+                    if not only:
+                        # Limited: the next round is due when the
+                        # limit lifts, not half an hour after that.
+                        self._package_releases_at = \
+                            limited_until - 1800 if limited_until else time.time()
+                    self._save_package_releases()
                     self._package_releases_running = False
+                    pending = getattr(self, "_package_releases_pending", set())
+                    self._package_releases_pending = set()
+                if pending:
+                    self._refresh_package_releases(catalog.packages(), only=pending)
 
         threading.Thread(target=load, daemon=True, name="package-updates").start()
 
@@ -2545,9 +2611,13 @@ class App:
                     self.i["madeira_stable"] = released
             threading.Thread(target=ask_github, daemon=True).start()
 
-    def _packages_changed(self):
+    def _packages_changed(self, check=()):
         """After the install list changed: a choice that's gone falls
-        back to the first one shown, and the steps say its name."""
+        back to the first one shown, and the steps say its name.
+        Reordering, hiding, deleting and renaming change no version,
+        so they ask GitHub nothing; `check` names the packages whose
+        newest version is suddenly unknown -- pointed elsewhere, or
+        dragged back above the divider -- and only those are read."""
         shown = catalog.packages()
         with self.lock:
             choice = self.i["choice"]
@@ -2558,8 +2628,8 @@ class App:
             self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(self.i["choice"]["build"])
-            self._package_releases_at = 0.0
-            self._refresh_package_releases(shown, force=True)
+        if check:
+            self._refresh_package_releases(shown, only=set(check))
 
     def add_package(self, name, kind, address):
         """Install › Edit install packages › Add: checked where it comes
@@ -2575,8 +2645,7 @@ class App:
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(entry["key"])
         self.fetch_package_icons([entry["key"]])
-        self._package_releases_at = 0.0
-        self._refresh_package_releases(catalog.packages(), force=True)
+        self._refresh_package_releases(catalog.packages(), only={entry["key"]})
         return "Added %s." % entry["name"]
 
     def edit_package(self, key, name, kind, address):
@@ -2584,6 +2653,7 @@ class App:
         or the user's: checked again where it now comes from, and a
         pick of it whose channel is gone falls back to the first one
         it still has."""
+        before = catalog.package(key) or {}
         try:
             entry = catalog.edit_package(key, name, kind, address)
         except catalog.CatalogError as e:
@@ -2593,20 +2663,42 @@ class App:
             if choice and choice["build"] == key and choice["channel"] not in entry["channels"]:
                 choice["channel"] = entry["channels"][0]
                 choice["version"] = None
-        self._packages_changed()
+        # A rename asks GitHub nothing; pointed somewhere else, the
+        # versions remembered are another package's -- forget them
+        # and read this one alone.
+        moved = (before.get("kind"), before.get("repo"), before.get("url")) != \
+            (entry.get("kind"), entry.get("repo"), entry.get("url"))
+        if moved:
+            self._forget_package_versions(key)
+        self._packages_changed(check=(key,) if moved else ())
         self.fetch_package_icons([key])
         return "Saved %s." % entry["name"]
 
+    def _forget_package_versions(self, key):
+        with self.lock:
+            self._package_releases.pop(key, None)
+            for cached in [k for k in getattr(self, "_versions_cache", {})
+                           if k.startswith(key + "|")]:
+                del self._versions_cache[cached]
+            self._save_package_releases()
+
     def remove_package(self, key):
         catalog.remove_package(key)
+        self._forget_package_versions(key)
         self._packages_changed()
 
     def reorder_packages(self, keys, hidden=()):
+        was_hidden = {b["key"] for b in catalog.managed_packages() if b["hidden"]}
         try:
             catalog.reorder_packages(keys, hidden)
         except catalog.CatalogError as e:
             raise Failure(str(e))
-        self._packages_changed()
+        # Dragged back above the divider, a package's newest version
+        # is asked after again -- that one alone. The rest of the
+        # dragging (order, hiding) changes no version.
+        shown_again = was_hidden - {b["key"] for b in catalog.managed_packages()
+                                    if b["hidden"]}
+        self._packages_changed(check=tuple(shown_again))
 
     def choose_version(self, index):
         with self.lock:
@@ -2626,10 +2718,16 @@ class App:
 
     def load_versions(self):
         c = self._choice()
+        key = "%s|%s" % (c["build"], c["channel"])
         with self.lock:
             ios = self.i["device"]["ios"] or "27.0"
+            # Asked within the half hour: the same list again, no
+            # second asking for switching away and back (Ann).
+            cached = getattr(self, "_versions_cache", {}).get(key)
+            if cached and time.time() - cached[0] < 1800:
+                self.i["versions"] = (key, cached[1])
+                return
             self.i["versions"] = None
-        key = "%s|%s" % (c["build"], c["channel"])
 
         def load():
             try:
@@ -2651,6 +2749,10 @@ class App:
                         % (catalog.name_of(c["build"]), e))
             with self.lock:
                 self.i["versions"] = (key, listed)
+                if isinstance(listed, list) and listed:
+                    if not hasattr(self, "_versions_cache"):
+                        self._versions_cache = {}
+                    self._versions_cache[key] = (time.time(), listed)
 
         threading.Thread(target=load, daemon=True, name="versions").start()
 
@@ -2664,6 +2766,13 @@ class App:
         key = "%s|%s" % (c["build"], c["channel"])
         with self.lock:
             if self.i["latest"] is not None and self.i["latest"][0] == key:
+                return
+            # The background round already read it: say that, and
+            # ask GitHub nothing for the folded card.
+            known = ((self._package_releases.get(c["build"]) or {})
+                     .get(c["channel"]) or {}).get("version")
+            if known:
+                self.i["latest"] = (key, known)
                 return
             ios = self.i["device"]["ios"] or "27.0"
 
@@ -4289,8 +4398,8 @@ class App:
                 self.i["run"] = self._run(entry["key"])
         if entry["own"]:
             self.fetch_package_icons([entry["key"]])
-        self._package_releases_at = 0.0
-        self._refresh_package_releases(catalog.packages(), force=True)
+        if added:
+            self._refresh_package_releases(catalog.packages(), only={entry["key"]})
         return ("Added %s to Install." if added else "%s is already on Install.") % entry["name"]
 
     def source_history(self, key):

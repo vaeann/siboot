@@ -43,6 +43,17 @@ class CatalogError(RuntimeError):
     pass
 
 
+class RateLimited(CatalogError):
+    """GitHub's API limit is used up until `reset_at` (epoch seconds):
+    asking again before then only spends nothing and learns nothing,
+    so callers stop instead of walking into it package by package."""
+
+    def __init__(self, reset_at):
+        super().__init__("GitHub's API is limiting requests from this network "
+                         "for now. Try again in a while.")
+        self.reset_at = reset_at
+
+
 SIDEINSTALLER, SIDESTORE, LIVECONTAINER, LIVECONTAINER_ONLY, MADEIRA, ALTSTORE, CUSTOM = (
     "sideinstaller", "sidestore", "livecontainer", "livecontainer-only", "madeira", "altstore", "custom")
 # The picker's order. LIVECONTAINER is LiveContainer with SideStore built
@@ -467,8 +478,8 @@ def _release_of(release, asset):
                    date=str(release.get("published_at") or "")[:10])
 
 
-def _repo_releases(repo):
-    listed = api("repos/%s/releases?per_page=30" % repo)
+def _repo_releases(repo, stale_ok=True):
+    listed = api("repos/%s/releases?per_page=30" % repo, stale_ok=stale_ok)
     return [r for r in listed if isinstance(r, dict) and r.get("draft") is not True] \
         if isinstance(listed, list) else []
 
@@ -530,7 +541,9 @@ def package_releases(build, ios="27.0"):
     repo = p.get("repo") or ""
     if not repo:
         return {}
-    releases = _repo_releases(repo)
+    # The background round stops at the limit (app.py), so it must
+    # hear about it even when a cached answer could paper over it.
+    releases = _repo_releases(repo, stale_ok=False)
     out = {}
     for channel, release in ((STABLE, _stable_release(releases)),
                              (NIGHTLY, _nightly_release(releases))):
@@ -1254,9 +1267,10 @@ def versions(build, channel, ios):
             if asset is not None:
                 out.append(_release_of(r, asset))
         return out
-    listed = api("repos/%s/releases?per_page=20" % REPOS[build])
+    # The same answer the update check reads (one ETag, one request
+    # between them), not a second asking of the same repository.
     out = []
-    for r in listed if isinstance(listed, list) else []:
+    for r in _repo_releases(REPOS[build]):
         tag = r.get("tag_name") if isinstance(r, dict) else None
         if not isinstance(tag, str) or r.get("draft") is True or tag == "nightly":
             continue
@@ -1276,20 +1290,125 @@ def versions(build, channel, ios):
     return out
 
 
-def api(path):
-    """GitHub's API, which allows 60 requests an hour without signing in."""
-    try:
-        r = client(20).get("https://api.github.com/" + path, headers={"Accept": "application/vnd.github+json"})
-        if r.status in (403, 429):
-            r.read()
-            raise CatalogError("GitHub's API is limiting requests from this network for now. Try again in a while.")
-        if not r.ok:
-            r.read()
-            raise CatalogError("GitHub's API answered HTTP %d" % r.status)
-        return r.json()
-    except http.HttpError as e:
-        raise CatalogError("GitHub's API: %s" % e)
+# GitHub's API allows 60 requests an hour without signing in, counted
+# against the network's address -- shared with everyone behind the same
+# proxy exit. So answers are kept with their ETag (github-api-cache.json):
+# asking again sends If-None-Match, and an unchanged answer comes back
+# 304, which GitHub doesn't count. When the limit is used up, when it
+# resets is kept too, and nothing asks again before then: a caller that
+# can use the last answer gets it (`stale_ok`, the version picker and
+# adding a package by hand), the background round hears RateLimited
+# and stops whole instead of walking into the limit package by package.
+_API_FILE = "github-api-cache.json"
+_api_lock = threading.Lock()    # the cache itself, held only to read/write it
+_api_locks = {}                 # path -> Lock: one asking per answer at a time
+_api_cache = None               # {"limited_until": epoch, "answers": {path: {etag, body}}}
 
+
+def _api_state():
+    global _api_cache
+    if _api_cache is None:
+        _api_cache = {"limited_until": 0.0, "answers": {}}
+        try:
+            with open(state.path(_API_FILE), "rb") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = None
+        if isinstance(saved, dict):
+            if isinstance(saved.get("limited_until"), (int, float)):
+                _api_cache["limited_until"] = float(saved["limited_until"])
+            answers = saved.get("answers")
+            if isinstance(answers, dict):
+                for path, answer in answers.items():
+                    if isinstance(path, str) and isinstance(answer, dict) \
+                            and isinstance(answer.get("etag"), str) and "body" in answer:
+                        _api_cache["answers"][path] = answer
+    return _api_cache
+
+
+def _save_api_state():
+    try:
+        state.write_private(state.path(_API_FILE), json.dumps(_api_cache))
+    except OSError:
+        pass                    # the memory copy still serves this run
+
+
+def _rate_reset(headers, now):
+    """When the limit lifts, from GitHub's own headers: Retry-After
+    (seconds, a secondary limit) or X-RateLimit-Reset (epoch)."""
+    try:
+        after = float(headers.get("Retry-After"))
+        if after > 0:
+            return now + after
+    except (TypeError, ValueError):
+        pass
+    try:
+        reset = float(headers.get("X-RateLimit-Reset"))
+        if reset > now:
+            return reset
+    except (TypeError, ValueError):
+        pass
+    return now + 900
+
+
+def api(path, stale_ok=True):
+    """GitHub's API, through the ETag cache above. One asking per
+    answer at a time, so two packages from one repository -- or the
+    update check and the version picker -- share the one answer
+    between them; different repositories still ask side by side."""
+    with _api_lock:
+        asking = _api_locks.setdefault(path, threading.Lock())
+    with asking:
+        with _api_lock:
+            kept = _api_state()
+            cached = kept["answers"].get(path)
+            limited_until = kept["limited_until"]
+        now = time.time()
+        if limited_until > now:
+            if stale_ok and cached is not None:
+                return json.loads(json.dumps(cached["body"]))
+            raise RateLimited(limited_until)
+        headers = {"Accept": "application/vnd.github+json"}
+        if cached is not None and cached["etag"]:
+            headers["If-None-Match"] = cached["etag"]
+        try:
+            r = client(20).get("https://api.github.com/" + path, headers=headers)
+            if r.status == 304 and cached is not None:
+                r.read()
+                return json.loads(json.dumps(cached["body"]))
+            if r.status in (403, 429):
+                body = r.read()
+                limited = r.status == 429 or r.headers.get("Retry-After") \
+                    or r.headers.get("X-RateLimit-Remaining") == "0" \
+                    or b"rate limit" in body.lower()
+                if not limited:
+                    raise CatalogError("GitHub's API answered HTTP %d" % r.status)
+                limited_until = _rate_reset(r.headers, now)
+                with _api_lock:
+                    kept["limited_until"] = limited_until
+                    _save_api_state()
+                if stale_ok and cached is not None:
+                    return json.loads(json.dumps(cached["body"]))
+                raise RateLimited(limited_until)
+            if not r.ok:
+                r.read()
+                raise CatalogError("GitHub's API answered HTTP %d" % r.status)
+            body = r.json()
+        except http.HttpError as e:
+            raise CatalogError("GitHub's API: %s" % e)
+        with _api_lock:
+            etag = r.headers.get("ETag") or ""
+            if etag and len(json.dumps(body)) <= 1000000:
+                kept["answers"].pop(path, None)
+                kept["answers"][path] = {"etag": etag, "body": body}
+                while len(kept["answers"]) > 24:
+                    kept["answers"].pop(next(iter(kept["answers"])))
+            if r.headers.get("X-RateLimit-Remaining") == "0":
+                # That was the last of the hour: say so now, so the
+                # next asking doesn't walk into it to find out.
+                kept["limited_until"] = _rate_reset(r.headers, now)
+            _save_api_state()
+        return json.loads(json.dumps(body))
 
 def madeira_builds(count):
     """Madeira's newest CI builds of `main`, one per commit, newest first:

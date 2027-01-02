@@ -320,6 +320,7 @@ class Anisette:
         self.info = info
         self.config = client_config()
         self.serial_refusals = 0    # of identities with a serial number, or to make one
+        self.on_provision = None     # said when a new identity is really being made (gsa.login_through)
         self._new()
         self.earlier = False        # the one on the disk, from an earlier sign-in
         self.held = False           # a new one isn't written over it yet (`replace`)
@@ -409,6 +410,8 @@ class Anisette:
         server first applies the resync data GrandSlam sent with an hsc 434."""
         for _ in range(3):
             if self.adi_pb is None:
+                if self.on_provision:
+                    self.on_provision()
                 self._provision(gs)
             body = {"identifier": base64.b64encode(self.keychain_id).decode(),
                     "adi_pb": base64.b64encode(self.adi_pb).decode()}

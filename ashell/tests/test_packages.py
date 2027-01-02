@@ -125,9 +125,13 @@ def release(tag, names, prerelease=False, draft=False):
 class Packages(unittest.TestCase):
     def setUp(self):
         self.path = state.path("install-packages.json")
-        if os.path.exists(self.path):
-            os.remove(self.path)
+        for name in ("install-packages.json", "github-api-cache.json",
+                     "package-releases.json"):
+            if os.path.exists(state.path(name)):
+                os.remove(state.path(name))
         catalog._registry_cache = None
+        catalog._api_cache = None
+        catalog._api_locks = {}
 
     def tearDown(self):
         self.setUp()
@@ -215,7 +219,7 @@ class Packages(unittest.TestCase):
         self.assertEqual(self.keys(), list(catalog.ALL))
 
     def repo(self, releases, redirect=None):
-        def api(path):
+        def api(path, stale_ok=True):
             return releases
         def gone(url):
             raise catalog.CatalogError("HTTP 404")
@@ -452,7 +456,7 @@ class Packages(unittest.TestCase):
         rel = dict(release("nightly", ["LiveContainer+SideStore.ipa"], prerelease=True),
                    name="Nightly Release @ 20270101", published_at="2026-12-25T00:00:00Z")
         rel["assets"][0]["updated_at"] = "2027-01-01T00:00:00Z"
-        with mock.patch.object(catalog, "api", lambda path: [rel]):
+        with mock.patch.object(catalog, "api", lambda path, stale_ok=True: [rel]):
             nightly = catalog.versions(catalog.LIVECONTAINER, catalog.NIGHTLY, "27.0")
         self.assertEqual([(r.version, r.date) for r in nightly], [("", "2027-01-01")])
         with mock.patch.object(catalog, "api", side_effect=catalog.CatalogError("limited")):
@@ -622,6 +626,164 @@ class Packages(unittest.TestCase):
         self.assertEqual(saved["edited"], {})
         self.assertEqual(saved["custom"], [])
         self.assertEqual(saved["hidden"], [])
+
+    # -- GitHub's limit (Ann): ETag answers, the limit stops the
+    # round, results kept on disk, dragging asks nothing.
+
+    def api_client(self, answers):
+        """A GitHub API answering `answers` in turn: (status, headers,
+        body). Records the headers each asking carried."""
+        asked = []
+        class Answer:
+            def __init__(self, status, headers, body):
+                self.status, self.headers, self.body = status, headers, body
+                self.ok = 200 <= status < 300
+            def read(self):
+                return self.body
+            def json(self):
+                return json.loads(self.body)
+        class Client:
+            def get(self, url, headers=None):
+                asked.append(dict(headers or {}))
+                return Answer(*answers.pop(0))
+        return asked, mock.patch.object(catalog, "client", lambda timeout: Client())
+
+    def test_api_etag_304_and_the_limit(self):
+        reset = int(time.time()) + 1800
+        asked, client = self.api_client([
+            (200, {"ETag": '"v1"', "X-RateLimit-Remaining": "59"}, b'[{"tag_name": "v1"}]'),
+            (304, {"ETag": '"v1"'}, b""),
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(reset)},
+             b'{"message": "API rate limit exceeded"}'),
+        ])
+        with client:
+            self.assertEqual(catalog.api("repos/a/b/releases?per_page=30"),
+                             [{"tag_name": "v1"}])
+            # Unchanged: If-None-Match goes out, the kept answer comes
+            # back, and GitHub doesn't count a 304.
+            self.assertEqual(catalog.api("repos/a/b/releases?per_page=30"),
+                             [{"tag_name": "v1"}])
+            self.assertEqual(asked[1].get("If-None-Match"), '"v1"')
+            # The limit, on an answer never kept: RateLimited with
+            # GitHub's reset, and asking again before then makes no
+            # request at all.
+            with self.assertRaises(catalog.RateLimited) as limited:
+                catalog.api("repos/c/d/releases?per_page=30", stale_ok=False)
+            self.assertEqual(limited.exception.reset_at, reset)
+            with self.assertRaises(catalog.RateLimited):
+                catalog.api("repos/c/d/releases?per_page=30", stale_ok=False)
+            self.assertEqual(len(asked), 3, "no walking into the limit")
+            # By hand, the last answer is still usable.
+            self.assertEqual(catalog.api("repos/a/b/releases?per_page=30"),
+                             [{"tag_name": "v1"}])
+            self.assertEqual(len(asked), 3)
+        # Kept on disk: a restart still knows the ETag and the limit.
+        catalog._api_cache = None
+        with self.assertRaises(catalog.RateLimited):
+            catalog.api("repos/c/d/releases?per_page=30", stale_ok=False)
+
+    def bare_app(self):
+        app = object.__new__(app_mod.App)
+        app.lock = threading.RLock()
+        app.i = {"device": {"ios": "27.0"}, "choice": None,
+                 "versions": None, "latest": None,
+                 "run": {"running": False}}
+        app._package_releases, app._package_releases_at = {}, 0.0
+        app._package_releases_running = False
+        app._package_releases_pending = set()
+        app._versions_cache = {}
+        app.working = lambda: False
+        app._run = lambda build: {"running": False, "build": build}
+        return app
+
+    def test_round_stops_at_the_limit_and_keeps_what_it_read(self):
+        app = self.bare_app()
+        reset = time.time() + 1200
+        calls = []
+        def releases(key, ios):
+            calls.append(key)
+            if key == catalog.SIDESTORE:
+                raise catalog.RateLimited(reset)
+            return {catalog.STABLE: {"version": "1.0", "date": "2027-01-01"}}
+        shown = [{"key": k, "repo": "a/b"} for k in
+                 (catalog.SIDEINSTALLER, catalog.SIDESTORE, catalog.MADEIRA)]
+        with mock.patch.object(app_mod.ashell, "is_ashell", lambda: True), \
+                mock.patch.object(catalog, "package_releases", releases), \
+                mock.patch.object(catalog, "drop_stale_kept", lambda k, r: []):
+            app._refresh_package_releases(shown, force=True)
+            for _ in range(100):
+                if not app._package_releases_running:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(calls, [catalog.SIDEINSTALLER, catalog.SIDESTORE],
+                         "the rest of the round never asks")
+        self.assertIn(catalog.SIDEINSTALLER, app._package_releases)
+        self.assertAlmostEqual(app._package_releases_at, reset - 1800, delta=2,
+                               msg="next round due when the limit lifts")
+        # On disk for the restart, marks and clock together.
+        releases_kept, at = app._load_package_releases()
+        self.assertEqual(releases_kept, app._package_releases)
+        self.assertAlmostEqual(at, app._package_releases_at, delta=2)
+        # Inside the half hour a restart asks nothing.
+        app2 = self.bare_app()
+        app2._package_releases, app2._package_releases_at = \
+            releases_kept, time.time()
+        with mock.patch.object(app_mod.ashell, "is_ashell", lambda: True), \
+                mock.patch.object(catalog, "package_releases",
+                                  side_effect=AssertionError("asked again")):
+            app2._refresh_package_releases(shown)
+            self.assertFalse(app2._package_releases_running)
+
+    def test_dragging_asks_nothing_unhiding_asks_one(self):
+        app = self.bare_app()
+        asked = []
+        app._refresh_package_releases = \
+            lambda shown, force=False, only=(): asked.append(set(only))
+        app.fetch_package_icons = lambda keys: None
+        keys = [k for k in self.keys() if k != catalog.CUSTOM]
+        # Reorder, hide, delete, rename: no asking at all.
+        app.reorder_packages(keys[::-1])
+        app.reorder_packages([k for k in keys if k != catalog.MADEIRA]
+                             + [catalog.MADEIRA], hidden=[catalog.MADEIRA])
+        app.remove_package(catalog.ALTSTORE)
+        a, b = self.repo([release("v1", ["Foo.ipa"])])
+        with a, b:
+            entry = catalog.add_package("Foo", "repo", "someone/Foo")
+        app.edit_package(entry["key"], "Foo 2", "repo", "someone/Foo")
+        self.assertEqual(asked, [])
+        # Dragged back above the divider: that one alone.
+        app.reorder_packages([b["key"] for b in catalog.managed_packages()
+                              if b["key"] != catalog.CUSTOM])
+        self.assertEqual(asked, [{catalog.MADEIRA}])
+        # Pointed elsewhere: that one alone, old versions forgotten.
+        app._package_releases[entry["key"]] = {catalog.STABLE: {"version": "1"}}
+        a, b = self.repo([release("v2", ["Bar.ipa"])])
+        with a, b:
+            app.edit_package(entry["key"], "Bar", "repo", "else/Bar")
+        self.assertEqual(asked[-1], {entry["key"]})
+        self.assertNotIn(entry["key"], app._package_releases)
+
+    def test_latest_and_versions_come_from_what_was_read(self):
+        app = self.bare_app()
+        app.i["choice"] = {"build": catalog.SIDESTORE,
+                           "channel": catalog.STABLE, "version": None}
+        app._package_releases = {catalog.SIDESTORE: {
+            catalog.STABLE: {"version": "3.8.16", "date": "2027-01-01"}}}
+        with mock.patch.object(catalog, "latest",
+                               side_effect=AssertionError("asked again")):
+            app.load_latest()
+        self.assertEqual(app.i["latest"], ("sidestore|stable", "3.8.16"))
+        listed = [catalog.Release("3.8.16", "https://example.test/x.ipa", "v3.8.16")]
+        with mock.patch.object(catalog, "versions", return_value=listed) as versions:
+            app.load_versions()
+            for _ in range(100):
+                if app.i["versions"]:
+                    break
+                time.sleep(0.01)
+            app.i["versions"] = None      # switched away and back
+            app.load_versions()
+            self.assertEqual(versions.call_count, 1)
+            self.assertEqual(app.i["versions"][1], listed)
 
 
 if __name__ == "__main__":

@@ -255,7 +255,10 @@ class SignIn(Case):
         self.serve(GrandSlam())
         gs, account = self.login()
         self.assertEqual((account.email, account.xcode_token), ("me@example.com", "xcode-1"))
-        self.assertEqual(self.statuses, ["Signing in to Apple"])
+        # Each real step, as it starts: trying, provisioning the new
+        # identity, then the password exchange.
+        self.assertEqual(self.statuses, ["Signing in to Apple", "Setting up a new sign-in identity",
+                                         "Signing in to Apple"])
         self.assertEqual(self.identities(), self.servers[0].minted)
         self.assertEqual(gsa.saved_route(), (self.servers[0].url, anisette.CURRENT_MAC))
 
@@ -264,8 +267,12 @@ class SignIn(Case):
         self.serve(apple)
         _, account = self.login()
         self.assertEqual(account.xcode_token, "xcode-3")
-        self.assertEqual(self.statuses, ["Signing in to Apple", "Signing in to Apple (attempt 2)",
-                                         "Signing in to Apple (attempt 3)"])
+        self.assertEqual(self.statuses,
+                         ["Signing in to Apple", "Setting up a new sign-in identity", "Signing in to Apple",
+                          "Signing in to Apple (attempt 2)", "Setting up a new sign-in identity",
+                          "Signing in to Apple",
+                          "Signing in to Apple (attempt 3)", "Setting up a new sign-in identity",
+                          "Signing in to Apple"])
         # Three from the same server, the one that worked alone on the disk.
         self.assertEqual([len(s.minted) for s in self.servers], [3, 0, 0])
         self.assertEqual(self.identities(), self.servers[0].minted[2:])
@@ -380,7 +387,8 @@ class SignIn(Case):
 
         self.patch(bhttp.Client, "get", once)
         self.login()
-        self.assertEqual(self.statuses, ["Signing in to Apple"])
+        self.assertEqual(self.statuses, ["Signing in to Apple", "Setting up a new sign-in identity",
+                                         "Signing in to Apple"])
 
     def test_no_internet(self):
         self.serve(GrandSlam())
@@ -601,7 +609,13 @@ class SerialNumber(Case):
             return len(seen) == 1
         apple.serial_refused = refused
         gs, _ = self.login()
-        self.assertIn("Retrying with a new random serial number", self.statuses)
+        # The whole true flow: the swap is said, the new identity is
+        # provisioned, and signing in resumes -- the line never sits
+        # on the serial-number stage while the rest happens.
+        self.assertEqual(self.statuses,
+                         ["Signing in to Apple", "Setting up a new sign-in identity", "Signing in to Apple",
+                          "Retrying with a new random serial number", "Setting up a new sign-in identity",
+                          "Signing in to Apple"])
         made = self.made()
         self.assertEqual(len(made), 2)
         self.assertNotEqual(made[0], made[1])
