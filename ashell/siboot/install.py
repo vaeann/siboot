@@ -58,6 +58,16 @@ class InstallError(Exception):
     pass
 
 
+class OutOfAppIds(InstallError):
+    """No room for a new App ID this week: the install can offer to reuse
+    one that holds a place but whose app isn't installed. `frees`: when
+    the next App ID expires (unix seconds), or None."""
+
+    def __init__(self, message, frees=None):
+        super().__init__(message)
+        self.frees = frees
+
+
 class TooManyApps(InstallError):
     """iOS refused a fourth app signed with a free Apple ID."""
 
@@ -162,7 +172,7 @@ class Prepared:
     hand-off, `watch_apps` the Apple Watch apps signing left out."""
 
     def __init__(self, **kw):
-        self.watch_apps, self.shown_version = [], ""
+        self.watch_apps, self.shown_version, self.reused = [], "", False
         self.__dict__.update(kw)
 
 
@@ -227,6 +237,29 @@ def app_id_cost(sh, original_id, team):
     return 1, max(portal_mod.FREE_APP_IDS - len(sh.app_ids), 0), nxt
 
 
+def reusable_app_ids(app_ids, installed_ids, at=None):
+    """The App IDs that may be reused for another app: they hold one of
+    the week's places, but no installed app runs under them. A wildcard
+    is never one (signing under it would name the app `*`), and one
+    already expired frees its place by itself. `installed_ids`: the
+    bundle IDs on the iPhone; an App ID counts as installed when an app
+    is it exactly, or it with a team after it (the App IDs page's rule).
+    Soonest to expire first."""
+    at = now() if at is None else at
+    out = []
+    for a in app_ids:
+        if not a.identifier or "*" in a.identifier:
+            continue
+        if a.expires and a.expires <= at:
+            continue
+        if any(i == a.identifier or (i.startswith(a.identifier + ".") and
+                len(i) == len(a.identifier) + 11 and all(c.isdigit() or 'A' <= c <= 'Z' for c in i[-10:]))
+               for i in installed_ids):
+            continue
+        out.append(a)
+    return sorted(out, key=lambda a: (a.expires or 1 << 62, a.name.lower()))
+
+
 def _unix(v):
     if isinstance(v, datetime.datetime):
         return calendar.timegm(v.utctimetuple())
@@ -250,15 +283,16 @@ def apple_profile(ctx, sh, main, identifier, build, special):
     if app_id is None:
         if ctx.team.free and len(sh.app_ids) >= portal_mod.FREE_APP_IDS:
             nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
-            raise InstallError("This Apple Account has used all %d App IDs for this week.%s" % (
-                portal_mod.FREE_APP_IDS, " Another frees up on %s." % date(nxt) if nxt else ""))
+            raise OutOfAppIds("This Apple Account has used all %d App IDs for this week.%s" % (
+                portal_mod.FREE_APP_IDS, " Another frees up on %s." % date(nxt) if nxt else ""), nxt)
         ctx.status("Registering an App ID for %s" % main.name)
         try:
             app_id = ctx.portal.add_app_id(team, identifier, main.name)
         except portal_mod.PortalError as e:
             if e.code in (9120, 9401) or "maximum" in e.message.lower():
-                raise InstallError("Apple has no App ID left for %s this week (%s). Wait for one to expire."
-                                   % (main.name, e))
+                nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
+                raise OutOfAppIds("Apple has no App ID left for %s this week (%s). Wait for one to expire."
+                                  % (main.name, e), nxt)
             raise refused(e, "Apple refused the App ID %s (%s)." % (identifier, e))
         log("install: 新建 App ID %s" % app_id.identifier)
         sh.app_ids.append(app_id)
@@ -295,7 +329,7 @@ def apple_profile(ctx, sh, main, identifier, build, special):
         raise refused(e, "Apple wouldn't issue a provisioning profile for %s (%s)." % (main.name, e))
 
 
-def sign(ctx, sh, ipa_path, build, record, kept=None, own=None):
+def sign(ctx, sh, ipa_path, build, record, kept=None, own=None, reuse=""):
     """Signs the IPA at `ipa_path` for this iPhone. `record` is the pairing,
     which AltStore 2.3 takes sealed in its bundle; `kept` what the user
     changes in the app first (customize.Kept); `own` the certificate and
@@ -339,7 +373,11 @@ def sign(ctx, sh, ipa_path, build, record, kept=None, own=None):
     else:
         cert, team = sh.cert, ctx.team.id
         leaf, issuers, key, serial, machine_id = cert.der, chain(cert.der), cert.key, cert.serial, cert.machine_id
-        prefix, main_new = team, new_identifier(main.id, team)
+        if reuse and "*" in reuse:
+            raise InstallError("A wildcard App ID can't be reused.")
+        prefix, main_new = team, reuse or new_identifier(main.id, team)
+        if reuse:
+            log("install: 复用未安装的 App ID %s 装 %s" % (reuse, main.name))
         profile, group = apple_profile(ctx, sh, main, main_new, build, special)
         groups = [group] if group else []
         p = bundle.profile_plist(profile)
@@ -409,7 +447,7 @@ def sign(ctx, sh, ipa_path, build, record, kept=None, own=None):
     framework = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
     return Prepared(ipa=out, source=ipa_path, bundle_id=main_new, original_id=original.id, name=main.name,
                     version=original.version, shown_version=main.version, build=build, expires=expires,
-                    cert_serial=serial,
+                    cert_serial=serial, reused=bool(reuse) and own is None,
                     info=dict(main.info), executable="%s/%s" % (main.dir, main.executable),
                     sidestore_executable="%s/%s" % (framework.dir, framework.executable) if framework else None,
                     watch_apps=list(ipa.watch_apps))
@@ -463,7 +501,7 @@ def install(session, prepared, status):
 # signs it (owncert.Pair.id), which its identifier depends on; "" for the Apple ID.
 FIELDS = {"bundle_id": "", "original_id": "", "name": "", "version": "", "shown_version": "", "build": "",
           "channel": "", "ipa": "", "team": "", "cert_serial": "", "signed_by": "", "expires": 0, "installed_at": 0,
-          "jit_requests": [], "jit_read": False}
+          "jit_requests": [], "jit_read": False, "reused": False}
 
 
 class Installed:

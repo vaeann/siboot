@@ -193,8 +193,8 @@ class FakePortal:
     """The developer portal as a free team's: App IDs made on request, a
     group, a profile whose entitlements and dates are Apple's."""
 
-    def __init__(self, cert, refuse_memory=False):
-        self.cert, self.refuse_memory = cert, refuse_memory
+    def __init__(self, cert, refuse_memory=False, refuse_app_id=False):
+        self.cert, self.refuse_memory, self.refuse_app_id = cert, refuse_memory, refuse_app_id
         self.calls = []
         self.listed = []
 
@@ -205,6 +205,8 @@ class FakePortal:
 
     def add_app_id(self, team, identifier, name):
         self.calls.append(("add_app_id", identifier))
+        if self.refuse_app_id:
+            raise portal.PortalError("maximum number of App IDs", 9120)
         return portal.AppId("ID-" + identifier, identifier, name, {}, 0)
 
     def add_capability(self, team, app, capability):
@@ -257,16 +259,16 @@ class Install(unittest.TestCase):
             self.assertTrue(any(der.cert_info(install._cert(r)).subject == i.issuer for r in install.ROOTS), name)
         self.assertEqual(install.date(0), "1970-01-01")
 
-    def sign(self, files, build=None, refuse_memory=False, team_free=True, app_ids=()):
+    def sign(self, files, build=None, refuse_memory=False, team_free=True, app_ids=(), reuse="", refuse_app_id=False):
         src = os.path.join(scratch("in"), "in.ipa")
         make_ipa(src, files)
-        fake = FakePortal(self.cert, refuse_memory)
+        fake = FakePortal(self.cert, refuse_memory, refuse_app_id)
         team = portal.Team("TEAM123456", "Test", "", team_free)
         ctx = install.Context(fake, team, "00008140-TEST", "Test iPhone", lambda *a: None, lambda t: None,
                               lambda t, p: None)
         sh = install.Shared(self.cert, list(app_ids))
         self.record = record()
-        prepared = install.sign(ctx, sh, src, build, self.record)
+        prepared = install.sign(ctx, sh, src, build, self.record, reuse=reuse)
         with zipfile.ZipFile(prepared.ipa) as z:
             out = {n: z.read(n) for n in z.namelist()}
         return prepared, fake, out
@@ -344,6 +346,48 @@ class Install(unittest.TestCase):
         self.assertEqual(install.app_id_cost(sh, "com.example.a", team), (1, 3, 1900000000))
         self.assertIsNone(install.app_id_cost(sh, "com.x1", team))
         self.assertIsNone(install.app_id_cost(sh, "com.example.a", portal.Team("T", "", "", False)))
+
+    def test_reusing_an_uninstalled_app_id(self):
+        # Ann: the ten are used, Gnoix holds a place but isn't installed,
+        # so another app signs under Gnoix's identifier exactly -- no new
+        # App ID, no team added twice, extensions under it too.
+        full = [portal.AppId(str(n), "com.x%d.TEAM123456" % n, "X%d" % n, {}, 1900000000 + n)
+                for n in range(9)]
+        full.append(portal.AppId("9", "cn.oily.gnoix.TEAM123456", "Gnoix", {}, 1900000100))
+        prepared, fake, out = self.sign(
+            [("Payload/A.app/Info.plist", info("com.example.a", "A"), 0o644),
+             ("Payload/A.app/A", macho(0x8000), 0o755),
+             ("Payload/A.app/PlugIns/W.appex/Info.plist", info("com.example.a.Widget", "W"), 0o644),
+             ("Payload/A.app/PlugIns/W.appex/W", macho(0x8000), 0o755)],
+            app_ids=full, reuse="cn.oily.gnoix.TEAM123456")
+        self.assertEqual((prepared.bundle_id, prepared.original_id, prepared.reused),
+                         ("cn.oily.gnoix.TEAM123456", "com.example.a", True))
+        self.assertFalse(any(c[0] == "add_app_id" for c in fake.calls))
+        self.assertEqual(plistlib.loads(out["Payload/A.app/Info.plist"])["CFBundleIdentifier"],
+                         "cn.oily.gnoix.TEAM123456")
+        self.assertEqual(plistlib.loads(out["Payload/A.app/PlugIns/W.appex/Info.plist"])["CFBundleIdentifier"],
+                         "cn.oily.gnoix.TEAM123456.Widget")
+        # Which App IDs may be reused: not installed, not wildcard, not
+        # expired; an installed one is recognised with or without team.
+        ids = [portal.AppId("1", "cn.oily.gnoix.TEAM123456", "Gnoix", {}, 2000),
+               portal.AppId("2", "com.installed", "Installed", {}, 2000),
+               portal.AppId("3", "com.here.TEAM123456", "Here", {}, 2000),
+               portal.AppId("4", "com.wild.*", "Wild", {}, 2000),
+               portal.AppId("5", "com.old.TEAM123456", "Old", {}, 500),
+               portal.AppId("6", "FrizzleM.NightFlix.TEAM123456", "Nightflix", {}, 1500)]
+        got = install.reusable_app_ids(ids, ["com.installed.TEAM123456", "com.here.TEAM123456"], at=1000)
+        self.assertEqual([a.name for a in got], ["Nightflix", "Gnoix"])
+        # Apple itself refusing a new one is the same full ten, with the
+        # next freeing date, so the reuse popup can offer the list.
+        with self.assertRaises(install.OutOfAppIds) as e:
+            self.sign([("Payload/A.app/Info.plist", info("com.example.a", "A"), 0o644),
+                       ("Payload/A.app/A", macho(0x8000), 0o755)],
+                      app_ids=full[:3], refuse_app_id=True)
+        self.assertEqual(e.exception.frees, 1900000000)
+        # The record keeps the reused mark, so a refresh signs under the
+        # same identifier again instead of taking a new place.
+        entry = install.Installed(bundle_id="cn.oily.gnoix.TEAM123456", reused=True)
+        self.assertTrue(install.Installed(**entry.json()).reused)
 
 
 # ---------------------------------------------------------------- handoff
@@ -974,6 +1018,33 @@ class Page(unittest.TestCase):
         self.assertIn(".row.choice.on { background: rgb(var(--tint) / .09); "
                       "background-clip: padding-box; }", page)
         self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
+        # Ann: the two App ID popups are one popup in two states, in
+        # one dress. A place left, Install takes a new one and the
+        # uninstalled ones fold under her A row (icon in a round,
+        # title and small line, count pill, chevron), starting
+        # folded; none left, the same list starts open, no Report a
+        # problem and no Try again, Close alone at the foot. One
+        # shared fold draws both, its Reuse install a pill at each
+        # row's right -- not the full-width primary -- and the fold
+        # grows by its grid row so nothing under it jumps.
+        self.assertIn("q.kind === 'app_id'", page)
+        self.assertNotIn("reuse_app_id", page)
+        self.assertIn("function reuseFold(q)", page)
+        self.assertEqual(page.count("reuseFold(q)"), 3)   # its making, and both states
+        self.assertIn("ui.reuseOpen && ui.reuseOpen.id === q.id ? ui.reuseOpen.open : !!q.full", page)
+        self.assertIn("sig = JSON.stringify([S.question, ui.backupFor, ui.reuseOpen]);", page)
+        self.assertIn("h('span', {class: 'reuse-toggle-icon', 'aria-hidden': 'true'}, icon('refresh'))", page)
+        self.assertIn("h('span', {class: 'badge reuse-count'}, mix('%@ in all', raw(String(list.length))))", page)
+        self.assertIn(".reuse-body { display: grid; grid-template-rows: 0fr;", page)
+        self.assertIn(".reuse-fold.open .reuse-body { grid-template-rows: 1fr;", page)
+        self.assertIn(".reuse-toggle[aria-expanded=\"true\"] .chev { transform: rotate(-90deg); }", page)
+        self.assertIn("secondary('Reuse install', () => answer(q.id, a.identifier), "
+                      "{small: true, cls: 'pill reuse-btn'})", page)
+        self.assertIn(".btn.small.pill.reuse-btn { flex: none; width: auto;", page)
+        self.assertIn("cls: 'reuse left'", page)
+        self.assertIn("actions: closing('Cancel', cancel)});", page)
+        self.assertIn("actions: closing('Close', cancel)});\n  }\n  if (q.kind === 'pairing_refused')", page)
+        self.assertNotIn("reuse-head", page)
         # Ann: on the package-management page the Add button under
         # the list is centred, plus and label together; the
         # left-aligned row read as off-centre.
@@ -2910,7 +2981,7 @@ class Run(unittest.TestCase):
         cert = portal.DevCert(b"der", None, "SERIAL", "MID")
         patch(install, "shared", lambda ctx: install.Shared(cert, []))
         self.signed = []
-        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: self.signed.append((ipa, build)) or install.Prepared(
+        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, reuse="": self.signed.append((ipa, build)) or install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.SideStore.SideStore.TEAM123456", original_id="com.SideStore.SideStore",
             name="SideStore", version="0.6.2", build=catalog.SIDESTORE, expires=1900000000, cert_serial="SERIAL",
             info={}, executable="Payload/A.app/A", sidestore_executable=None))
@@ -3014,7 +3085,7 @@ class Run(unittest.TestCase):
         with open(custom, "wb") as f:
             f.write(ipa_bytes("com.example.mine"))
         siboot.set_custom(custom)
-        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: install.Prepared(
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, reuse="": install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.example.mine.TEAM123456", original_id="com.example.mine", name="A",
             version="1.0", build=None, expires=0, cert_serial="SERIAL", info={}, executable="", sidestore_executable=None))
         siboot.start_install()
@@ -3032,6 +3103,42 @@ class Run(unittest.TestCase):
         self.assertEqual(siboot.snapshot()["custom"]["path"], kept)
         self.assertIn("A", [x["name"] for x in siboot.snapshot()["downloads"]])
         self.assertEqual(self.handed, [])
+
+    def test_a_custom_ipa_with_a_place_left_can_reuse_an_uninstalled_app_id(self):
+        # Ann: the question with a place left folds the uninstalled
+        # ones under it too; picking one signs under its identifier
+        # and takes no new place. The installed one isn't offered.
+        siboot = app_mod.App()
+        d = catalog.downloads_dir()
+        os.makedirs(d, exist_ok=True)
+        custom = os.path.join(d, "Custom.ipa")
+        with open(custom, "wb") as f:
+            f.write(ipa_bytes("com.example.mine"))
+        siboot.set_custom(custom)
+        cert = portal.DevCert(b"der", None, "SERIAL", "MID")
+        ids = [portal.AppId("1", "cn.oily.gnoix.TEAM123456", "Gnoix", {}, 1900000000),
+               portal.AppId("2", "com.installed.TEAM123456", "Installed", {}, 1900000000)]
+        self.patch(install, "shared", lambda ctx: install.Shared(cert, list(ids)))
+        self.patch(services, "installed_apps",
+                   lambda s: [{"CFBundleIdentifier": "com.installed.TEAM123456"}])
+        signed = []
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, reuse="":
+                   signed.append(reuse) or install.Prepared(
+                       ipa=ipa, source=ipa, bundle_id=reuse, original_id="com.example.mine", name="A",
+                       version="1.0", build=None, expires=0, cert_serial="SERIAL", info={}, executable="",
+                       sidestore_executable=None, reused=bool(reuse)))
+        siboot.start_install()
+        self.wait(siboot, lambda s: s["question"], "the App ID question")
+        q = siboot.snapshot()["question"]
+        self.assertEqual((q["kind"], q["title"], q["button"], q["full"]),
+                         ("app_id", "Use an App ID?", "Install", False))
+        self.assertIn("uses 1 of your 8 App IDs left this week", q["message"])
+        self.assertEqual([a["name"] for a in q["reuse"]], ["Gnoix"])
+        siboot.answer(q["id"], "cn.oily.gnoix.TEAM123456")
+        self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
+        self.assertEqual(siboot.snapshot()["run"]["error"], "")
+        self.assertEqual(signed, ["cn.oily.gnoix.TEAM123456"])
+        self.assertTrue(install.installed()[0].reused)
 
     def custom(self, **extra):
         """An IPA of the user's, picked."""
@@ -3289,7 +3396,7 @@ class Tools(unittest.TestCase):
             "A1", "com.example.quick.TEAM123456", "Q", {}, 0))])
         self.signed = []
         self.signs = "slow"
-        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: self.signed.append(ipa) or install.Prepared(
+        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, reuse="": self.signed.append(ipa) or install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.example.%s.TEAM123456" % self.signs, original_id="com.example.slow", name="Slow",
             version="1", build=None, expires=1900000000, cert_serial="SERIAL", info={}, executable="",
             sidestore_executable=None))
@@ -3672,7 +3779,7 @@ class MobileDataMode(unittest.TestCase):
         self.patch(catalog, "latest", lambda build, channel, ios: catalog.Release("0.6.2", "https://x", "v0.6.2"))
         self.patch(catalog, "download", lambda build, channel, release, dest, progress: self.ipa)
         self.patch(install, "shared", lambda ctx: install.Shared(portal.DevCert(b"der", None, "SERIAL", "MID"), []))
-        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: install.Prepared(
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, reuse="": install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.SideStore.SideStore.TEAM123456", original_id="com.SideStore.SideStore",
             name="SideStore", version="0.6.2", build=catalog.SIDESTORE, expires=1900000000, cert_serial="SERIAL",
             info={}, executable="Payload/A.app/A", sidestore_executable=None))

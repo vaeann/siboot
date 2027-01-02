@@ -1024,6 +1024,68 @@ ol.guide li::before { content: counter(g); flex: none; width: 24px; height: 24px
                       font-size: 13px; font-weight: 600; color: var(--accent); }
 ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .popup .lead { font-size: 15px; overflow-wrap: anywhere; }
+/* Ann: the two App ID popups are one popup in two states -- a place
+   left, and none left -- in one dress: the icon in its soft round,
+   title and words centred, and under them the App IDs holding a
+   place but not installed, folded away under one row (her A: a small
+   icon in a round, the title and its small line, the count pill and
+   the chevron, the whole row a pale card). A place left, it starts
+   folded and Install above it is the way; none left, it starts open
+   -- reuse is the only way to install -- with no Report a problem
+   and no Try again, Close alone at the foot. The list under the row
+   is the same either way, each row's Reuse install a pill at its
+   right, never the full-width primary (.btn.primary is width:100%).
+   The fold grows and shrinks by its grid row, so what is under it
+   slides with it instead of jumping. */
+.popup.reuse .head { flex-direction: column; text-align: center; gap: 10px; }
+.popup.reuse .head > .icon { width: 54px; height: 54px; padding: 13px; box-sizing: border-box;
+                              border-radius: 50%; background: rgb(var(--warning-rgb) / .14); }
+.popup.reuse.left .head > .icon { background: rgb(var(--tint) / .12); }
+.popup.reuse .msg { text-align: center; }
+.reuse-fold { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.reuse-toggle { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px;
+                padding: 10px 14px; border: 1px solid var(--hairline); border-radius: 16px;
+                background: var(--control); text-align: left; }
+.reuse-toggle:active { background: rgb(var(--tint) / .12); }
+.reuse-toggle-icon { flex: none; width: 36px; height: 36px; border-radius: 50%;
+                     display: grid; place-items: center;
+                     background: rgb(var(--tint) / .14); color: var(--accent); }
+.reuse-toggle-icon .icon { width: 20px; height: 20px; }
+.reuse-toggle-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.reuse-toggle-title { font-size: 15px; font-weight: 600; line-height: 1.3;
+                      overflow-wrap: anywhere; }
+.reuse-toggle-note { color: var(--secondary); font-size: 13px; line-height: 1.35; }
+.reuse-count { flex: none; margin-left: 0; padding: 3px 10px; border-radius: 999px;
+               white-space: nowrap; font-variant-numeric: tabular-nums; }
+.reuse-toggle .chev { flex: none; width: 20px; height: 20px; color: var(--muted);
+                      transform: rotate(90deg); }
+.reuse-toggle[aria-expanded="true"] .chev { transform: rotate(-90deg); }
+.reuse-body { display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+              transition: grid-template-rows .35s var(--ease), opacity .3s var(--ease),
+                          visibility 0s linear .35s; }
+.reuse-fold.open .reuse-body { grid-template-rows: 1fr; opacity: 1; visibility: visible;
+                               transition: grid-template-rows .35s var(--ease),
+                                           opacity .3s var(--ease); }
+.reuse-body-in { overflow: hidden; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.reuse-list { border: 1px solid var(--hairline); border-radius: 16px; background: var(--control);
+              padding: 4px 14px; display: flex; flex-direction: column; }
+.reuse-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-width: 0; }
+.reuse-row + .reuse-row { border-top: 1px solid var(--hairline); }
+.reuse-icon { flex: none; width: 44px; height: 44px; border-radius: 11px; display: grid; place-items: center;
+              background: var(--blue); color: rgb(var(--onFill-c)); font-size: 20px; font-weight: 700; }
+.reuse-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.reuse-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.reuse-title .badge { margin-left: 0; flex: none; }
+.reuse-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.reuse-bundle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                color: var(--secondary); font-size: 13px; }
+.reuse-expiry { font-size: 13px; white-space: nowrap; }
+.btn.small.pill.reuse-btn { flex: none; width: auto; max-width: 46%; min-height: 36px; padding: 4px 14px;
+                            white-space: normal; line-height: 1.2;
+                            background: var(--blue); color: rgb(var(--onFill-c)); font-size: 14px; }
+.popup.reuse .reuse-note { text-align: center; color: var(--secondary); font-size: 13px; line-height: 1.5; }
+@media (max-width: 360px) { .reuse-icon { display: none; } }
+
 .popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .popup .tip .icon { margin-top: 1px; }
 .popup .wait { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--secondary); }
@@ -1164,7 +1226,7 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
   .spinner, .log-actions .btn.spinning .icon { animation-duration: 2.4s; }
   .reconnect-dots span, .load-dots span { animation: none; opacity: .55; }
   .bar.indet > div { animation: none; width: 100%; opacity: .4; }
-  #collapse-all { transition: none; }
+  #collapse-all, .reuse-body, .reuse-fold.open .reuse-body, .reuse-toggle .chev { transition: none; }
 }
 @keyframes fade { from { opacity: 0; } }
 </style>
@@ -2091,6 +2153,7 @@ const ui = {
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null, latestAsked: null, aniProbeAsked: null,
   log: null, logLoading: false, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
+  reuseOpen: null,   // the App ID popup's folded reuse list, as last tapped: {id, open}
   search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
   custom: null, open: {}, tweak: null, pair: null, checking: false, checkDone: false, hotspotTurning: false, acctList: false, acctShown: null, noteDismissed: null, expiryDismissed: 0,
   // Tools › Location: what's typed in its search, what that found, and which way its map shows
@@ -6649,7 +6712,7 @@ function drawOverlay() {
     sig = shape = 'none';
     build = () => null;
   } else if (S.question) {
-    sig = JSON.stringify([S.question, ui.backupFor]);
+    sig = JSON.stringify([S.question, ui.backupFor, ui.reuseOpen]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
   } else if (S.error_popup) {
@@ -6705,6 +6768,43 @@ function drawOverlay() {
     morph(el, nodesOf(build()));
   }
   el.classList.toggle('show', Array.from(el.children).some(live));
+}
+
+/** Ann's folded reuse list, the same in both App ID popups: her A row
+ *  (icon in a round, title and small line, count pill, chevron) over
+ *  the uninstalled App IDs, each with its Reuse install pill. A place
+ *  left it starts folded, none left open; either way the row folds
+ *  and unfolds it, the chevron turning with it. The body stays in
+ *  the page folded to no height, so opening slides what is under it
+ *  down instead of jumping, and a folded list can't be tapped. */
+function reuseFold(q) {
+  const list = q.reuse || [];
+  const open = ui.reuseOpen && ui.reuseOpen.id === q.id ? ui.reuseOpen.open : !!q.full;
+  const row = a => { const e = expiry(a.expires);
+    return h('div', {class: 'reuse-row'},
+      h('span', {class: 'reuse-icon', 'aria-hidden': 'true'}, raw((a.name || '?').trim().charAt(0).toUpperCase() || '?')),
+      h('div', {class: 'reuse-main'},
+        h('div', {class: 'reuse-title'},
+          h('span', {class: 'reuse-name'}, raw(a.name)),
+          h('span', {class: 'badge not-installed'}, 'Not installed')),
+        h('div', {class: 'reuse-bundle'}, raw(a.identifier)),
+        a.expires && h('div', {class: 'reuse-expiry ' + e.tone}, e.text)),
+      secondary('Reuse install', () => answer(q.id, a.identifier), {small: true, cls: 'pill reuse-btn'})); };
+  return h('div', {class: 'reuse-fold' + (open ? ' open' : '')},
+    h('button', {class: 'reuse-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false',
+                 onclick: () => { ui.reuseOpen = {id: q.id, open: !open}; render(); }},
+      h('span', {class: 'reuse-toggle-icon', 'aria-hidden': 'true'}, icon('refresh')),
+      h('span', {class: 'reuse-toggle-main'},
+        h('span', {class: 'reuse-toggle-title'}, "Reuse an App ID that isn't installed"),
+        h('span', {class: 'reuse-toggle-note'}, 'Takes no new place')),
+      h('span', {class: 'badge reuse-count'}, mix('%@ in all', raw(String(list.length)))),
+      icon('chevron', 'chev')),
+    h('div', {class: 'reuse-body', 'aria-hidden': open ? null : 'true'},
+      h('div', {class: 'reuse-body-in'},
+        h('div', {class: 'reuse-list'}, list.map(row)),
+        h('p', {class: 'reuse-note'}, 'Installs the current app under the borrowed bundle ID. ' +
+          'Its name and icon stay the same, and it takes no new place.'),
+        h('p', {class: 'reuse-note'}, 'Installing the original app again later will replace this app.'))));
 }
 
 function questionPopup(q) {
@@ -6771,6 +6871,29 @@ function questionPopup(q) {
     return popup({icon: 'warn', tone: 'warning', title: q.title, body: q.message && h('p', {class: 'msg'}, q.message),
                   actions: [q.options.map(o => secondary(o, () => answer(q.id, o), {danger: o.startsWith('Revoke ')})),
                             closing('Cancel', cancel)]});
+  }
+  if (q.kind === 'app_id') {
+    // One popup, two states (Ann): a place left, Install takes a new
+    // one and the reuse list folds under it; none left, no Install
+    // and the list starts open, Close alone at the foot.
+    const list = q.reuse || [];
+    if (!q.full) return popup({icon: 'about', tone: 'accent', cls: 'reuse left', title: q.title,
+      body: [h('p', {class: 'msg'}, q.message),
+             primary(q.button || 'Install', () => answer(q.id, true)),
+             h('p', {class: 'reuse-note'}, 'Uses a new place, as usual (the default)'),
+             list.length ? reuseFold(q) : null],
+      actions: closing('Cancel', cancel)});
+    return popup({icon: 'warn', tone: 'warning', cls: 'reuse', title: q.title,
+      body: list.length ? [
+        h('p', {class: 'msg'}, mix('This Apple Account has used all %@ App IDs for this week.', raw('10')),
+          q.frees && ' ', q.frees && mix('Another frees up on %@.', raw(q.frees))),
+        h('p', {class: 'msg'}, mix('%@ of them hold a place but aren\'t installed on this iPhone. You can reuse one.',
+                                   raw(String(list.length)))),
+        reuseFold(q)]
+      : [h('p', {class: 'msg'}, 'All 10 for this week are used, and none of them is free to reuse.'),
+         q.frees && h('p', {class: 'msg'}, mix('Another frees up on %@.', raw(q.frees)),
+                      ' ', 'Wait for one to expire, or use another Apple ID.')],
+      actions: closing('Close', cancel)});
   }
   if (q.kind === 'pairing_refused') {
     return popup({icon: 'warn', tone: 'negative', title: q.title,

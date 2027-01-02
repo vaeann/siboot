@@ -963,6 +963,54 @@ class App:
     def guide(self, title, steps, notes, button):
         return self.ask("guide", title, steps=steps, notes=notes, button=button) is True
 
+    def reusable(self, sh, session):
+        """The App IDs holding a place whose app isn't installed, for
+        either App ID popup. What's installed is read from the iPhone
+        itself; when it can't be read, siboot's records stand in, as
+        on the App IDs page. No candidate, no read: the popup that
+        asks about a place left then stands as it always has."""
+        at = install.now()
+        if not any(a.identifier and "*" not in a.identifier
+                   and not (a.expires and a.expires <= at) for a in sh.app_ids):
+            return []
+        try:
+            on = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(session)]
+        except Exception as e:
+            log("install: 没能读手机应用名单判断可复用 App ID（%s），按安装记录判断" % e)
+            on = [e.bundle_id for e in install.installed()]
+        return install.reusable_app_ids(sh.app_ids, [i for i in on if i], at)
+
+    @staticmethod
+    def _reuse_list(free):
+        return [{"name": a.name, "identifier": a.identifier, "expires": a.expires} for a in free]
+
+    def reuse_pick(self, sh, session, frees):
+        """Ann: the week's ten App IDs are used, so the popup lists the
+        ones holding a place whose app isn't installed, each with a
+        Reuse install button; the pick is that App ID's identifier, or
+        None when the popup is closed."""
+        free = self.reusable(sh, session)
+        pick = self.ask("app_id", "Out of App IDs", reuse=self._reuse_list(free), full=True,
+                        frees=day(frees) if frees else "")
+        return pick if pick in [a.identifier for a in free] else None
+
+    def app_id_pick(self, sh, session, name, new, left, nxt):
+        """Ann: a place is left, and the question says so -- Install
+        takes a new one, as it always has; where an App ID holds a
+        place but its app isn't installed, the same popup folds those
+        away under a row that opens the list, and a Reuse install
+        there takes no new place. True: a new place; an identifier:
+        reuse that one; None: cancelled. Nothing to reuse, the
+        question stands exactly as it was."""
+        when = " Another frees up on %s." % day(nxt) if nxt else ""
+        message = "%s uses %d of your %d App IDs left this week.%s" % (name, new, left, when)
+        free = self.reusable(sh, session)
+        if not free:
+            return True if self.confirm("Use an App ID?", message, "Install") else None
+        pick = self.ask("app_id", "Use an App ID?", message, button="Install",
+                        reuse=self._reuse_list(free), full=False)
+        return pick if pick is True or pick in [a.identifier for a in free] else None
+
     # ------------------------------------------------------------ tasks
 
     def busy(self):
@@ -3160,19 +3208,49 @@ class App:
             raise sign_failure(e)
         if build == catalog.CUSTOM:
             known = (custom or {}).get("recognized")
-        if known is None and own is None:
+        # An app installed before under a reused App ID keeps that
+        # identifier: signing it under its own again would take a new
+        # place, or stop at the full ten, and land as a second app.
+        reuse = ""
+        if own is None and not choices["bundle_id"]:
+            try:
+                peek = bundle.peek(ipa)
+            except Exception:
+                peek = None     # signing reads it again and says what's wrong
+            if peek is not None:
+                reuse = next((e.bundle_id for e in install.installed()
+                              if e.reused and e.original_id == peek.id and e.team == team.id
+                              and any(a.identifier == e.bundle_id for a in sh.app_ids)), "")
+        if known is None and own is None and not reuse:
             peek = bundle.peek(ipa)
             cost = install.app_id_cost(sh, choices["bundle_id"] or peek.id, team)
-            if cost:
+            # None left: no question here; signing stops at the full
+            # ten and the reuse popup is the question (Ann).
+            if cost and cost[1]:
                 new, left, nxt = cost
                 self.set_step("sign", WAITING)
-                when = " Another frees up on %s." % day(nxt) if nxt else ""
-                if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (
-                        peek.name, new, left, when), "Install"):
+                # Install takes a new place; a folded list under it
+                # offers the uninstalled ones to reuse instead (Ann).
+                pick = self.app_id_pick(sh, session, peek.name, new, left, nxt)
+                if not pick:
                     raise Cancelled("Install cancelled.")
+                if isinstance(pick, str):
+                    reuse = pick
                 self.set_step("sign", ACTIVE)
         try:
-            prepared = install.sign(ctx, sh, ipa, known, record, kept, own)
+            prepared = install.sign(ctx, sh, ipa, known, record, kept, own, reuse)
+        except install.OutOfAppIds as e:
+            # Ann: no Report a problem and no Try again on this popup;
+            # the list is in it, and Close ends the install.
+            self.set_step("sign", WAITING)
+            pick = self.reuse_pick(sh, session, e.frees)
+            if not pick:
+                raise Cancelled("Install cancelled.")
+            self.set_step("sign", ACTIVE)
+            try:
+                prepared = install.sign(ctx, sh, ipa, known, record, kept, own, pick)
+            except (install.InstallError, portal_mod.PortalError, bundle.BundleError, p12.P12Error) as e2:
+                raise sign_failure(e2)
         except (install.InstallError, portal_mod.PortalError, bundle.BundleError, p12.P12Error) as e:
             raise sign_failure(e)
         self.set_step("sign", DONE)
@@ -3243,7 +3321,8 @@ class App:
             version=prepared.version, build=prepared.build or "",
             shown_version=prepared.shown_version if prepared.shown_version != prepared.version else "",
             channel=c["channel"], ipa=ipa, team=own.team if own else team.id, cert_serial=prepared.cert_serial,
-            signed_by=signed_by, expires=prepared.expires, installed_at=install.now()))
+            signed_by=signed_by, expires=prepared.expires, installed_at=install.now(),
+            reused=prepared.reused))
         if catalog.is_own(build):
             catalog.set_package_bundle_id(build, prepared.original_id)
         try:
@@ -3439,7 +3518,8 @@ class App:
                         raise Failure("%s: its IPA is gone; install it again from the Install tab" % entry.name)
                     try:
                         prepared = install.sign(ctx, sh, entry.ipa, catalog.from_key(entry.build), record,
-                                                customize.of_installed(entry.bundle_id), own)
+                                                customize.of_installed(entry.bundle_id), own,
+                                                entry.bundle_id if entry.reused and own is None else "")
                         if prepared.bundle_id != entry.bundle_id:
                             raise Failure("what signs it now would install it as another app (%s). Install it again "
                                           "from the Install tab" % prepared.bundle_id)
