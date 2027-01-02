@@ -934,11 +934,25 @@ class Page(unittest.TestCase):
         self.assertIn("class: x.key === now.key ? 'on' : null", page)
         self.assertIn(".menu button.on { background: rgb(var(--tint) / .12); }", page)
         self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
-        # Ann: on the package-management page the Add row under the
-        # list lines up with the rows above -- plus in the 28px
-        # app-icon column, label starting where the app names start.
-        self.assertIn(".btn.pkg-add { justify-content: flex-start; gap: 12px; min-height: 48px; padding-left: 14px;", page)
-        self.assertIn(".btn.pkg-add .icon { width: 28px; height: 28px; }", page)
+        # Ann: on the package-management page the Add button under
+        # the list is centred, plus and label together; the
+        # left-aligned row read as off-centre.
+        self.assertIn(".btn.pkg-add { min-height: 48px; color: var(--accent);", page)
+        self.assertNotIn(".btn.pkg-add { justify-content: flex-start;", page)
+        self.assertNotIn(".btn.pkg-add .icon", page)
+        # Ann: the divider is the rows' own border line with
+        # "Hidden" sitting on it -- no capsule, no row of its own,
+        # the line breaking around the word. A little height only
+        # at either end of the list, and the drag pins the height
+        # it started with so slots do not shift mid-drag.
+        self.assertIn(".pkg-divider { position: relative; height: 0;", page)
+        self.assertIn("transform: translate(-50%, -50%);", page)
+        self.assertNotIn(".pkg-divider span { flex: none; padding: 2px 10px; border-radius: 999px;", page)
+        self.assertNotIn(".pkg-divider::before", page)
+        self.assertIn(".pkg-divider:first-child { height: 16px;", page)
+        self.assertIn(".pkg-divider:last-child { height: 16px; }", page)
+        self.assertIn("divider.style.height = heights.get(divider) + 'px';", packages)
+        self.assertIn("divider.style.height = '';", packages)
         # Ann: 正式版/Nightly side by side, not rows one under the
         # other. Stable goes through the language table (正式版 in
         # Chinese); Nightly stays raw English.
@@ -1889,6 +1903,56 @@ class Page(unittest.TestCase):
         self.assertIn("{title: 'Developer portal', back: 'Settings'", page)
         self.assertIn("topBar(tabName(ui.aboutFrom), ui.aboutFrom, true)", page)
         self.assertIn("bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px)", page)
+
+    def test_install_header_says_the_app_id_quota_left(self):
+        # Ann: under the phone's line on Install, one line for what
+        # installs sign with. The Apple ID says the App ID quota left
+        # ("App ID 剩余名额 6 个"), tapping it goes straight to the App
+        # IDs page; an imported certificate (personal or enterprise)
+        # says its time left ("当前证书剩余有效期 87 天") and opens
+        # Tools › Certificates. The quota is the portal's last read;
+        # with none read (a paid team, or never opened) that line
+        # isn't drawn, and no read is started from Install. The
+        # certificate's end comes with the state (owncert's earlier of
+        # certificate and profile), so it needs no read either.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        head = page[page.index("function installHeader()"):page.index("function updateBanner()")]
+        self.assertIn("const cert = signedWith(), left = S.portal && S.portal.left;", head)
+        self.assertIn("if (cert && cert.expires) {", head)
+        self.assertIn("onclick: () => go('tools/certs')", head)
+        self.assertIn("mix('Current certificate valid for %@ more days', raw(String(days)))", head)
+        self.assertIn("'Current certificate has expired'", head)
+        self.assertIn("'Current certificate valid for less than a day'", head)
+        self.assertIn("} else if (!cert && left != null) {", head)
+        self.assertIn("onclick: () => openSettings('portal/app_ids')", head)
+        self.assertIn("mix('App ID quota left: %@', raw(String(left)))", head)
+        self.assertIn("[dotLine(text, tone), known, quota]", head)   # under the phone's line
+        self.assertIn(".brand button.device { background: none; border: 0;", page)
+        # The header redraws when the number lands or changes, when
+        # the signing certificate is switched, and as its days tick.
+        self.assertIn("fill('header', J([S.device, S.self_pair, S.portal && S.portal.left, signedWith(),", page)
+
+    def test_app_id_rows_badge_installed_or_not(self):
+        # Ann: on the App IDs page each name carries a badge after it --
+        # installed in green, not installed in grey. Judged from the
+        # apps read off the iPhone (read when the page opens, after
+        # the portal list, never both tasks at once) and siboot's own
+        # install records until that read lands; a team-signed
+        # identifier and a wildcard both match what's on the phone.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("const appIdInstalled = identifier => {", page)
+        self.assertIn("[...(S.apps || []), ...(S.installed || [])]", page)
+        self.assertIn("identifier.endsWith('*')", page)
+        self.assertIn("/^[0-9A-Z]{10}$/", page)
+        self.assertIn("h('span', {class: 'appid-title'}, raw(a.name),", page)
+        self.assertIn("'badge ' + (on ? 'installed' : 'not-installed')", page)
+        self.assertIn("on ? 'Installed' : 'Not installed'", page)
+        self.assertIn(".badge.installed { color: var(--positive);", page)
+        self.assertIn(".badge.not-installed { color: var(--muted);", page)
+        self.assertIn("if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids);", page)
+        self.assertIn("S.app_ids, S.certs, S.apps, S.installed,", page)   # redraws when the read lands
 
     def test_every_picked_package_card_says_package(self):
         # The built-in package row and the custom picked card (source

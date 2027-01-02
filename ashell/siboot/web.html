@@ -198,6 +198,14 @@ a { color: var(--accent); text-decoration: none; }
 .dotline { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--secondary); }
 .dotline.centered { display: flex; justify-content: center; }
 .brand .device { color: var(--secondary); font-size: 13px; margin-top: -4px; }
+/* Ann: the App ID quota left (or the current certificate's time
+   left), a small line under the phone's. The padding is the tap
+   area, pulled back by the margin so the line keeps the device
+   line's spacing. */
+.brand button.device { background: none; border: 0; padding: 6px 10px; margin: -10px 0 -6px;
+                       display: inline-flex; align-items: center; gap: 2px; }
+.brand button.device .icon { width: 14px; height: 14px; }
+.brand button.device:active { opacity: .6; }
 .brand .note { color: var(--secondary); font-size: 15px; font-style: italic; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; transition: color .5s; }
 .page-title { text-align: center; font-size: 34px; font-weight: 500; margin: 0; padding-top: 4px; }
@@ -398,27 +406,34 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row.pkg.tappable:active { background: var(--control); }
 .row.pkg.tappable:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
 .row.pkg .chev { flex: none; color: var(--muted); }
-/* Ann: the Add row under the package list lines up with the rows
-   above -- its plus sits in the 28px app-icon column and its label
-   starts where the app names start (14px padding, 28px icon, 12px
-   gap; the button's border matches the rows' border). The two-class
-   selector outranks .btn's centred content. */
-.btn.pkg-add { justify-content: flex-start; gap: 12px; min-height: 48px; padding-left: 14px;
-               color: var(--accent); font-size: 17px; font-weight: 500; }
-.btn.pkg-add .icon { width: 28px; height: 28px; }
+/* Ann: the Add button under the package list is centred, plus and
+   label together in the middle (the left-aligned row read as
+   off-centre). Only its height and type differ from .btn. */
+.btn.pkg-add { min-height: 48px; color: var(--accent); font-size: 17px; font-weight: 500; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
                     will-change: transform; cursor: grabbing; }
-/* Ann: one list with a divider -- shown packages above it, hidden
-   ones greyed below it, no restore button; in Edit a row dragged
-   across the divider hides or shows again. The divider is always
-   there while any package is, so there is somewhere to drag to. */
-.pkg-divider { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+/* Ann: one list, and the divider is the rows' own border line --
+   shown packages above it, hidden ones greyed below it, no restore
+   button; in Edit a row dragged across the line hides or shows
+   again. "Hidden" sits on the line itself, the line breaking
+   around the word, no capsule and no row of its own: the divider
+   is nought tall and the word centres on the border above it.
+   The word's background is the rows' background, so the line
+   stops at the word instead of striking through it. At either
+   end of the list there is no row border to sit on, so the
+   divider takes a little height there and draws the line itself
+   (first) or keeps the word inside the list (last). Always there
+   while any package is, so there is somewhere to drag to. */
+.pkg-divider { position: relative; height: 0; z-index: 1; pointer-events: none;
                color: var(--accent); font-size: 13px; font-weight: 600;
                -webkit-user-select: none; user-select: none; }
-.pkg-divider::before, .pkg-divider::after { content: ''; flex: 1;
-               border-top: 1px solid var(--hairline2); }
-.pkg-divider span { flex: none; padding: 2px 10px; border-radius: 999px;
-               background: rgb(var(--tint) / .10); }
+.pkg-divider span { position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%);
+               padding: 0 8px; line-height: 1.2; white-space: nowrap;
+               background: linear-gradient(rgb(var(--tint) / .03), rgb(var(--tint) / .03)),
+                           var(--card); }
+.pkg-divider:first-child { height: 16px; border-bottom: 1px solid var(--hairline); }
+.pkg-divider:first-child span { top: 100%; }
+.pkg-divider:last-child { height: 16px; }
 .row.pkg.pkg-hidden { color: var(--muted); }
 .row.pkg.pkg-hidden .appicon { opacity: .55; }
 .row.pkg.pkg-hidden .badge { opacity: .7; }
@@ -696,6 +711,11 @@ html[data-scheme="dark"] .row.record-row .record-help { color: #409cff; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--tint) / .12); vertical-align: 1px; }
+/* Ann: an App ID's installed / not installed badge, after its name. */
+.appid-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.appid-title .badge { margin-left: 0; flex: none; }
+.badge.installed { color: var(--positive); background: rgb(var(--positive-rgb) / .14); }
+.badge.not-installed { color: var(--muted); background: rgb(128 128 128 / .14); }
 .subhead { font-size: 15px; font-weight: 600; color: var(--text); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
@@ -2609,7 +2629,7 @@ function track(old, next) {
   if (!old) return;
   if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = ui.latestAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
-  if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
+  if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; delete ui.loaded['settings/portal/app_ids']; }
   if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
   if (old.app_ids && !next.app_ids) delete ui.loaded['tools/entitlements'];
   if (old.portal && !next.portal) delete ui.loaded['settings/portal'];
@@ -2787,7 +2807,8 @@ function render() {
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', 'top' + busy(), topBar);
-    fill('header', J([S.device, S.self_pair]), installHeader);
+    fill('header', J([S.device, S.self_pair, S.portal && S.portal.left, signedWith(),
+                      Math.floor(Date.now() / 86400000)]), installHeader);
     fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
     fill('app', J([S.choice, S.builds, S.custom, S.customized, S.customizable, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), ui.keptOpen, S.downloads]), appCard);
     fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing, ui.noteDismissed, (S.settings || {}).auto_hotspot, (S.settings || {}).hotspot_tip]), requirement);
@@ -2896,7 +2917,11 @@ function autoload(r) {
   const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
-  if (r.startsWith('settings/portal')) load('portal', !!a.email);
+  if (r === 'settings/portal') load('portal', !!a.email);
+  // Ann: the App IDs page badges each App ID installed or not, judged
+  // from the phone's apps -- read them once the list itself is in
+  // (the portal task first, this after it, never both at once).
+  if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids);
   if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && near);
   if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && near);
   if (r === 'tools/pairing') load('targets', S.targets == null && near);
@@ -2965,10 +2990,33 @@ function drawTabbar() {
 
 function installHeader() {
   const d = S.device, [text, tone] = reachStatus(d);
-  // Two lines: the state, then the phone itself in small type under it.
+  // The state, then the phone itself in small type under it, then
+  // (Ann) one line for what installs sign with: the Apple ID says
+  // the App ID quota left, opening the App IDs page; an imported
+  // certificate (personal or enterprise) says how long it has left,
+  // opening Tools › Certificates. The quota is the portal's last
+  // read (kept in its cache, shown at once when siboot starts); no
+  // read is started from here, and a paid team -- or one never
+  // read -- has no number to show. The certificate's end is the
+  // earlier of the certificate and its profile (owncert), already
+  // in the state, so this line needs no read either.
   const known = d.paired && (d.name || d.ios)
     ? h('div', {class: 'device'}, raw([d.name, d.ios && 'iOS ' + d.ios].filter(Boolean).join(' · '))) : null;
-  return brand('SibootLogo', raw('siboot V'), [dotLine(text, tone), known]);
+  const cert = signedWith(), left = S.portal && S.portal.left;
+  let quota = null;
+  if (cert && cert.expires) {
+    const s = cert.expires - Date.now() / 1000, days = Math.floor(s / 86400);
+    quota = h('button', {class: 'device', type: 'button', onclick: () => go('tools/certs')},
+      s <= 0 ? 'Current certificate has expired'
+        : days < 1 ? 'Current certificate valid for less than a day'
+        : mix('Current certificate valid for %@ more days', raw(String(days))),
+      icon('chevron', 'muted'));
+  } else if (!cert && left != null) {
+    quota = h('button', {class: 'device', type: 'button',
+      onclick: () => openSettings('portal/app_ids')},
+      mix('App ID quota left: %@', raw(String(left))), icon('chevron', 'muted'));
+  }
+  return brand('SibootLogo', raw('siboot V'), [dotLine(text, tone), known, quota]);
 }
 
 /** A newer siboot is published, as SideInstaller's banner says it. Closed for this start. */
@@ -3080,6 +3128,12 @@ function packagesBody() {
     for (const x of items()) if (x._flip) { x._flip.cancel(); x._flip = null; }
     const heights = new Map(items().map(x => [x, x.offsetHeight]));
     const height = heights.get(row);
+    /* The divider is taller at either end of the list; pin the
+       height it started with, or dragging the last shown row below
+       it (or the last hidden one above) would shift every slot
+       mid-drag. Letting go hands the height back to the CSS. */
+    const divider = items().find(x => x.dataset.divider);
+    if (divider) divider.style.height = heights.get(divider) + 'px';
     const boxTop = () => box.getBoundingClientRect().top + box.clientTop;
     const slots = () => {
       let y = boxTop();
@@ -3151,6 +3205,7 @@ function packagesBody() {
         row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],
                     {duration: 180, easing: EASE});
       row.style.transform = '';
+      if (divider) divider.style.height = '';
       ui.pkgDragging = false;
       if (!save) return;
       const after = keys(), afterHidden = hiddenKeys();
@@ -5313,7 +5368,7 @@ window.addEventListener('scroll', drawCollapseAll, {passive: true});
 /** The portal's page: its title, the short name of the one it goes back to, what it's drawn from and how. */
 function portalPage() {
   const [part, id] = (ui.portal || '').split('/');
-  const of = [S.account, S.portal, S.app_ids, S.certs, S.device.udid, S.device.name, taskFor('portal'), busy(), ui.search, ui.groups];
+  const of = [S.account, S.portal, S.app_ids, S.certs, S.apps, S.installed, S.device.udid, S.device.name, taskFor('portal'), busy(), ui.search, ui.groups];
   if (!part) return {title: 'Developer portal', back: 'Settings', of, body: portalBody};
   if (id) return {title: (appId(id) || {name: 'App ID'}).name, back: 'App IDs', of, body: () => appIdBody(id)};
   return {title: PORTAL[part].title, back: 'Developer portal', of, body: () => portalList(part)};
@@ -6191,6 +6246,18 @@ function importClient(file) {
 // Certificates'.
 
 const appId = id => (S.app_ids || []).find(a => a.id === id);
+/** Whether an app for this App ID is on the iPhone (Ann's badge): the
+ *  apps read off it, and siboot's own install records for before that
+ *  read lands. An identifier signed for a team is the original with
+ *  the 10-character team after it (sources.is_from's rule); a wildcard
+ *  App ID is used by anything under it. */
+const appIdInstalled = identifier => {
+  const ids = [...(S.apps || []), ...(S.installed || [])].map(a => a.bundle_id).filter(Boolean);
+  if (!identifier) return false;
+  if (identifier.endsWith('*')) return ids.some(id => id.startsWith(identifier.slice(0, -1)));
+  return ids.some(id => id === identifier ||
+    (id.startsWith(identifier + '.') && /^[0-9A-Z]{10}$/.test(id.slice(identifier.length + 1))));
+};
 const portalHas = part => part === 'app_ids' || part === 'certs' ? S[part] : S.portal && S.portal[part];
 const portalRefused = part => S.portal && S.portal.refused[part];
 
@@ -6259,8 +6326,11 @@ const PORTAL = {
       {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
       {placeholder: 'Bundle ID, like com.example.app', enterkeyhint: 'go'}],
       send: (name, identifier) => act('add_app_id', {name, identifier})})],
-    row: a => { const e = expiry(a.expires); return pageRow(raw(a.name), a.expires ? h('span', {class: e.tone}, e.text) : null,
-      () => openSettings('portal/app_ids/' + a.id), {key: a.id, note: a.identifier, strong: true}); },
+    row: a => { const e = expiry(a.expires), on = appIdInstalled(a.identifier);
+      return pageRow(h('span', {class: 'appid-title'}, raw(a.name),
+          h('span', {class: 'badge ' + (on ? 'installed' : 'not-installed')}, on ? 'Installed' : 'Not installed')),
+        a.expires ? h('span', {class: e.tone}, e.text) : null,
+        () => openSettings('portal/app_ids/' + a.id), {key: a.id, note: a.identifier, strong: true}); },
   },
   profiles: {
     title: 'Profiles', none: 'No provisioning profiles.', by: 'name or App ID', other: 'identifier',
