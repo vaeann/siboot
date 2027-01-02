@@ -40,9 +40,9 @@ APPS = (catalog.SIDEINSTALLER, catalog.SIDESTORE, catalog.LIVECONTAINER, catalog
 
 def apps():
     """What can go on their iPhone: the built-in ones Side by Side sets
-    up, packages of the user's, and an IPA of theirs -- the visible
-    install list, without LiveContainer alone or Madeira."""
-    return [b["key"] for b in catalog.visible_packages()
+    up, packages of the user's, and an IPA of theirs -- the install
+    list, without LiveContainer alone or Madeira."""
+    return [b["key"] for b in catalog.packages()
             if b["key"] in APPS or not b["builtin"]]
 STEPS = ("pair", "signin", "download", "sign", "install", "finish")
 FOLDER = "side-by-side"
@@ -145,7 +145,7 @@ class SideBySide:
 
     @staticmethod
     def _fresh(build="", name="", known=None):
-        steps = [k for k in STEPS if known or catalog.is_user(build) or k != "finish"] if build else []
+        steps = [k for k in STEPS if known or catalog.is_own(build) or k != "finish"] if build else []
         return {"app": build, "name": name, "steps": [{"key": k, "title": titles(build)[k], "state": app_mod.PENDING}
                                                       for k in steps],
                 "their": "", "asks": "", "code": None, "left": None, "unseen": False, "error": "", "advice": [],
@@ -219,7 +219,7 @@ class SideBySide:
         account = accounts.in_use() if self.own_account else None
         name = custom["name"] if build == catalog.CUSTOM else catalog.name_of(build)
         known = custom["recognized"] if build == catalog.CUSTOM else \
-            None if catalog.is_user(build) else build
+            None if catalog.is_own(build) else build
         run = self._fresh(build, name, known)
 
         def job(app):
@@ -305,7 +305,7 @@ class SideBySide:
                 ipa, _ = app.get_build(build, {"channel": channel, "version": None}, theirs["ios"],
                                        "connect the VPN that reaches GitHub, then try again.")
                 self._runs_on(theirs["ios"], name, bundle.peek(ipa).minimum_os)
-                if catalog.is_user(build):
+                if catalog.is_own(build):
                     peek, names = bundle.peek(ipa), bundle.names(ipa)
                     known = catalog.recognize(peek.id, any(
                         "/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n

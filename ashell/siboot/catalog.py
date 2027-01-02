@@ -99,12 +99,16 @@ NO_BETA = "Couldn't get the SideInstaller beta (%s). Try again in a few minutes.
 
 
 # ---------------------------------------------------------- install packages
-# The Install tab's list is the user's to arrange (Ann): built-in packages
-# can be hidden and restored, packages of their own added from a GitHub
-# repository (its stable release, and its nightly when it has one) or a
-# fixed IPA link, and the visible ones reordered. Custom .ipa -- picking a
-# local file -- always stays, last. Kept in install-packages.json beside
-# the sources list; nothing here needs a GitHub token (public releases).
+# The Install tab's list is the user's to arrange (Ann): every package
+# on it can be edited and deleted, built-in ones included -- there is
+# no hiding and no restore list. A built-in edited onto another source
+# is a package of the user's from then on, under its old key; editing
+# it back onto its own source makes it the built-in again. Packages of
+# their own are added from a GitHub repository (its stable release,
+# and its nightly when it has one) or a fixed IPA link, and the list
+# reordered. Custom .ipa -- picking a local file -- always stays,
+# last. Kept in install-packages.json beside the sources list; nothing
+# here needs a GitHub token (public releases).
 
 PACKAGES_FILE = "install-packages.json"
 _packages_lock = threading.Lock()
@@ -144,9 +148,30 @@ def _clean_custom(item):
             "channels": channels}
 
 
+def _clean_edited(key, item):
+    """A built-in as the user edited it: {name} alone for a rename (its
+    own source, and everything special about it, stays), or a whole
+    entry of their own once it points somewhere else."""
+    if key not in ALL or key == CUSTOM or not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if item.get("kind") not in ("repo", "link"):
+        return {"name": name.strip()[:40]}
+    entry = _clean_custom(dict(item, key="user-000000"))
+    if entry is None:
+        return None
+    del entry["key"]
+    entry["name"] = name.strip()[:40]
+    return entry
+
+
 def _saved_packages():
-    """The saved list, normalized: {order, hidden, custom}. A missing or
-    unreadable file is the built-in list as it always was."""
+    """The saved list, normalized: {order, removed, edited, custom}. A
+    missing or unreadable file is the built-in list as it always was.
+    A built-in hidden by an older siboot V is removed now (Ann: no
+    hiding any more), so it stays off the list instead of coming back."""
     path = state.path(PACKAGES_FILE)
     try:
         st = os.stat(path)
@@ -170,7 +195,17 @@ def _saved_packages():
         if entry and entry["key"] not in seen:
             seen.add(entry["key"])
             custom.append(entry)
-    known = list(ALL) + [e["key"] for e in custom]
+    removed = []
+    for field in ("removed", "hidden"):
+        for k in (saved.get(field) if isinstance(saved.get(field), list) else []):
+            if k in ALL and k != CUSTOM and k not in removed:
+                removed.append(k)
+    edited = {}
+    for key, item in (saved.get("edited") if isinstance(saved.get("edited"), dict) else {}).items():
+        entry = _clean_edited(key, item)
+        if entry and key not in removed:
+            edited[key] = entry
+    known = [k for k in ALL if k not in removed] + [e["key"] for e in custom]
     order = []
     for key in (saved.get("order") if isinstance(saved.get("order"), list) else []):
         if key in known and key not in order and key != CUSTOM:
@@ -179,9 +214,7 @@ def _saved_packages():
         if key != CUSTOM and key not in order:
             order.append(key)
     order.append(CUSTOM)
-    hidden = [k for k in (saved.get("hidden") if isinstance(saved.get("hidden"), list) else [])
-              if k in ALL and k != CUSTOM]
-    out = {"order": order, "hidden": list(dict.fromkeys(hidden)), "custom": custom}
+    out = {"order": order, "removed": removed, "edited": edited, "custom": custom}
     with _packages_lock:
         _packages_cache[0], _packages_cache[1] = mark, json.loads(json.dumps(out))
     return out
@@ -194,31 +227,33 @@ def _write_packages(saved):
 
 
 def packages(madeira_stable_released=False):
-    """Every install package in the user's order, hidden ones marked:
-    {key, name, short, channels, builtin, hidden, kind, repo, url}."""
+    """Every install package in the user's order: {key, name, short,
+    channels, builtin, edited, own, kind, repo, url}. `own` is a
+    package that comes from where the user pointed it -- one they
+    added, or a built-in they edited onto another source; a built-in
+    only renamed keeps its own source and `own` stays False."""
     saved = _saved_packages()
     own = {e["key"]: e for e in saved["custom"]}
     out = []
     for key in saved["order"]:
         if key in own:
             e = own[key]
-            out.append(dict(e, short=e["name"], builtin=False, hidden=False))
-        else:
-            out.append({"key": key, "name": NAMES[key], "short": SHORT[key],
-                        "channels": _builtin_channels(key, madeira_stable_released),
-                        "builtin": True, "hidden": key in saved["hidden"],
-                        "kind": "repo" if key in REPOS else "link" if key == ALTSTORE else "builtin",
-                        "repo": REPOS.get(key, ""), "url": ALTSTORE_SOURCE if key == ALTSTORE else "",
-                        "bundle_id": BUNDLE_IDS.get(key, ""), "version": ""})
+            out.append(dict(e, short=e["name"], builtin=False, edited=False, own=True))
+            continue
+        entry = {"key": key, "name": NAMES[key], "short": SHORT[key],
+                 "channels": _builtin_channels(key, madeira_stable_released),
+                 "builtin": True, "edited": False, "own": False,
+                 "kind": "repo" if key in REPOS else "link" if key == ALTSTORE else "builtin",
+                 "repo": REPOS.get(key, ""), "url": ALTSTORE_SOURCE if key == ALTSTORE else "",
+                 "asset": ASSETS.get(key, ""), "nightly_asset": ASSETS.get(key, ""),
+                 "bundle_id": BUNDLE_IDS.get(key, ""), "version": ""}
+        edited = saved["edited"].get(key)
+        if edited:
+            entry.update(name=edited["name"], short=edited["name"], edited=True)
+            if edited.get("kind") in ("repo", "link"):
+                entry.update(edited, own=True)
+        out.append(entry)
     return out
-
-
-def visible_packages(madeira_stable_released=False):
-    return [p for p in packages(madeira_stable_released) if not p["hidden"]]
-
-
-def hidden_packages(madeira_stable_released=False):
-    return [p for p in packages(madeira_stable_released) if p["hidden"]]
 
 
 def package(key):
@@ -227,6 +262,13 @@ def package(key):
 
 def is_user(key):
     return isinstance(key, str) and key.startswith("user-") and package(key) is not None
+
+
+def is_own(key):
+    """A package from where the user pointed it (added, or a built-in
+    edited onto another source): known by its IPA, not by its key."""
+    p = package(key)
+    return p is not None and p["own"]
 
 
 def all_keys():
@@ -256,7 +298,7 @@ def channels(build, madeira_stable_released=False):
     0.2.0 on is out; a package of the user's, the ones its repository was
     found to have when it was added."""
     p = package(build)
-    if p is not None and not p["builtin"]:
+    if p is not None and p["own"]:
         return list(p["channels"])
     return _builtin_channels(build, madeira_stable_released)
 
@@ -270,9 +312,9 @@ def package_icon_path(key):
 
 
 def package_icon(key):
-    """Where the page gets a user package's icon (extracted from its IPA
+    """Where the page gets an own package's icon (extracted from its IPA
     once downloaded), or "" while there is none."""
-    if not is_user(key):
+    if not is_own(key):
         return ""
     try:
         return "api/package-icon/%s.png?v=%d" % (key, os.stat(package_icon_path(key)).st_mtime_ns)
@@ -291,6 +333,10 @@ def set_package_version(key, version):
             e["version"] = version.strip()[:40]
             _write_packages(saved)
             return
+    e = saved["edited"].get(key)
+    if e and e.get("kind") == "link" and e.get("version") != version:
+        e["version"] = version.strip()[:40]
+        _write_packages(saved)
 
 
 def set_package_bundle_id(key, bundle_id):
@@ -304,40 +350,40 @@ def set_package_bundle_id(key, bundle_id):
             e["bundle_id"] = bundle_id[:160]
             _write_packages(saved)
             return
+    e = saved["edited"].get(key)
+    if e and e.get("kind") in ("repo", "link") and e.get("bundle_id") != bundle_id:
+        e["bundle_id"] = bundle_id[:160]
+        _write_packages(saved)
 
 
 def remove_package(key):
-    """The edit list's minus: a package of the user's is deleted, a
-    built-in one hidden (restorable). Custom .ipa stays."""
+    """The edit list's minus: the package is deleted, built-in or not
+    (Ann: no hiding). Its kept downloads stay in Downloads. Custom
+    .ipa stays."""
     saved = _saved_packages()
     if any(e["key"] == key for e in saved["custom"]):
         saved["custom"] = [e for e in saved["custom"] if e["key"] != key]
-        saved["order"] = [k for k in saved["order"] if k != key]
-        _write_packages(saved)
-        try:
-            os.remove(package_icon_path(key))
-        except OSError:
-            pass
-    elif key in ALL and key != CUSTOM and key not in saved["hidden"]:
-        saved["hidden"].append(key)
-        _write_packages(saved)
-
-
-def restore_package(key):
-    saved = _saved_packages()
-    if key in saved["hidden"]:
-        saved["hidden"] = [k for k in saved["hidden"] if k != key]
-        _write_packages(saved)
+    elif key in ALL and key != CUSTOM and key not in saved["removed"]:
+        saved["removed"].append(key)
+        saved["edited"].pop(key, None)
+    else:
+        return
+    saved["order"] = [k for k in saved["order"] if k != key]
+    _write_packages(saved)
+    try:
+        os.remove(package_icon_path(key))
+    except OSError:
+        pass
 
 
 def reorder_packages(keys):
-    """The visible packages in a new order (the edit list's drag). Hidden
-    ones keep their place after them; Custom .ipa stays last."""
+    """The packages in a new order (the edit list's drag); Custom .ipa
+    stays last."""
     saved = _saved_packages()
-    visible = [k for k in saved["order"] if k not in saved["hidden"] and k != CUSTOM]
-    if sorted(keys) != sorted(visible) or len(keys) != len(visible):
+    shown = [k for k in saved["order"] if k != CUSTOM]
+    if sorted(keys) != sorted(shown) or len(keys) != len(shown):
         raise CatalogError("That list isn't the install packages any more.")
-    saved["order"] = list(keys) + [k for k in saved["order"] if k in saved["hidden"]] + [CUSTOM]
+    saved["order"] = list(keys) + [CUSTOM]
     _write_packages(saved)
 
 
@@ -429,12 +475,12 @@ def package_releases(build, ios="27.0"):
     (LiveContainer's doesn't). Raises CatalogError when it can't be
     read."""
     p = package(build)
-    if p is None or build == CUSTOM or p["kind"] == "link" and build != ALTSTORE:
+    if p is None or build == CUSTOM or p["kind"] == "link" and (p["own"] or build != ALTSTORE):
         return {}
-    if build == ALTSTORE:
+    if build == ALTSTORE and not p["own"]:
         found = altstore_versions(ios)
         return {STABLE: {"version": found[0].version, "date": found[0].date}} if found else {}
-    if build == MADEIRA:
+    if build == MADEIRA and not p["own"]:
         out = {}
         for channel in channels(build, True):
             try:
@@ -445,7 +491,7 @@ def package_releases(build, ios="27.0"):
                 raise
             out[channel] = {"version": r.version, "date": r.date}
         return out
-    if BETA and build == SIDEINSTALLER:
+    if BETA and build == SIDEINSTALLER and not p["own"]:
         r = beta_release()
         return {STABLE: {"version": r.version, "date": r.date}}
     repo = p.get("repo") or ""
@@ -556,9 +602,9 @@ def add_package(name, kind, address, bundle_id=""):
     taken = {p["name"].lower() for p in packages()}
     if entry["name"].lower() in taken:
         raise CatalogError("There's already a package called %s." % entry["name"])
-    for e in saved["custom"]:
-        if (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or \
-                (entry["kind"] == "link" and e["url"] == entry["url"]):
+    for e in packages():
+        if e["own"] and ((entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or
+                (entry["kind"] == "link" and e["url"] == entry["url"])):
             raise CatalogError("You've already added that one as %s." % e["name"])
     entry = dict(entry, key="user-" + uuid.uuid4().hex[:12])
     saved["custom"].append(entry)
@@ -590,18 +636,25 @@ def add_from_source(name, bundle_id, urls):
     """A source app onto the Install list as its GitHub repository
     (Ann): added at once, stable and nightly found there as any
     repository package. (entry, added) -- an app already there, by
-    bundle ID or repository, is returned as it stands, a hidden
-    built-in restored. None when no version link names a repository."""
+    bundle ID or repository, is returned as it stands; a built-in the
+    user deleted comes back, since adding it is asking for it again.
+    None when no version link names a repository."""
     repo = next((r for r in (repo_from_url(u) for u in urls or []) if r), "")
     for p in packages():
         if bundle_id and p.get("bundle_id") == bundle_id or repo and p.get("repo", "").lower() == repo.lower():
-            if p["hidden"]:
-                restore_package(p["key"])
-                p = package(p["key"])
-            if not p["builtin"] and bundle_id and not p.get("bundle_id"):
+            if p["own"] and bundle_id and not p.get("bundle_id"):
                 set_package_bundle_id(p["key"], bundle_id)
                 p = package(p["key"])
             return p, False
+    saved = _saved_packages()
+    for key in ALL:
+        if key in saved["removed"] and (
+                bundle_id and BUNDLE_IDS.get(key) == bundle_id
+                or repo and REPOS.get(key, "").lower() == repo.lower()):
+            saved["removed"] = [k for k in saved["removed"] if k != key]
+            saved["order"] = [k for k in saved["order"] if k != CUSTOM] + [key, CUSTOM]
+            _write_packages(saved)
+            return package(key), True
     if not repo:
         return None
     wanted = (name or repo.split("/")[-1]).strip()[:40]
@@ -619,45 +672,70 @@ def _kept_of(key):
     return [(p, k) for p, k in all_kept() if k.get("build") == key]
 
 
+def _default_source(key, kind, address):
+    """Whether kind/address is a built-in's own source, as it came."""
+    if kind == "repo":
+        repo = _repo_of(address.strip())
+        return repo is not None and repo.lower() == REPOS.get(key, "").lower()
+    return key == ALTSTORE and address.strip() == ALTSTORE_SOURCE
+
+
 def edit_package(key, name, kind, address):
-    """A package of the user's, edited in place: same key and place in
-    the list, checked again where it now comes from. Renaming carries
-    its kept downloads along; pointing it somewhere else drops them
-    and its icon, so the old package is never installed in its place."""
+    """A package edited in place, built-in or the user's (Ann): same
+    key and place in the list. A rename alone is saved as it stands,
+    with no asking GitHub; pointing it somewhere else is checked
+    there first, drops its kept downloads and icon so the old package
+    is never installed in its place, and makes it a package of the
+    user's. A built-in pointed back at its own source is the built-in
+    again, with everything special about it."""
+    old = package(key)
+    if old is None or key == CUSTOM:
+        raise CatalogError("That package is gone.")
+    wanted = name.strip()[:40] or (NAMES[key] if old["builtin"] and not old["own"] else old["name"])
+    if wanted.lower() in {p["name"].lower() for p in packages() if p["key"] != key}:
+        raise CatalogError("There's already a package called %s." % wanted)
     saved = _saved_packages()
-    old = next((e for e in saved["custom"] if e["key"] == key), None)
-    if old is None:
-        raise CatalogError("That package isn't one you added.")
-    entry = dict(check_package(name, kind, address), key=key)
-    taken = {p["name"].lower() for p in packages() if p["key"] != key}
-    if entry["name"].lower() in taken:
-        raise CatalogError("There's already a package called %s." % entry["name"])
-    for e in saved["custom"]:
-        if e["key"] == key:
-            continue
-        if (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or \
-                (entry["kind"] == "link" and e["url"] == entry["url"]):
-            raise CatalogError("You've already added that one as %s." % e["name"])
-    source_changed = (old["kind"], old["repo"], old["url"]) != (entry["kind"], entry["repo"], entry["url"])
-    if not source_changed:
-        entry["version"] = old.get("version", "")
-        entry["bundle_id"] = old.get("bundle_id", "")
     kept = _kept_of(key)
-    saved["custom"] = [entry if e["key"] == key else e for e in saved["custom"]]
-    _write_packages(saved)
-    if source_changed:
+
+    def store(entry):
+        """entry: the edited form to save, or None for a built-in back
+        as it came."""
+        if old["builtin"]:
+            if entry is None:
+                saved["edited"].pop(key, None)
+            else:
+                saved["edited"][key] = entry
+        else:
+            saved["custom"] = [dict(entry, key=key) if e["key"] == key else e
+                               for e in saved["custom"]]
+        _write_packages(saved)
+
+    def drop_kept():
         for path, _ in kept:
-            for p in (path, _info_path(path)):
+            for f in (path, _info_path(path)):
                 try:
-                    os.remove(p)
+                    os.remove(f)
                 except OSError:
                     pass
         try:
             os.remove(package_icon_path(key))
         except OSError:
             pass
-    elif entry["name"] != old["name"]:
-        old_stem, new_stem = _stem_of(old["name"], key), _stem_of(entry["name"], key)
+
+    def carry_kept():
+        """A rename carries its kept downloads along, under the new
+        name; a built-in's file name is fixed, so only what it says
+        inside changes."""
+        if wanted == old["name"]:
+            return
+        if old["builtin"]:
+            for path, info in kept:
+                try:
+                    state.write_private(_info_path(path), json.dumps(dict(info, name=wanted)))
+                except OSError:
+                    pass
+            return
+        old_stem, new_stem = _stem_of(old["name"], key), _stem_of(wanted, key)
         for path, info in kept:
             base = os.path.basename(path)
             if not base.startswith(old_stem):
@@ -668,17 +746,45 @@ def edit_package(key, name, kind, address):
             try:
                 os.rename(path, moved)
                 os.rename(_info_path(path), _info_path(moved))
-                info = dict(info, name=entry["name"])
-                state.write_private(_info_path(moved), json.dumps(info))
+                state.write_private(_info_path(moved), json.dumps(dict(info, name=wanted)))
             except OSError:
                 pass
+
+    if old["builtin"] and _default_source(key, kind, address):
+        store(None if wanted == NAMES[key] else {"name": wanted})
+        if old["own"]:
+            drop_kept()
+        else:
+            carry_kept()
+        return package(key)
+    here = _repo_of(address.strip()) if kind == "repo" else address.strip()
+    there = old["repo"] if old["kind"] == "repo" else old["url"]
+    same = kind == old["kind"] and here is not None and \
+        (here.lower() == there.lower() if kind == "repo" else here == there)
+    if same:
+        if old["builtin"]:
+            entry = dict(saved["edited"].get(key) or {}, name=wanted)
+        else:
+            entry = dict(next(e for e in saved["custom"] if e["key"] == key), name=wanted)
+            del entry["key"]
+        store(entry)
+        carry_kept()
+        return package(key)
+    entry = check_package(wanted, kind, address)
+    for e in packages():
+        if e["key"] != key and e["own"] and (
+                (entry["kind"] == "repo" and e["repo"].lower() == entry["repo"].lower()) or
+                (entry["kind"] == "link" and e["url"] == entry["url"])):
+            raise CatalogError("You've already added that one as %s." % e["name"])
+    store(entry)
+    drop_kept()
     return package(key)
 
 
 def minimum_ios(build):
     """The oldest iOS it runs on, when newer than siboot needs: Madeira's JIT
     helper needs iOS 26."""
-    return 26 if build == MADEIRA else None
+    return 26 if build == MADEIRA and not is_own(build) else None
 
 
 def recognize(bundle_id, sidestore_inside):
@@ -729,7 +835,7 @@ def downloads_dir():
 def kept_path(build, channel, picked=None):
     """Where `build` on `channel` is kept; `picked` names a version picked
     under Advanced (kept apart from the newest)."""
-    beta = BETA and build == SIDEINSTALLER and not picked
+    beta = BETA and build == SIDEINSTALLER and not picked and not is_own(build)
     suffix = "-nightly" if channel == NIGHTLY else "-beta" if beta else ""
     stem = STEMS.get(build)
     if stem is None:
@@ -944,6 +1050,9 @@ def repo_gone(repo):
 def latest(build, channel, ios):
     """The newest `build` on `channel` that runs on iOS `ios` ("27.2"),
     without downloading it."""
+    entry = package(build)
+    if entry is not None and entry["own"]:
+        return _user_latest(entry, channel)
     if build == ALTSTORE:
         found = altstore_versions(ios)
         if not found:
@@ -966,8 +1075,6 @@ def latest(build, channel, ios):
             MADEIRA_REPO, tag, version), tag)
     if build == CUSTOM:
         raise CatalogError("A custom IPA isn't downloaded.")
-    if is_user(build):
-        return _user_latest(package(build), channel)
     if BETA and build == SIDEINSTALLER:
         return beta_release()
     repo, asset = REPOS[build], ASSETS[build]
@@ -1061,9 +1168,10 @@ def beta_release():
 def versions(build, channel, ios):
     """The versions the Advanced picker offers for `build` on `channel`,
     newest first."""
-    if build == ALTSTORE:
+    entry = package(build)
+    if build == ALTSTORE and not (entry and entry["own"]):
         return altstore_versions(ios)
-    if build == MADEIRA and channel == NIGHTLY:
+    if build == MADEIRA and channel == NIGHTLY and not (entry and entry["own"]):
         return madeira_builds(10)
     if build == CUSTOM:
         return []
@@ -1088,8 +1196,7 @@ def versions(build, channel, ios):
         found.version = _release_version(release, asset, NIGHTLY)
         found.date = str(asset.get("updated_at") or release.get("published_at") or "")[:10]
         return [found]
-    if is_user(build):
-        entry = package(build)
+    if entry is not None and entry["own"]:
         if entry["kind"] != "repo":
             return []
         out = []

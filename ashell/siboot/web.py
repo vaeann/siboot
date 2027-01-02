@@ -297,8 +297,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"siboot": True, "boot": app_mod.boot_id(), "busy": app.busy(), "front": web.front(),
                                "awake": awake.on(),
                                "pid": os.getpid()})
-        icon = re.fullmatch(r"/api/package-icon/(user-[0-9a-f]+)\.png", route)
-        if icon and catalog.is_user(icon[1]):
+        icon = re.fullmatch(r"/api/package-icon/([\w-]+)\.png", route)
+        if icon and catalog.is_own(icon[1]):
             try:
                 with open(catalog.package_icon_path(icon[1]), "rb") as f:
                     return self._send(200, f.read(), "image/png", "private, max-age=86400")
@@ -658,7 +658,7 @@ def action(app, r, web):
                                                          alone=r.get("alone") is True))
     try:
         if a == "choose":
-            app.choose_build(catalog.from_key(_s(r, "build")) or catalog.visible_packages()[0]["key"],
+            app.choose_build(catalog.from_key(_s(r, "build")) or catalog.packages()[0]["key"],
                              catalog.NIGHTLY if _s(r, "channel") == catalog.NIGHTLY else catalog.STABLE)
             return ok
         if a == "package_add":
@@ -670,9 +670,6 @@ def action(app, r, web):
                 "link" if _s(r, "kind") == "link" else "repo", _s(r, "address"))}
         if a == "package_remove":
             app.remove_package(_s(r, "build"))
-            return ok
-        if a == "package_restore":
-            app.restore_package(_s(r, "build"))
             return ok
         if a == "package_order":
             keys = r.get("builds")

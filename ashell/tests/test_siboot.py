@@ -900,19 +900,33 @@ class Page(unittest.TestCase):
         packages = page[page.index("function packagesBody()"):page.index("function segment(")]
         self.assertNotIn("updateTag", packages)
         self.assertNotIn("updateBadge", packages)
-        # Ann: in the open list the Update badge follows the name,
-        # Repository/Direct link share one column, and the tick
-        # keeps its slot on unchosen rows too, so nothing shifts.
-        # The Edit row's icon centres in the app-icon column.
-        # One geometry written on both the folded row and the list
-        # rows -- subgrid left the list shifted on the phone.
+        # Ann: built-ins delete and edit like one's own -- no hiding,
+        # no Hidden group, no restore; every row opens its form with
+        # its source filled in, and the minus asks Delete for all.
+        self.assertNotIn("hidden_builds", page)
+        self.assertNotIn("package_restore", page)
+        self.assertNotIn("'Hidden'", packages)
+        self.assertNotIn("if (!b.builtin)", packages)
+        self.assertIn("const source = b => b.kind === 'repo' ? b.repo : b.url;", packages)
+        self.assertIn("onclick: () => localPopup({title: mix('Delete %@?', raw(b.name))", packages)
+        self.assertIn("'aria-label': tr('Delete') + ' ' + b.name", packages)
+        # Ann: in the open list the Update badge follows the name
+        # and Repository/Direct link sit at the right edge -- no
+        # tick column taking room; the picked row is highlighted
+        # instead. The Edit row's icon centres in the app-icon
+        # column. One geometry written on both the folded row and
+        # the list rows -- subgrid left the list shifted on the
+        # phone.
         self.assertIn(".field.picker, .menu button { display: grid; "
-                      "grid-template-columns: 28px minmax(0, 1fr) auto 24px;", page)
+                      "grid-template-columns: 28px minmax(0, 1fr) auto;", page)
         self.assertIn("column-gap: 12px; padding: 10px 14px; }", page)
         self.assertNotIn("grid-template-columns: subgrid", page)
         self.assertIn("h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(x)), updateTag(x))", page)
         self.assertIn("h('span', {class: 'source-slot'}, sourceBadge(x))", page)
-        self.assertIn("h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick'))", page)
+        self.assertNotIn("tick-slot", page)
+        self.assertNotIn("icon('check', 'tick')", page)
+        self.assertIn("class: x.key === now.key ? 'on' : null", page)
+        self.assertIn(".menu button.on { background: rgb(var(--tint) / .12); }", page)
         self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
         # Ann: on the package-management page the Add row under the
         # list lines up with the rows above -- plus in the 28px
@@ -2647,6 +2661,20 @@ class Page(unittest.TestCase):
         self.assertIn("x._pkgGlide = x.animate(", page)
         self.assertIn("if (ui.pkgDragging && el.hasAttribute && el.hasAttribute('data-pkg')) continue;", page)
         self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
+
+    def test_certificate_rows_are_three_lines(self):
+        # Ann: name, serial and expiry each on its own line; sharing
+        # one line, the expiry wrapped mid-date beside Export/Revoke.
+        # The serial in full, not shortened, and the buttons centred
+        # against the whole row, not up by the name.
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("h('div', {class: 'meta break'}, raw(c.serial)),\n"
+                      "        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text))),", page)
+        self.assertNotIn("c.serial.slice(-6)", page)
+        self.assertIn("class: 'row cert'", page)
+        self.assertIn(".row.cert { align-items: center; }", page)
+        self.assertIn(".row.cert .btn.small { align-self: center; }", page)
 
     def test_edit_packages_is_the_native_navigation_layout(self):
         # Ann, option A: Edit/Done top right as in iOS's own lists; at

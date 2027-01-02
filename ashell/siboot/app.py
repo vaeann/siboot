@@ -766,12 +766,11 @@ class App:
             self._let_sleep()           # the Background keep-alive switch going off stops a hold at once
         with self.lock:
             i = self.i
-            shown = catalog.visible_packages(i["madeira_stable"] is True)
+            shown = catalog.packages(i["madeira_stable"] is True)
             choice = i["choice"]
             if choice is None or choice["build"] not in [b["key"] for b in shown]:
                 first = shown[0]
                 choice = {"build": first["key"], "channel": first["channels"][0], "version": None}
-            hidden = catalog.hidden_packages(i["madeira_stable"] is True)
             self._refresh_package_releases(shown)
             # Apps read from the iPhone count too, not only siboot's own
             # install records: an update prompt is about what's on it.
@@ -782,11 +781,9 @@ class App:
                 bundle_id=a.get("bundle_id") or "", original_id=a.get("original_id") or "",
                 name=a.get("name") or "", version=a.get("own_version") or "")
                 for a in (i["apps"] or []) if a.get("own_version")]
-            updates = package_updates(shown + hidden, self._package_releases, on_phone)
+            updates = package_updates(shown, self._package_releases, on_phone)
             builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
                       for b in shown]
-            hidden_builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))
-                             for b in hidden]
             versions = None
             if i["versions"] is not None:
                 key, listed = i["versions"]
@@ -807,12 +804,11 @@ class App:
             for a in apps:
                 repo = next((r for v in (full.get(a["key"]) or a)["versions"]
                              if (r := catalog.repo_from_url(v.get("url") or ""))), "")
-                entry = next((b for b in builds + hidden_builds
+                entry = next((b for b in builds
                               if (a.get("bundle_id") and b.get("bundle_id") == a["bundle_id"])
                               or (repo and (b.get("repo") or "").lower() == repo.lower())), None)
                 catalog_out.append(dict(a, repo=repo,
-                                        install_key=entry["key"] if entry else "",
-                                        install_hidden=bool(entry and entry.get("hidden"))))
+                                        install_key=entry["key"] if entry else ""))
             # The customize button shows only while the very package the
             # current choice would install from is kept here: that build,
             # that channel (and picked version), whole and really an IPA.
@@ -831,7 +827,7 @@ class App:
                 "version": VERSION, "channel": BRANCH, "beta_push": BETA_PUSH, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
-                "builds": builds, "hidden_builds": hidden_builds,
+                "builds": builds,
                 "custom": i["custom"], "customized": self.customizer.changed(),
                 "customizable": customizable, "run": i["run"],
                 "task": i["task"], "error_popup": i["error_popup"],
@@ -2367,8 +2363,8 @@ class App:
     # ------------------------------------------------------------ Install
 
     def choose_build(self, build, channel):
-        if build not in [b["key"] for b in catalog.visible_packages()]:
-            build = catalog.visible_packages()[0]["key"]
+        if build not in [b["key"] for b in catalog.packages()]:
+            build = catalog.packages()[0]["key"]
         with self.lock:
             offered = catalog.channels(build, self.i["madeira_stable"] is True)
             # Picking another app starts on its latest stable (Ann);
@@ -2389,9 +2385,9 @@ class App:
             threading.Thread(target=ask_github, daemon=True).start()
 
     def _packages_changed(self):
-        """After the install list changed: a choice that's gone or hidden
-        falls back to the first one shown, and the steps say its name."""
-        shown = catalog.visible_packages()
+        """After the install list changed: a choice that's gone falls
+        back to the first one shown, and the steps say its name."""
+        shown = catalog.packages()
         with self.lock:
             choice = self.i["choice"]
             if choice is None or choice["build"] not in [b["key"] for b in shown]:
@@ -2419,13 +2415,14 @@ class App:
                 self.i["run"] = self._run(entry["key"])
         self.fetch_package_icons([entry["key"]])
         self._package_releases_at = 0.0
-        self._refresh_package_releases(catalog.visible_packages(), force=True)
+        self._refresh_package_releases(catalog.packages(), force=True)
         return "Added %s." % entry["name"]
 
     def edit_package(self, key, name, kind, address):
-        """Install › Edit install packages › a package of the user's,
-        edited: checked again, and a pick of it whose channel is gone
-        falls back to the first one it still has."""
+        """Install › Edit install packages › a package edited, built-in
+        or the user's: checked again where it now comes from, and a
+        pick of it whose channel is gone falls back to the first one
+        it still has."""
         try:
             entry = catalog.edit_package(key, name, kind, address)
         except catalog.CatalogError as e:
@@ -2441,10 +2438,6 @@ class App:
 
     def remove_package(self, key):
         catalog.remove_package(key)
-        self._packages_changed()
-
-    def restore_package(self, key):
-        catalog.restore_package(key)
         self._packages_changed()
 
     def reorder_packages(self, keys):
@@ -2467,7 +2460,7 @@ class App:
         with self.lock:
             if self.i["choice"] is not None:
                 return dict(self.i["choice"])
-            first = catalog.visible_packages()[0]
+            first = catalog.packages()[0]
             return {"build": first["key"], "channel": first["channels"][0], "version": None}
 
     def load_versions(self):
@@ -2796,12 +2789,12 @@ class App:
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.short_of(build)
         path = catalog.download(build, c["channel"], release, dest, self.downloading("%s · " % name))
-        if catalog.is_user(build):
+        if catalog.is_own(build):
             self._package_icon(build, path)
         return path, release
 
     def _package_icon(self, build, ipa):
-        """A user package's icon, from its IPA once downloaded, kept for
+        """An own package's icon, from its IPA once downloaded, kept for
         the picker; none when the IPA holds no loose PNG icon. A link
         package's version is read out of the same IPA with it."""
         try:
@@ -2813,7 +2806,7 @@ class App:
             log("install: no icon for %s (%s)" % (catalog.name_of(build), e))
 
     def fetch_package_icons(self, keys=None):
-        """Icons for packages of the user's that have none yet, read out
+        """Icons for own packages that have none yet, read out
         of their IPA a piece at a time in the background (Ann): adding
         one, editing one onto a new source, and each start for the ones
         added before this existed. A link package's version rides along
@@ -2822,10 +2815,10 @@ class App:
         leaves the placeholder, and the icon a later download extracts
         replaces whatever this found."""
         if keys is None:
-            keys = [p["key"] for p in catalog.packages() if not p["builtin"]]
+            keys = [p["key"] for p in catalog.packages() if p["own"]]
         with self.lock:
             todo = [k for k in keys if k not in self._icon_fetching
-                    and catalog.is_user(k) and self._package_needs_reading(k)]
+                    and catalog.is_own(k) and self._package_needs_reading(k)]
             self._icon_fetching.update(todo)
         if not todo:
             return
@@ -2842,7 +2835,7 @@ class App:
 
     def _package_needs_reading(self, key):
         entry = catalog.package(key)
-        return entry is not None and not entry["builtin"] and \
+        return entry is not None and entry["own"] and \
             (not catalog.package_icon(key)
              or (entry["kind"] == "link" and not entry.get("version")))
 
@@ -3004,9 +2997,9 @@ class App:
         # one that is SideStore gets SideStore's setup, any other is
         # signed as an imported IPA is.
         own = self.own_certificate(custom["recognized"] if build == catalog.CUSTOM else
-                                   None if catalog.is_user(build) else build)
+                                   None if catalog.is_own(build) else build)
         known = custom["recognized"] if build == catalog.CUSTOM else \
-            None if catalog.is_user(build) else build
+            None if catalog.is_own(build) else build
         if own is None and anisette.local_enabled() and known in (
                 catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA):
             # A locally minted identity cannot travel (sign_in_handoff):
@@ -3130,7 +3123,7 @@ class App:
         else:
             ipa, release = self.get_build(build, c, ios)
         self.set_step("download", DONE)
-        if catalog.is_user(build):
+        if catalog.is_own(build):
             peek = bundle.peek(ipa)
             names = bundle.names(ipa)
             known = catalog.recognize(peek.id, any(
@@ -3245,7 +3238,7 @@ class App:
             shown_version=prepared.shown_version if prepared.shown_version != prepared.version else "",
             channel=c["channel"], ipa=ipa, team=own.team if own else team.id, cert_serial=prepared.cert_serial,
             signed_by=signed_by, expires=prepared.expires, installed_at=install.now()))
-        if catalog.is_user(build):
+        if catalog.is_own(build):
             catalog.set_package_bundle_id(build, prepared.original_id)
         try:
             kept.copy_to(customize.of_installed(prepared.bundle_id))
@@ -4085,10 +4078,10 @@ class App:
             self.i["latest"] = None
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run(entry["key"])
-        if not entry["builtin"]:
+        if entry["own"]:
             self.fetch_package_icons([entry["key"]])
         self._package_releases_at = 0.0
-        self._refresh_package_releases(catalog.visible_packages(), force=True)
+        self._refresh_package_releases(catalog.packages(), force=True)
         return ("Added %s to Install." if added else "%s is already on Install.") % entry["name"]
 
     def source_history(self, key):

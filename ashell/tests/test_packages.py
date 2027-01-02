@@ -1,4 +1,5 @@
-"""The install list the user edits: hide, restore, reorder, and packages
+"""The install list the user edits: every package editable and
+deletable, built-in ones included (no hiding), reorder, and packages
 of their own from a GitHub repository or an IPA link."""
 
 import io
@@ -132,26 +133,47 @@ class Packages(unittest.TestCase):
         self.setUp()
 
     def keys(self):
-        return [b["key"] for b in catalog.visible_packages()]
+        return [b["key"] for b in catalog.packages()]
 
     def test_builtin_list_unchanged_by_default(self):
         self.assertEqual(self.keys(), list(catalog.ALL))
-        self.assertEqual(catalog.hidden_packages(), [])
+        self.assertTrue(all(not b["edited"] and not b["own"]
+                            for b in catalog.packages()))
         self.assertEqual(catalog.channels(catalog.SIDESTORE), [catalog.STABLE, catalog.NIGHTLY])
 
-    def test_hide_restore_and_reorder(self):
+    def test_delete_builtin_and_reorder(self):
+        # Ann: built-ins delete like one's own; there is no hidden
+        # list and no restore. Adding it back from a source is the
+        # way back, as the built-in it was.
         catalog.remove_package(catalog.MADEIRA)
         self.assertNotIn(catalog.MADEIRA, self.keys())
-        self.assertEqual([b["key"] for b in catalog.hidden_packages()], [catalog.MADEIRA])
-        catalog.restore_package(catalog.MADEIRA)
-        self.assertIn(catalog.MADEIRA, self.keys())
+        self.assertIsNone(catalog.package(catalog.MADEIRA))
         order = [k for k in self.keys() if k != catalog.CUSTOM][::-1]
         catalog.reorder_packages(order)
         self.assertEqual(self.keys(), order + [catalog.CUSTOM])
         with self.assertRaises(catalog.CatalogError):
             catalog.reorder_packages(order[:-1])
+        entry, added = catalog.add_from_source(
+            "Madeira", catalog.BUNDLE_IDS[catalog.MADEIRA],
+            ["https://github.com/willfaust/Madeira/releases/download/v0.2.0/Madeira.ipa"])
+        self.assertTrue(added)
+        self.assertEqual((entry["key"], entry["edited"], entry["own"]),
+                         (catalog.MADEIRA, False, False))
+        self.assertEqual(self.keys()[-2], catalog.MADEIRA)
 
-    def test_custom_cannot_hide_and_broken_file_falls_back(self):
+    def test_hidden_by_an_older_version_stays_deleted(self):
+        with open(self.path, "w") as f:
+            json.dump({"order": list(catalog.ALL), "hidden": [catalog.MADEIRA],
+                       "custom": []}, f)
+        catalog._packages_cache = [None, None]
+        self.assertNotIn(catalog.MADEIRA, self.keys(),
+                         "hidden before is deleted now, not back on the list")
+        catalog.remove_package(catalog.ALTSTORE)
+        saved = json.load(open(self.path, encoding="utf-8"))
+        self.assertEqual(sorted(saved["removed"]), [catalog.ALTSTORE, catalog.MADEIRA])
+        self.assertNotIn("hidden", saved)
+
+    def test_custom_cannot_be_deleted_and_broken_file_falls_back(self):
         catalog.remove_package(catalog.CUSTOM)
         self.assertIn(catalog.CUSTOM, self.keys())
         with open(self.path, "w") as f:
@@ -181,7 +203,6 @@ class Packages(unittest.TestCase):
         self.assertEqual(catalog.from_key(entry["key"]), entry["key"])
         catalog.remove_package(entry["key"])
         self.assertNotIn(entry["key"], self.keys())
-        self.assertEqual(catalog.hidden_packages(), [], "a deleted package is not hidden")
 
     def test_add_repository_stable_only_and_duplicates(self):
         a, b = self.repo([release("v1", ["Bar.ipa"])])
@@ -262,7 +283,7 @@ class Packages(unittest.TestCase):
                 linked = catalog.edit_package(key, "Bar", "link", "https://example.test/Bar.ipa")
             self.assertEqual((linked["kind"], linked["channels"]), ("link", [catalog.STABLE]))
         with self.assertRaises(catalog.CatalogError):
-            catalog.edit_package(catalog.SIDESTORE, "Nope", "repo", "someone/Foo")
+            catalog.edit_package(catalog.CUSTOM, "Nope", "repo", "someone/Foo")
         with self.assertRaises(catalog.CatalogError):
             catalog.edit_package("user-000000000000", "Nope", "repo", "someone/Foo")
 
@@ -507,11 +528,67 @@ class Packages(unittest.TestCase):
             [catalog.NIGHTLY])
         self.assertFalse(os.path.exists(nightly))
 
+    def test_edit_builtin_packages(self):
+        # Ann: built-ins edit like one's own. A rename alone asks
+        # nothing of GitHub and keeps the built-in's own source;
+        # pointing it elsewhere makes it the user's package under
+        # its old key, and pointing it back makes it the built-in
+        # again.
+        def no_network(path):
+            raise AssertionError("a rename asked GitHub")
+        with mock.patch.object(catalog, "api", no_network):
+            renamed = catalog.edit_package(
+                catalog.SIDESTORE, "我的 SideStore", "repo", "vaeann/SideStore")
+        self.assertEqual((renamed["name"], renamed["short"], renamed["edited"],
+                          renamed["own"], renamed["repo"], renamed["channels"]),
+                         ("我的 SideStore", "我的 SideStore", True, False,
+                          "vaeann/SideStore", [catalog.STABLE, catalog.NIGHTLY]))
+        with mock.patch.object(catalog, "api", no_network):
+            back = catalog.edit_package(
+                catalog.SIDESTORE, "SideStore", "repo",
+                "https://github.com/vaeann/SideStore")
+        self.assertEqual((back["edited"], back["own"]), (False, False))
+        # AltStore's own source is its source file, not an IPA link:
+        # saving the form as it stands is a rename, never a link
+        # package pointing at JSON.
+        with mock.patch.object(catalog, "api", no_network):
+            renamed = catalog.edit_package(
+                catalog.ALTSTORE, "AltStore 我的", "link", catalog.ALTSTORE_SOURCE)
+        self.assertEqual((renamed["edited"], renamed["own"], renamed["url"]),
+                         (True, False, catalog.ALTSTORE_SOURCE))
+        # Onto another repository: checked there, channels found
+        # there, and the newest comes from there, not Madeira's CI.
+        a, b = self.repo([release("v9", ["Foo.ipa"])])
+        with a, b:
+            moved = catalog.edit_package(catalog.MADEIRA, "Foo", "repo", "someone/Foo")
+        self.assertEqual((moved["edited"], moved["own"], moved["repo"],
+                          moved["channels"], moved["bundle_id"]),
+                         (True, True, "someone/Foo", [catalog.STABLE], ""))
+        moved = lambda url: "https://github.com/someone/Foo/releases/download/v9/Foo.ipa"
+        with mock.patch.object(catalog, "redirect_of", moved):
+            self.assertEqual(catalog.latest(catalog.MADEIRA, catalog.STABLE, "27.0").version, "9")
+        with mock.patch.object(catalog, "api", no_network):
+            back = catalog.edit_package(
+                catalog.MADEIRA, "Madeira", "repo", "willfaust/Madeira")
+        self.assertEqual((back["edited"], back["own"], back["bundle_id"]),
+                         (False, False, catalog.BUNDLE_IDS[catalog.MADEIRA]))
+        # Deleting an edited built-in drops the edit with it.
+        a, b = self.repo([release("v1", ["Bar.ipa"])])
+        with a, b:
+            catalog.edit_package(catalog.SIDESTORE, "Bar", "repo", "else/Bar")
+        catalog.remove_package(catalog.SIDESTORE)
+        self.assertNotIn(catalog.SIDESTORE, self.keys())
+        saved = json.load(open(self.path, encoding="utf-8"))
+        self.assertNotIn(catalog.SIDESTORE, saved["edited"])
+        self.assertIn(catalog.SIDESTORE, saved["removed"])
+
     def test_registry_file_shape(self):
         catalog.remove_package(catalog.ALTSTORE)
         saved = json.load(open(self.path, encoding="utf-8"))
-        self.assertEqual(saved["hidden"], [catalog.ALTSTORE])
+        self.assertEqual(saved["removed"], [catalog.ALTSTORE])
+        self.assertEqual(saved["edited"], {})
         self.assertEqual(saved["custom"], [])
+        self.assertNotIn("hidden", saved)
 
 
 if __name__ == "__main__":

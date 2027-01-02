@@ -294,19 +294,18 @@ a { color: var(--accent); text-decoration: none; }
 .field { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 16px;
          border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: left; }
 /* Ann: the folded picker row and the open list share one geometry --
-   same side padding, same columns (app icon, name, source, right
-   icon) -- written out on both rows rather than shared through
-   subgrid, which the phone did not lay out as written and left the
-   list's icons and names shifted against the folded row. The folded
-   row carries no Repository/Direct link badge, but keeps its empty
-   column, so its name and up/down icon land exactly where the
-   list's names and tick land. */
-.field.picker, .menu button { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px;
+   same side padding, same columns (app icon, name, right side) --
+   written out on both rows rather than shared through subgrid,
+   which the phone did not lay out as written and left the list's
+   icons and names shifted against the folded row. No tick column
+   (Ann): the picked row is highlighted instead, so the list's
+   Repository/Direct link badge sits at the right edge where the
+   folded row's up/down icon sits, and the names line up. */
+.field.picker, .menu button { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto;
                               align-items: center; column-gap: 12px; padding: 10px 14px; }
 .pickname { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pickname .ellipsis { flex: 0 1 auto; min-width: 0; }
-.source-slot { display: flex; justify-content: center; }
-.tick-slot { display: grid; place-items: center; color: var(--accent); }
+.source-slot { display: flex; justify-content: flex-end; }
 /* Ann (option B): the folded row carries no update arrow behind the
    name -- an orange dot on the up/down icon's top-right corner says
    some app in the list has an update; open it to see which. */
@@ -346,15 +345,18 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pickrow > .field { flex: 1 1 0; min-width: 0; padding: 10px 12px; gap: 8px; justify-content: center; }
 .pickrow .grow { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* The open list: each row repeats the folded row's columns (above),
-   the tick slot kept on every row so choosing one never shoves the
-   source badge sideways. The Edit row's icon sits in the app-icon
-   column, centred like the icons above. */
+/* The open list: each row repeats the folded row's columns (above).
+   The picked row is highlighted, not ticked (Ann), so the source
+   badge keeps the right edge on every row. The Edit row's icon sits
+   in the app-icon column, centred like the icons above. */
 .menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
         box-shadow: 0 14px 36px rgb(var(--shadow) / .18); transform-origin: top center; }
 .menu button { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--hairline);
                text-align: left; font-size: 17px; transition: background-color .2s; }
 .menu button:active { background: var(--control); }
+.menu button.on { background: rgb(var(--tint) / .12); }
+.menu button.on .pickname { font-weight: 600; }
+.menu button.on:active { background: rgb(var(--tint) / .18); }
 .menu button:last-child { border-bottom: 0; }
 .menu button.edit-row { color: var(--accent); font-weight: 600; }
 .menu button.edit-row > .icon { justify-self: center; }
@@ -404,8 +406,6 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .btn.pkg-add { justify-content: flex-start; gap: 12px; min-height: 48px; padding-left: 14px;
                color: var(--accent); font-size: 17px; font-weight: 500; }
 .btn.pkg-add .icon { width: 28px; height: 28px; }
-.pkg-hidden-label { color: var(--secondary); font-size: 13px; font-weight: 600;
-                    padding: 0 4px; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
                     will-change: transform; cursor: grabbing; }
 .pkg-form { display: flex; flex-direction: column; gap: 10px; }
@@ -493,6 +493,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
+/* Certificates (Ann): three lines of text, Export/Revoke centred
+   against the whole row, not up by the name line. */
+.row.cert { align-items: center; }
+.row.cert .btn.small { align-self: center; }
 .row.choice.on { background: rgb(var(--tint) / .09); }
 /* Settings › Anisette server unfolded: whether each server answers, on its
    own row (Ann) -- a dot and how long it took, red when it didn't. */
@@ -2784,7 +2788,7 @@ function render() {
     fill('header', 'header', () => h('h1', {class: 'page-title pkg-title'}, 'Install packages'));
     // While a row is being dragged the list stays as the finger has it:
     // a patch would put the rows back and strip the lift mid-drag.
-    if (!ui.pkgDragging) fill('body', J([S.builds, S.hidden_builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
+    if (!ui.pkgDragging) fill('body', J([S.builds, ui.pkg, ui.pkgEditing, busy()]), packagesBody);
   } else if (r === 'myapps') {
     fill('top', 'top' + busy(), topBar);
     fill('header', J(myApps()), myAppsHeader);
@@ -2961,7 +2965,7 @@ function updateBanner() {
 /** The app picked, which opens the others there are; `open` in `at` says whether they show.
  *  On the Install tab (`edit`) the list ends with Edit install packages (Ann). */
 const buildIcon = b => b.icon || appArt(b.key);
-const buildName = b => b.builtin
+const buildName = b => b.builtin && !b.edited
   ? b.name + (['sidestore', 'livecontainer', 'livecontainer-only'].includes(b.key) ? '(v)' : '')
   : raw(b.name);
 /* Ann: where an install package comes from, said one way everywhere --
@@ -2984,33 +2988,31 @@ function appPicker(builds, now, at, open, pick, off, edit) {
                        onclick: () => { at[open] = !at[open]; render(); }},
       h('img', {class: 'appicon', src: buildIcon(now), alt: ''}),
       h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(now))),
-      h('span', {class: 'source-slot'}),
-      h('span', {class: 'tick-slot'}, h('span', {class: 'fold-mark'}, icon('updown', 'muted'),
+      h('span', {class: 'fold-mark'}, icon('updown', 'muted'),
         builds.some(x => x.update) &&
-          h('span', {class: 'update-dot', role: 'img', 'aria-label': 'Update'})))),
+          h('span', {class: 'update-dot', role: 'img', 'aria-label': 'Update'}))),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
+      class: x.key === now.key ? 'on' : null, 'aria-current': x.key === now.key ? 'true' : null,
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
       h('img', {class: 'appicon', src: buildIcon(x), alt: ''}),
       h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(x)), updateTag(x)),
-      h('span', {class: 'source-slot'}, sourceBadge(x)),
-      h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick')))),
+      h('span', {class: 'source-slot'}, sourceBadge(x)))),
       edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
         onclick: () => { at[open] = false; ui.pkgEditing = false; go('install/packages'); }},
         icon('sliders', 'accent'), h('span', {class: 'ellipsis'}, 'Edit install packages')))];
 }
 
 /** Install › Edit install packages, as iOS lists do it (Ann, option
- *  A): at rest just icon and name -- one's own opens its form when the
- *  whole row is tapped -- and Edit (top right) brings out the minus
- *  (hide a built-in, delete one's own) and the drag handle. Add one's
- *  own from a GitHub repository or an IPA link; restore what's hidden. */
+ *  A): at rest just icon and name -- every row opens its form when
+ *  tapped, built-in ones included -- and Edit (top right) brings out
+ *  the minus (delete, built-in or not: there is no hiding) and the
+ *  drag handle. Add one's own from a GitHub repository or an IPA link. */
 function packagesBody() {
   const off = busy();
-  const source = b => b.builtin ? '' : b.kind === 'repo' ? b.repo : b.url;
+  const source = b => b.kind === 'repo' ? b.repo : b.url;
   const minus = b => h('button', {class: 'pkg-minus', type: 'button', disabled: off,
-      'aria-label': tr(b.builtin ? 'Hide' : 'Delete') + ' ' + b.name,
-      onclick: () => b.builtin ? act('package_remove', {build: b.key})
-        : localPopup({title: mix('Delete %@?', raw(b.name)), ok: 'Delete', danger: true,
+      'aria-label': tr('Delete') + ' ' + b.name,
+      onclick: () => localPopup({title: mix('Delete %@?', raw(b.name)), ok: 'Delete', danger: true,
             message: 'It leaves the install list. Its downloaded package stays in Downloads.',
             onok: () => { if (ui.pkg.editing === b.key)
                             ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
@@ -3160,26 +3162,24 @@ function packagesBody() {
       return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
                        onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
         minus(b), kids, drag(b));
-    if (!b.builtin)
-      /* A div in both states, never a button at rest: the patcher
-         matches rows by tag, so button-to-div read as one row leaving
-         and another arriving -- the two overlapped and pushed the rows
-         below down and back on every Edit/Done (Ann's video). */
-      return h('div', {class: 'row pkg tappable', role: 'button',
-                       tabindex: off ? '-1' : '0',
-                       'aria-disabled': off ? 'true' : null,
-                       'data-k': b.key, 'data-pkg': b.key,
-                       'aria-label': tr('Edit') + ' ' + b.name,
-                       onclick: () => { if (!off) openForm(b); },
-                       onkeydown: e => { if (!off && (e.key === 'Enter' || e.key === ' ')) {
-                                           e.preventDefault(); openForm(b); } }},
-        kids, icon('chevron', 'chev'));
-    return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key}, kids);
+    /* A div in both states, never a button at rest: the patcher
+       matches rows by tag, so button-to-div read as one row leaving
+       and another arriving -- the two overlapped and pushed the rows
+       below down and back on every Edit/Done (Ann's video). */
+    return h('div', {class: 'row pkg tappable', role: 'button',
+                     tabindex: off ? '-1' : '0',
+                     'aria-disabled': off ? 'true' : null,
+                     'data-k': b.key, 'data-pkg': b.key,
+                     'aria-label': tr('Edit') + ' ' + b.name,
+                     onclick: () => { if (!off) openForm(b); },
+                     onkeydown: e => { if (!off && (e.key === 'Enter' || e.key === ' ')) {
+                                         e.preventDefault(); openForm(b); } }},
+      kids, icon('chevron', 'chev'));
   };
   const add = ui.pkg;
   const save = async () => {
     if (add.saving) return;
-    if (add.editing && !S.builds.some(b => b.key === add.editing && !b.builtin)) {
+    if (add.editing && !S.builds.some(b => b.key === add.editing)) {
       ui.pkg = {open: false, editing: null, kind: 'repo', name: '', address: '', saving: false};
       render(); return toast('That package is gone.', true);
     }
@@ -3224,15 +3224,6 @@ function packagesBody() {
                     {disabled: add.saving}),
           primary(add.saving ? 'Checking…' : add.editing ? 'Save' : 'Add', save,
                   {disabled: off || add.saving})))),
-    (S.hidden_builds || []).length > 0 && card(
-      h('div', {class: 'pkg-hidden-label'}, 'Hidden'),
-      h('div', {class: 'rows'}, S.hidden_builds.map(b =>
-        h('div', {class: 'row pkg', 'data-k': b.key},
-          h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
-          h('div', {class: 'grow text'}, h('div', {class: 'packname'},
-            h('span', {class: 'ellipsis'}, buildName(b)), sourceBadge(b))),
-          secondary('Restore', () => act('package_restore', {build: b.key}),
-                    {small: true, disabled: off, cls: 'text'}))))),
   ];
 }
 /** One of a few, side by side: `options` are [value, label]. */
@@ -3269,7 +3260,7 @@ function packageRow(b) {
                                          (!picked || x.version === picked.version));
   return h('div', {class: 'field packcard', 'data-k': 'package'},
     h('img', {class: 'appicon pack', src: buildIcon(b), alt: ''}),
-    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.builtin ? b.short : raw(b.short)),
+    h('div', {class: 'grow text'}, h('div', {class: 'packname'}, h('span', {class: 'strong ellipsis'}, b.builtin && !b.edited ? b.short : raw(b.short)),
         h('span', {class: 'badge'}, 'Package')),
       h('div', {class: 'meta ellipsis'}, [f && f.version, f && fmtSize(f.size)].filter(Boolean).join(' · '))),
     customizeBtn(b.key, b.short));
@@ -3536,11 +3527,11 @@ function installButton() {
   const again = S.run.done && S.run.build === b.key && !c.version;
   // Ann: the combined build's button says LC+SS二合一, not SS + LiveContainer.
   const label = again ? 'Reinstall'
-    : b.key === 'livecontainer' ? 'Install LC+SS combined' + (c.version ? ' ' + c.version.version : '')
-    : !b.builtin || custom ? raw(tr('Install') + ' ' + name + (c.version ? ' ' + c.version.version : ''))
+    : b.key === 'livecontainer' && !b.edited ? 'Install LC+SS combined' + (c.version ? ' ' + c.version.version : '')
+    : !b.builtin || b.edited || custom ? raw(tr('Install') + ' ' + name + (c.version ? ' ' + c.version.version : ''))
     : 'Install ' + name + (c.version ? ' ' + c.version.version : '');
   const other = b.key === 'livecontainer' ? 'livecontainer-only' : b.key === 'livecontainer-only' ? 'livecontainer' : null;
-  const covering = other && (S.installed || []).some(e => e.build === other);
+  const covering = other && !b.own && (S.installed || []).some(e => e.build === other);
   const go = () => covering
     ? localPopup({title: 'This will replace the installed ' + (other === 'livecontainer' ? 'combined edition' : 'standalone edition'),
         message: 'LiveContainer on its own and LiveContainer + SideStore share a bundle identifier, so they cannot both be installed: this replaces the one that is. Signed with the same certificate, its data is kept, and is still there if you install the other again.',
@@ -3668,7 +3659,7 @@ function customSet(patch) {
 function customizeHeader() {
   const d = ui.custom.data;
   if (!d || d.missing) { const b = buildOf(S.choice.build);
-    return brand(b.icon || ART[b.key] || 'DownloadsLogo', 'Customize', null, b.builtin ? b.name : raw(b.name)); }
+    return brand(b.icon || ART[b.key] || 'DownloadsLogo', 'Customize', null, b.builtin && !b.edited ? b.name : raw(b.name)); }
   const own = d.contents, now = d.choices;
   return brand(d.icon || own.icon || 'DownloadsLogo', 'Customize', null, raw((now.name || own.name) + ' ' + (now.version || own.version)));
 }
@@ -4039,9 +4030,13 @@ function certsBody() {
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
   const row = c => {
     const e = expiry(c.expires, 'date');
-    return h('div', {class: 'row', 'data-k': c.serial},
+    return h('div', {class: 'row cert', 'data-k': c.serial},
+      // Three lines (Ann): the name, the whole serial (no shortening),
+      // the expiry -- sharing one line, the expiry wrapped mid-date
+      // beside Export/Revoke.
       h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')),
-        h('div', {class: 'meta'}, '…' + c.serial.slice(-6) + ' · ', h('span', {class: e.tone}, e.text))),
+        h('div', {class: 'meta break'}, raw(c.serial)),
+        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text))),
       c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),
       secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,
         message: 'Apps signed with “' + c.name + '” stop opening until they’re signed again.',
@@ -4335,11 +4330,11 @@ function repoOfSourceApp(a) {
 /** The install-list entry a source app already is, by bundle ID or repository. */
 function installEntryOf(a) {
   if (a.install_key) {
-    const known = [...S.builds, ...(S.hidden_builds || [])].find(b => b.key === a.install_key);
+    const known = S.builds.find(b => b.key === a.install_key);
     if (known) return known;
   }
   const repo = repoOfSourceApp(a).toLowerCase();
-  return [...S.builds, ...(S.hidden_builds || [])].find(b =>
+  return S.builds.find(b =>
     (a.bundle_id && b.bundle_id === a.bundle_id) || (repo && (b.repo || '').toLowerCase() === repo));
 }
 async function addSourceToInstall(a) {
@@ -4362,7 +4357,7 @@ function sourceHold(a, open) {
     done();
     held = true;
     const entry = installEntryOf(a), repo = repoOfSourceApp(a);
-    if (entry && !entry.hidden) return toast(tr('%@ is already on Install.').replace('%@', a.name));
+    if (entry) return toast(tr('%@ is already on Install.').replace('%@', a.name));
     if (!repo && !entry) return toast("This app's source doesn't say its GitHub repository, so it can't be added as a repository.", true);
     localPopup({title: mix('Add %@ to Install?', raw(a.name)), ok: 'Add to Install',
       message: repo || entry.repo, onok: () => addSourceToInstall(a)});
@@ -4491,7 +4486,7 @@ function sourceAppBody(key) {
     (a.description || a.subtitle) && card(h('p', {class: 'desc'}, raw(a.description || a.subtitle))),
     (() => {
       const entry = installEntryOf(a), repo = repoOfSourceApp(a);
-      const on = entry && !entry.hidden;
+      const on = !!entry;
       return card(h('button', {class: 'row choice', type: 'button', 'data-k': 'add-to-install',
         disabled: busy() || on || (!repo && !entry),
         onclick: () => addSourceToInstall(a)},
