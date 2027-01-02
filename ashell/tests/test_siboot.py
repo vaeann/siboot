@@ -1946,13 +1946,27 @@ class Page(unittest.TestCase):
         self.assertIn("[...(S.apps || []), ...(S.installed || [])]", page)
         self.assertIn("identifier.endsWith('*')", page)
         self.assertIn("/^[0-9A-Z]{10}$/", page)
-        self.assertIn("h('span', {class: 'appid-title'}, raw(a.name),", page)
+        self.assertIn("h('span', {class: 'appid-name strong'}, raw(a.name))", page)
         self.assertIn("'badge ' + (on ? 'installed' : 'not-installed')", page)
         self.assertIn("on ? 'Installed' : 'Not installed'", page)
         self.assertIn(".badge.installed { color: var(--positive);", page)
         self.assertIn(".badge.not-installed { color: var(--muted);", page)
         self.assertIn("if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids);", page)
         self.assertIn("S.app_ids, S.certs, S.apps, S.installed,", page)   # redraws when the read lands
+        # Ann's beautified page: the name stays on one line (a long
+        # one ellipsises, the badge never drops to the next line),
+        # the bundle ID on one line with the expiry aligned right,
+        # and the quota head -- left of ten, ten dots, used filled --
+        # once the room left is read; no number is made up before.
+        self.assertIn(".appid-title { display: flex; align-items: center; flex-wrap: nowrap;", page)
+        self.assertIn(".appid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }", page)
+        self.assertIn("h('span', {class: 'appid-bundle'}, raw(a.identifier))", page)
+        self.assertIn("h('span', {class: 'appid-expiry ' + e.tone}, e.text)", page)
+        self.assertIn("part === 'app_ids' && S.portal && S.portal.left != null ? appIdQuota() : meta(p.about())", page)
+        self.assertIn("mix('%@ of 10 left', raw(String(left)))", page)
+        self.assertIn("Array.from({length: 10}", page)
+        self.assertIn("mix('%@ used', raw(String(used)))", page)
+        self.assertNotIn("' left now.'", page)
 
     def test_every_picked_package_card_says_package(self):
         # The built-in package row and the custom picked card (source
@@ -2734,13 +2748,17 @@ class Page(unittest.TestCase):
         self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
 
     def test_certificate_rows_are_three_lines(self):
-        # Ann: name, serial and expiry each on its own line; sharing
-        # one line, the expiry wrapped mid-date beside Export/Revoke.
+        # Ann: each certificate its own box, name, serial and expiry
+        # each on its own line taking the whole width; sharing a
+        # line with Export/Revoke, the expiry wrapped mid-date.
         # The serial is shortened to the room on its line instead of
         # wrapping onto another (in full it did), its last six
         # characters always showing; "In use" follows the expiry
-        # date, not the name, where a long name wrapped around it.
-        # Buttons centred against the whole row, not up by the name.
+        # date, not the name, where a long name wrapped around it,
+        # and the certificate in use carries a bar down its left
+        # side. Export/Revoke sit side by side centred under a
+        # divider at the bottom of the box; Refresh is a capsule at
+        # the right of the card title, not a full row of its own.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),\n"
@@ -2751,13 +2769,26 @@ class Page(unittest.TestCase):
         self.assertIn("h('div', {class: 'meta cert-expiry'}, h('span', {class: e.tone}, e.text),\n"
                       "          c.current && h('span', {class: 'badge'}, 'In use'))),", page)
         self.assertNotIn("h('div', {class: 'meta break'}, raw(c.serial))", page)
-        self.assertIn("class: 'row cert'", page)
-        self.assertIn(".row.cert { align-items: center; gap: 8px; }", page)
-        self.assertIn(".row.cert .btn.small { align-self: center; }", page)
+        self.assertIn("class: 'row cert' + (c.current ? ' current' : '')", page)
+        self.assertIn("h('div', {class: 'cert-list'}, certs.map(row))", page)
+        self.assertIn(".cert-list { display: flex; flex-direction: column; gap: 12px; }", page)
+        self.assertIn(".row.cert { flex-direction: column; align-items: stretch; gap: 10px; min-height: 0;", page)
+        self.assertIn(".row.cert.current::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px;",
+                      page)
+        self.assertIn("h('div', {class: 'cert-actions'},\n"
+                      "        c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),", page)
+        self.assertIn(".cert-actions { display: flex; justify-content: center; gap: 10px;", page)
+        self.assertIn(".row.cert .cert-actions .btn.small { flex: 0 1 118px; min-width: 0; min-height: 38px;", page)
+        self.assertNotIn(".row.cert { align-items: center; gap: 8px; }", page)
+        self.assertNotIn(".row.cert .btn.small { align-self: center; }", page)
+        self.assertIn("sectionTitle('person', 'Apple ID certificates',\n"
+                      "        h('div', {class: 'cert-refresh'}, refreshButton(t, reading, () => act('certs'))))", page)
+        self.assertIn(".cert-refresh .btn { min-height: 34px; padding: 5px 12px; border-radius: 999px;", page)
         self.assertIn(".row.cert .serial-head { min-width: 0; overflow: hidden; "
                       "text-overflow: ellipsis; white-space: nowrap; }", page)
         self.assertIn(".row.cert .serial-tail { flex: none; white-space: nowrap; }", page)
-        self.assertIn(".row.cert .cert-expiry { display: flex; align-items: center; gap: 6px; min-width: 0; }", page)
+        self.assertIn(".row.cert .cert-expiry { display: flex; align-items: center; flex-wrap: wrap; "
+                      "gap: 6px; min-width: 0; }", page)
         self.assertIn(".row.cert .cert-expiry .badge { flex: none; margin-left: 0; }", page)
         self.assertNotIn(".row.cert .cert-serial .badge", page)
 
