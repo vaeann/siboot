@@ -399,37 +399,50 @@ def sources_updates(listed, have, ignored=None):
 
 def package_updates(builds, releases, entries):
     """Install-list update prompts (Ann): each package's newest stable
-    and nightly, and whether either is newer than the copy siboot
-    installed -- one prompt, whichever channel the new one is on.
-    `releases`: package key -> catalog.package_releases' answer."""
+    and nightly, and whether either is newer than the copy on the
+    iPhone -- one prompt, whichever channel the new one is on.
+    `entries` is siboot's install records plus, once the iPhone's apps
+    were read, a recordless entry per app as it stands there: that
+    version wins over a record's, which is stale when the app was
+    updated elsewhere (Ann's combined LiveContainer 460, put there by
+    SideStore over siboot's older record, showed both channels as
+    updates). `releases`: package key -> catalog.package_releases'
+    answer."""
     out = {}
     for b in builds:
         latest = releases.get(b["key"]) or {}
         bundle_id = b.get("bundle_id") or ""
-        have = None
-        if bundle_id:
-            for e in entries:
-                if e.original_id != bundle_id and not sources.is_from(e.bundle_id, bundle_id):
-                    continue
-                # LiveContainer alone and with SideStore share a bundle
-                # ID: the installed one's prompt is its own row's.
-                if b["key"] in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) and \
-                        e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY) and \
-                        e.build != b["key"]:
-                    continue
-                have = e
-                if e.build == b["key"]:
-                    break
+        matches = [e for e in entries if bundle_id and
+                   (e.original_id == bundle_id or sources.is_from(e.bundle_id, bundle_id))]
+        exact = next((e for e in matches if e.build == b["key"]), None)
+        # LiveContainer alone and with SideStore share a bundle ID:
+        # once a record says which of them is installed, the prompt is
+        # that row's alone, never the other row's as well.
+        have = exact or (None if b["key"] in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
+                         and any(e.build in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)
+                                 for e in matches)
+                         else matches[0] if matches else None)
+        version, installed_at = "", 0
+        if have is not None:
+            # The copy as read off the iPhone (marked in snapshot),
+            # under the same identifier, says the version there now.
+            on_phone = next((e for e in matches if e.channel == "on-phone" and e.version
+                             and e.bundle_id == have.bundle_id), None)
+            version = on_phone.version if on_phone else have.version
+            # The record's day is when siboot put its copy there; a
+            # different version on the iPhone arrived some other day,
+            # unknown, so a dateless nightly is not judged against it.
+            installed_at = have.installed_at if version == have.version else 0
         update_channels = []
         if have is not None:
             for channel, rel in latest.items():
-                if catalog.newer_version(rel.get("version"), have.version) or \
-                        not rel.get("version") and rel.get("date") and have.installed_at and \
-                        rel["date"] > day(have.installed_at):
+                if catalog.newer_version(rel.get("version"), version) or \
+                        not rel.get("version") and rel.get("date") and installed_at and \
+                        rel["date"] > day(installed_at):
                     update_channels.append(channel)
         out[b["key"]] = {"latest": latest, "update": bool(update_channels),
                          "update_channels": update_channels,
-                         "installed_version": have.version if have else ""}
+                         "installed_version": version}
     return out
 
 
@@ -654,10 +667,29 @@ class App:
             try:
                 def one(key):
                     try:
-                        return key, catalog.package_releases(key, ios)
+                        rel = catalog.package_releases(key, ios)
                     except Exception as e:
                         log("packages: no update check for %s (%s)" % (catalog.name_of(key), e))
                         return key, None
+                    # A nightly whose release names no version
+                    # (LiveContainer's doesn't): read the one its IPA
+                    # says, a piece at a time as the version list
+                    # does, so the prompt compares versions instead of
+                    # falling back to dates -- a copy put there by
+                    # another tool after the nightly's day is not an
+                    # update (Ann's 460). Not reading it keeps the
+                    # date fallback, never an error.
+                    nightly = rel.get(catalog.NIGHTLY) or {}
+                    if not nightly.get("version") and nightly.get("url"):
+                        try:
+                            with http.RangeFile(nightly["url"], catalog.client(20)) as remote:
+                                nightly["version"] = customize.ipa_icon_and_version(remote)[1]
+                        except Exception as e:
+                            log("packages: no nightly version read for %s (%s)"
+                                % (catalog.name_of(key), e))
+                    for channel in rel.values():
+                        channel.pop("url", None)
+                    return key, rel
                 # LiveContainer alone and combined are one repository
                 # and one pair of versions; read it once.
                 read_keys = [k for k in keys if k != catalog.LIVECONTAINER_ONLY
@@ -699,9 +731,12 @@ class App:
             self._refresh_package_releases(shown)
             # Apps read from the iPhone count too, not only siboot's own
             # install records: an update prompt is about what's on it.
+            # Marked "on-phone" so package_updates takes that version
+            # over a record's stale one (updated elsewhere since).
             on_phone = entries + [install.Installed(
                 bundle_id=a.get("bundle_id") or "", original_id=a.get("original_id") or "",
-                name=a.get("name") or "", version=a.get("own_version") or "")
+                name=a.get("name") or "", version=a.get("own_version") or "",
+                channel="on-phone")
                 for a in (i["apps"] or []) if a.get("own_version")]
             updates = package_updates(shown + hidden, self._package_releases, on_phone)
             builds = [dict(b, icon=catalog.package_icon(b["key"]), **updates.get(b["key"], {}))

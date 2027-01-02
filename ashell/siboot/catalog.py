@@ -422,9 +422,12 @@ def _release_version(release, asset, channel):
 
 def package_releases(build, ios="27.0"):
     """The newest stable and nightly of an install package, for its
-    update prompt (Ann): {channel: {version, date}}. A repository is
-    asked once for both; a direct link has no newer version to name,
-    so it returns {}. Raises CatalogError when it can't be read."""
+    update prompt (Ann): {channel: {version, date, url}}. A repository
+    is asked once for both; a direct link has no newer version to
+    name, so it returns {}. The url is the IPA's, for app.py to read
+    a nightly's version out of when its release names none
+    (LiveContainer's doesn't). Raises CatalogError when it can't be
+    read."""
     p = package(build)
     if p is None or build == CUSTOM or p["kind"] == "link" and build != ALTSTORE:
         return {}
@@ -463,7 +466,8 @@ def package_releases(build, ios="27.0"):
         # and its IPA replaced under it, so its published date is
         # when the nightly began, not when this build was put there.
         date = str(asset.get("updated_at") or release.get("published_at") or "")[:10]
-        out[channel] = {"version": _release_version(release, asset, channel), "date": date}
+        out[channel] = {"version": _release_version(release, asset, channel), "date": date,
+                        "url": asset.get("browser_download_url") or ""}
     return out
 
 

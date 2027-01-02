@@ -890,6 +890,11 @@ class Page(unittest.TestCase):
         self.assertIn("icon('circleUp')", page)
         self.assertNotIn("icon('up'), 'Update'", page)
         self.assertNotIn("icon('refresh'), 'Update'", page)
+        # Ann: no update mark on the package-management rows; the
+        # Install picker above is where updates show.
+        packages = page[page.index("function packagesBody()"):page.index("function segment(")]
+        self.assertNotIn("updateTag", packages)
+        self.assertNotIn("updateBadge", packages)
         # Ann: in the open list the Update badge follows the name,
         # Repository/Direct link share one column, and the tick
         # keeps its slot on unchosen rows too, so nothing shifts.
@@ -900,6 +905,11 @@ class Page(unittest.TestCase):
         self.assertIn("h('span', {class: 'source-slot'}, sourceBadge(x))", page)
         self.assertIn("h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick'))", page)
         self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
+        # Ann: on the package-management page the Add row under the
+        # list lines up with the rows above -- plus in the 28px
+        # app-icon column, label starting where the app names start.
+        self.assertIn(".btn.pkg-add { justify-content: flex-start; gap: 12px; min-height: 48px; padding-left: 14px;", page)
+        self.assertIn(".btn.pkg-add .icon { width: 28px; height: 28px; }", page)
         # Ann: 正式版/Nightly side by side, not rows one under the
         # other. Stable goes through the language table (正式版 in
         # Chinese); Nightly stays raw English.
@@ -909,6 +919,10 @@ class Page(unittest.TestCase):
         self.assertIn("[ch, channelLabel(ch)]", page)
         self.assertIn("const label = channelLabel(S.choice.channel);", page)
         self.assertIn("picked.channels.includes('stable') ? 'stable' : picked.channels[0]", page)
+        # Ann: the version-choice head's update mark is the picked
+        # channel's alone -- a Nightly update does not mark 正式版.
+        self.assertIn("(b.update_channels || []).includes(channel)", page)
+        self.assertIn("updateTag(b, S.choice.channel)", page)
 
     def test_check_device_row_changes_state_in_place(self):
         # Ann: checking showed a second "Checking device connection"
@@ -1090,6 +1104,10 @@ class Page(unittest.TestCase):
         self.assertIn("said && h('span', {class: 'meta said version'}, said)", page)
         # Against the chevron, not centred by space-between (Ann's shot).
         self.assertIn(".section-toggle .said.version { margin-left: auto;", page)
+        # Ann: the update mark's distance to the version name equals
+        # its distance to the fold chevron (one 6px gap, no margin).
+        self.assertIn(".section-toggle:has(> .said.version) { gap: 6px; }", page)
+        self.assertIn("margin-left: auto; margin-right: 0;", page)
         self.assertIn("act('load_latest', null, true)", page)
         # Ann: no Latest row over a list -- the first row is the
         # newest, checked by default, and picking it holds no

@@ -216,8 +216,11 @@ a { color: var(--accent); text-decoration: none; }
    right (Ann, option C), against the chevron -- the auto margin takes
    the free space, so space-between does not centre it between the
    title and the chevron; a long one gives way before the title does. */
-.section-toggle .said.version { margin-left: auto; padding-left: 8px; flex: 0 1 auto; min-width: 0; max-width: 45%;
+.section-toggle .said.version { margin-left: auto; margin-right: 0; padding-left: 8px; flex: 0 1 auto; min-width: 0; max-width: 45%;
                                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Ann: the update mark sits the same distance from the version name
+   as from the fold chevron -- one gap for both sides, no margin. */
+.section-toggle:has(> .said.version) { gap: 6px; }
 /* Settings' entries (Ann's grouped layout): the section title as it was,
    icon and name, with what's current and the chevron at the end. */
 .entry-head { gap: 8px; min-height: 44px; }
@@ -392,7 +395,14 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row.pkg.tappable:active { background: var(--control); }
 .row.pkg.tappable:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
 .row.pkg .chev { flex: none; color: var(--muted); }
-.pkg-add { justify-content: flex-start; color: var(--accent); font-weight: 500; }
+/* Ann: the Add row under the package list lines up with the rows
+   above -- its plus sits in the 28px app-icon column and its label
+   starts where the app names start (14px padding, 28px icon, 12px
+   gap; the button's border matches the rows' border). The two-class
+   selector outranks .btn's centred content. */
+.btn.pkg-add { justify-content: flex-start; gap: 12px; min-height: 48px; padding-left: 14px;
+               color: var(--accent); font-size: 17px; font-weight: 500; }
+.btn.pkg-add .icon { width: 28px; height: 28px; }
 .pkg-hidden-label { color: var(--secondary); font-size: 13px; font-weight: 600;
                     padding: 0 4px; }
 .row.pkg.dragging { background: var(--raised); box-shadow: 0 8px 24px rgb(var(--shadow) / .18); position: relative; z-index: 2;
@@ -2958,11 +2968,14 @@ const buildName = b => b.builtin
 const sourceBadge = b => b.key !== 'custom' && (b.kind === 'repo' || b.kind === 'link') &&
   h('span', {class: 'badge'}, b.kind === 'repo' ? 'Repository' : 'Direct link');
 /* Ann: an update is the circle-and-up-arrow alone, no Update text --
-   the same mark on the picker, package and source rows and the
-   version-choice head. */
+   the same mark on the picker and source rows and the
+   version-choice head. Not on the package-management rows. With a
+   channel (the version-choice head) only that channel's update
+   shows: a Nightly update alone does not mark 正式版 too. */
 const updateBadge = () => h('span', {class: 'update-mark', role: 'img', 'aria-label': 'Update'},
   icon('circleUp'));
-const updateTag = b => b.update && updateBadge();
+const updateTag = (b, channel) =>
+  (channel ? (b.update_channels || []).includes(channel) : b.update) && updateBadge();
 function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
                        onclick: () => { at[open] = !at[open]; render(); }},
@@ -3132,9 +3145,10 @@ function packagesBody() {
     const kids = [h('img', {class: 'appicon', src: buildIcon(b), alt: ''}),
       h('div', {class: 'grow text'},
         h('div', {class: 'packname'}, h('span', {class: 'ellipsis'}, buildName(b)),
-          /* Editing brings out the minus and handle; the source and
-             update badges go away then, or they squeeze the name. */
-          !ui.pkgEditing && sourceBadge(b), !ui.pkgEditing && updateTag(b)))];
+          /* Editing brings out the minus and handle; the source badge
+             goes away then, or it squeezes the name. No update mark
+             here at all (Ann): updates show on the Install picker. */
+          !ui.pkgEditing && sourceBadge(b)))];
     if (ui.pkgEditing)
       return h('div', {class: 'row pkg', 'data-k': b.key, 'data-pkg': b.key,
                        onpointerdown: hold, oncontextmenu: e => e.preventDefault()},
@@ -3552,7 +3566,7 @@ function advanced() {
     if (ui.advanced) loadVersions();
     render();
   }}, sectionTitle('sliders', 'Version choice'),
-      said && h('span', {class: 'meta said version'}, said), updateTag(b),
+      said && h('span', {class: 'meta said version'}, said), updateTag(b, S.choice.channel),
       icon('chevron', 'chev muted' + (open ? ' open' : '')));
   if (!open) return card(head);
   const v = S.versions && S.versions.key === key ? S.versions : null;

@@ -376,8 +376,10 @@ class Packages(unittest.TestCase):
         # The asset's date, not the release's: a nightly's IPA is
         # replaced under a release made once (Ann's stale date).
         self.assertEqual(releases, {
-            catalog.STABLE: {"version": "1.2", "date": "2026-12-02"},
-            catalog.NIGHTLY: {"version": "1.3", "date": "2026-12-02"}})
+            catalog.STABLE: {"version": "1.2", "date": "2026-12-02",
+                             "url": "https://example.test/Foo.ipa"},
+            catalog.NIGHTLY: {"version": "1.3", "date": "2026-12-02",
+                              "url": "https://example.test/Foo.ipa"}})
         with a:
             nightly = catalog.versions(entry["key"], catalog.NIGHTLY, "27.0")
         self.assertEqual([(r.version, r.date) for r in nightly], [("1.3", "2026-12-02")],
@@ -402,6 +404,80 @@ class Packages(unittest.TestCase):
         with mock.patch.object(catalog, "api", side_effect=catalog.CatalogError("limited")):
             self.assertEqual(catalog.versions(catalog.LIVECONTAINER, catalog.NIGHTLY, "27.0"), [],
                              "unreadable falls back to the plain Latest row")
+
+    def test_combined_livecontainer_update_uses_the_version_on_the_iphone(self):
+        # Ann: combined LiveContainer 460 was put there by SideStore
+        # over siboot's older record; both 正式版 (459) and Nightly
+        # (460, no version in its release) showed an update mark.
+        # The version read off the iPhone wins over the record's, and
+        # the prompt stays on the combined row, not the standalone.
+        builds = [{"key": catalog.LIVECONTAINER, "bundle_id": "com.kdt.livecontainer"},
+                  {"key": catalog.LIVECONTAINER_ONLY, "bundle_id": "com.kdt.livecontainer"}]
+        releases = {key: {catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01"},
+                          catalog.NIGHTLY: {"version": "3.8.16.460", "date": "2027-01-01"}}
+                    for key in (catalog.LIVECONTAINER, catalog.LIVECONTAINER_ONLY)}
+        def entries(on_phone):
+            return [app_mod.install.Installed(
+                        bundle_id="com.kdt.livecontainer.TEAM123456",
+                        original_id="com.kdt.livecontainer", build=catalog.LIVECONTAINER,
+                        version="3.8.16.441", installed_at=1767225600),
+                    app_mod.install.Installed(
+                        bundle_id="com.kdt.livecontainer.TEAM123456",
+                        original_id="com.kdt.livecontainer", version=on_phone,
+                        channel="on-phone")]
+        info = app_mod.package_updates(builds, releases, entries("3.8.16.460"))
+        self.assertEqual(info[catalog.LIVECONTAINER]["installed_version"], "3.8.16.460")
+        self.assertFalse(info[catalog.LIVECONTAINER]["update"])
+        self.assertEqual(info[catalog.LIVECONTAINER]["update_channels"], [])
+        self.assertFalse(info[catalog.LIVECONTAINER_ONLY]["update"])
+        self.assertEqual(info[catalog.LIVECONTAINER_ONLY]["installed_version"], "")
+        # On 459 only Nightly is an update, never 正式版 as well; and
+        # a nightly with no version read is not judged by the stale
+        # record's day once the iPhone's version differs from it.
+        info = app_mod.package_updates(builds, releases, entries("3.8.16.459"))
+        self.assertEqual(info[catalog.LIVECONTAINER]["update_channels"], [catalog.NIGHTLY])
+        dateless = {key: {catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01"},
+                          catalog.NIGHTLY: {"version": "", "date": "2027-01-01"}}
+                    for key in releases}
+        info = app_mod.package_updates(builds, dateless, entries("3.8.16.460"))
+        self.assertFalse(info[catalog.LIVECONTAINER]["update"])
+
+    def test_background_check_reads_the_nightly_version_out_of_the_ipa(self):
+        # The background update check fills a nightly's missing
+        # version from its IPA (LiveContainer's release names none),
+        # so package_updates compares versions, not dates.
+        app = object.__new__(app_mod.App)
+        app.lock = threading.RLock()
+        app.i = {"device": {"ios": "27.0"}}
+        app._package_releases, app._package_releases_at = {}, 0.0
+        app._package_releases_running = False
+        app.working = lambda: False
+        found = {catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01",
+                                  "url": "https://example.test/stable.ipa"},
+                 catalog.NIGHTLY: {"version": "", "date": "2027-01-01",
+                                   "url": "https://example.test/nightly.ipa"}}
+        class FakeRange:
+            def __init__(self, url, client):
+                self.url = url
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        with mock.patch.object(app_mod.ashell, "is_ashell", lambda: True), \
+                mock.patch.object(catalog, "package_releases", lambda key, ios: found), \
+                mock.patch.object(catalog, "drop_stale_kept", lambda key, rel: []), \
+                mock.patch.object(app_mod.http, "RangeFile", FakeRange), \
+                mock.patch.object(app_mod.customize, "ipa_icon_and_version",
+                                  lambda remote: (None, "3.8.16.460")):
+            app._refresh_package_releases(
+                [{"key": catalog.LIVECONTAINER, "repo": "vaeann/LiveContainer"}], force=True)
+            for _ in range(100):
+                if not app._package_releases_running:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(app._package_releases[catalog.LIVECONTAINER], {
+            catalog.STABLE: {"version": "3.8.16.459", "date": "2027-01-01"},
+            catalog.NIGHTLY: {"version": "3.8.16.460", "date": "2027-01-01"}})
 
     def test_newer_release_drops_the_kept_old_package(self):
         # Ann: once a newer version is out, the kept old package is
