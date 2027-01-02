@@ -82,8 +82,10 @@ written again in Python for a-Shell, MIT as siboot's are.
 
 The seal-with-a-check icon (`SEAL` in `siboot/web.html`, the Developer
 portal and Certificates icon, and a pairing record's filled badge) is
-[Lucide](https://lucide.dev/icons/badge-check)'s `badge-check`, under the
-ISC licence below. The page's other icons are drawn for siboot.
+[Lucide](https://lucide.dev/icons/badge-check)'s `badge-check`, and the
+update mark (`circleUp` in `siboot/web.html`) is
+[Lucide](https://lucide.dev/icons/circle-arrow-up)'s `circle-arrow-up`,
+under the ISC licence below. The page's other icons are drawn for siboot.
 
 ```
 ISC License

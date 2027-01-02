@@ -459,7 +459,10 @@ def package_releases(build, ios="27.0"):
         asset = _pick_asset(release, p["name"], repo, exact)
         if asset is None:
             continue
-        date = str(release.get("published_at") or asset.get("updated_at") or "")[:10]
+        # The asset's own date first: a nightly release is made once
+        # and its IPA replaced under it, so its published date is
+        # when the nightly began, not when this build was put there.
+        date = str(asset.get("updated_at") or release.get("published_at") or "")[:10]
         out[channel] = {"version": _release_version(release, asset, channel), "date": date}
     return out
 
@@ -1058,8 +1061,29 @@ def versions(build, channel, ios):
         return altstore_versions(ios)
     if build == MADEIRA and channel == NIGHTLY:
         return madeira_builds(10)
-    if build == CUSTOM or channel == NIGHTLY:
+    if build == CUSTOM:
         return []
+    if channel == NIGHTLY:
+        # One row: the nightly as it stands, with the version its
+        # release or asset names ("" when neither does -- app.py
+        # reads that one out of the IPA) and the date its IPA was
+        # put there, so the picker shows both (Ann).
+        entry = package(build) or {}
+        repo = entry.get("repo") or ""
+        try:
+            release = _nightly_release(_repo_releases(repo)) if repo else None
+        except CatalogError:
+            return []   # unreadable: the card's plain Latest row, no error
+        if release is None:
+            return []
+        exact = entry.get("nightly_asset") or ASSETS.get(build, "")
+        asset = _pick_asset(release, entry.get("name") or name_of(build), repo, exact)
+        if asset is None:
+            return []
+        found = _release_of(release, asset)
+        found.version = _release_version(release, asset, NIGHTLY)
+        found.date = str(asset.get("updated_at") or release.get("published_at") or "")[:10]
+        return [found]
     if is_user(build):
         entry = package(build)
         if entry["kind"] != "repo":

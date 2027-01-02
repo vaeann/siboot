@@ -117,7 +117,8 @@ def release(tag, names, prerelease=False, draft=False):
     return {"tag_name": tag, "name": tag, "prerelease": prerelease, "draft": draft,
             "published_at": "2026-12-01T00:00:00Z",
             "assets": [{"name": n, "browser_download_url": "https://example.test/" + n,
-                        "size": 10, "digest": "sha256:" + "ab" * 32} for n in names]}
+                        "size": 10, "updated_at": "2026-12-02T00:00:00Z",
+                        "digest": "sha256:" + "ab" * 32} for n in names]}
 
 
 class Packages(unittest.TestCase):
@@ -372,15 +373,35 @@ class Packages(unittest.TestCase):
             "Bar", "com.example.bar", ["https://example.test/Bar.ipa"]))
         with a:
             releases = catalog.package_releases(entry["key"])
+        # The asset's date, not the release's: a nightly's IPA is
+        # replaced under a release made once (Ann's stale date).
         self.assertEqual(releases, {
-            catalog.STABLE: {"version": "1.2", "date": "2026-12-01"},
-            catalog.NIGHTLY: {"version": "1.3", "date": "2026-12-01"}})
+            catalog.STABLE: {"version": "1.2", "date": "2026-12-02"},
+            catalog.NIGHTLY: {"version": "1.3", "date": "2026-12-02"}})
+        with a:
+            nightly = catalog.versions(entry["key"], catalog.NIGHTLY, "27.0")
+        self.assertEqual([(r.version, r.date) for r in nightly], [("1.3", "2026-12-02")],
+                         "the Nightly row: one entry, its version and date")
         have = [app_mod.install.Installed(bundle_id="com.example.foo.TEAM",
                                           original_id="com.example.foo", version="1.2",
                                           installed_at=1)]
         info = app_mod.package_updates([entry], {entry["key"]: releases}, have)
         self.assertTrue(info[entry["key"]]["update"])
         self.assertEqual(info[entry["key"]]["update_channels"], [catalog.NIGHTLY])
+
+    def test_builtin_nightly_row_has_its_date_and_no_made_up_version(self):
+        # LiveContainer's nightly release names no version; the row
+        # carries "" for app.py to read out of the IPA, and the date
+        # the IPA was put there, not the release's first day.
+        rel = dict(release("nightly", ["LiveContainer+SideStore.ipa"], prerelease=True),
+                   name="Nightly Release @ 20270101", published_at="2026-12-25T00:00:00Z")
+        rel["assets"][0]["updated_at"] = "2027-01-01T00:00:00Z"
+        with mock.patch.object(catalog, "api", lambda path: [rel]):
+            nightly = catalog.versions(catalog.LIVECONTAINER, catalog.NIGHTLY, "27.0")
+        self.assertEqual([(r.version, r.date) for r in nightly], [("", "2027-01-01")])
+        with mock.patch.object(catalog, "api", side_effect=catalog.CatalogError("limited")):
+            self.assertEqual(catalog.versions(catalog.LIVECONTAINER, catalog.NIGHTLY, "27.0"), [],
+                             "unreadable falls back to the plain Latest row")
 
     def test_newer_release_drops_the_kept_old_package(self):
         # Ann: once a newer version is out, the kept old package is

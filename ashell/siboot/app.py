@@ -2403,6 +2403,19 @@ class App:
                 listed = catalog.versions(c["build"], c["channel"], ios)
             except catalog.CatalogError as e:
                 listed = str(e)
+            # A nightly whose release names no version (LiveContainer's
+            # doesn't): read the one its IPA says, a piece at a time
+            # as a link package's is read, so its row shows a version
+            # beside its date (Ann). Not reading it leaves the row
+            # saying Latest, never an error.
+            if c["channel"] == catalog.NIGHTLY and isinstance(listed, list) and listed \
+                    and not listed[0].version:
+                try:
+                    with http.RangeFile(listed[0].url, catalog.client(20)) as remote:
+                        listed[0].version = customize.ipa_icon_and_version(remote)[1]
+                except Exception as e:
+                    log("versions: no version read for %s nightly (%s)"
+                        % (catalog.name_of(c["build"]), e))
             with self.lock:
                 self.i["versions"] = (key, listed)
 

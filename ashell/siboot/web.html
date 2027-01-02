@@ -328,15 +328,32 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .pickrow > .field { flex: 1 1 0; min-width: 0; padding: 10px 12px; gap: 8px; justify-content: center; }
 .pickrow .grow { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
+/* Ann: the picker rows share one set of columns -- app icon, name
+   with the Update badge right behind it, Repository/Direct link,
+   and a tick slot kept on every row -- so the source badges line
+   up and choosing a row never shoves them sideways. The Edit row's
+   icon sits in the app-icon column, centred like the icons above. */
+.menu { display: grid; grid-template-columns: 2px 28px minmax(0, 1fr) auto 24px 2px;
+        border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
         box-shadow: 0 14px 36px rgb(var(--shadow) / .18); transform-origin: top center; }
-.menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; background: none;
+.menu button { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
+               align-items: center; column-gap: 12px; width: 100%; padding: 10px 0; background: none;
                border: 0; border-bottom: 1px solid var(--hairline); text-align: left; font-size: 17px;
                transition: background-color .2s; }
+/* The 2px end columns plus the 12px gaps make the rows' 14px side
+   padding, inside the shared columns rather than around them. */
+.menu button > :nth-child(1) { grid-column: 2; }
+.menu button > :nth-child(2) { grid-column: 3; }
+.menu button > :nth-child(3) { grid-column: 4; }
+.menu button > :nth-child(4) { grid-column: 5; }
 .menu button:active { background: var(--control); }
 .menu button:last-child { border-bottom: 0; }
-.menu .tick { margin-left: auto; color: var(--accent); }
+.menu .pickname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.menu .pickname .ellipsis { flex: 0 1 auto; min-width: 0; }
+.menu .source-slot { display: flex; justify-content: center; }
+.menu .tick-slot { display: grid; place-items: center; color: var(--accent); }
 .menu button.edit-row { color: var(--accent); font-weight: 600; }
+.menu button.edit-row > .icon { justify-self: center; }
 .menu button .badge { margin-left: 0; }
 /* Install › Edit install packages (Ann): a red minus disc, the package,
    and a drag handle, as iOS lists edit. Custom .ipa is not listed here;
@@ -998,6 +1015,8 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
 .tag .icon { width: 12px; height: 12px; stroke-width: 2.2; }
 .tag.warning { color: var(--warning); background: rgb(var(--warning-rgb) / .14); border-color: transparent; }
 .tag.positive { color: var(--positive); background: rgb(var(--positive-rgb) / .14); border-color: transparent; }
+.update-mark { display: inline-flex; align-items: center; color: var(--warning); flex: none; }
+.update-mark .icon { width: 20px; height: 20px; stroke-width: 2.2; }
 /* Ann: a source app row long-presses to Add to Install, so the hold
    must not select its text or bring up the system callout. */
 .source-app { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
@@ -1222,6 +1241,8 @@ const ICONS = {
   updown: 'M8 9.5l4-4 4 4M8 14.5l4 4 4-4',
   swap: 'M4 8h12.5M13 4.5 16.5 8 13 11.5M20 16H7.5M11 12.5 7.5 16l3.5 3.5',
   up: 'M12 19V5.5M6.5 11 12 5.5l5.5 5.5',
+  // Lucide's circle-arrow-up (ISC; see THIRD_PARTY_NOTICES.md).
+  circleUp: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM16 12l-4-4-4 4M12 16V8',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
   refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15',
@@ -1606,6 +1627,9 @@ function expiry(unix, mode) {
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const CHANNELS = {stable: 'Stable', nightly: 'Nightly', beta: 'Beta'};
 const channelName = c => CHANNELS[c] || cap(c);
+/* Ann: Stable is said in the page's language (正式版 in Chinese);
+   Nightly stays Nightly. */
+const channelLabel = c => c === 'stable' ? channelName(c) : raw(channelName(c));
 /** A kept download's label: a source download is Custom, one's own file or
  *  link a Temporary package (the next one takes its place); the builds keep
  *  Stable/Nightly. Kept before origins were recorded: no label, unknown. */
@@ -2933,10 +2957,11 @@ const buildName = b => b.builtin
    a GitHub repository is Repository, a fixed IPA address Direct link. */
 const sourceBadge = b => b.key !== 'custom' && (b.kind === 'repo' || b.kind === 'link') &&
   h('span', {class: 'badge'}, b.kind === 'repo' ? 'Repository' : 'Direct link');
-/* Ann: the Update badge carries an up arrow, not the round refresh
-   arrow -- the same badge on the picker, the channel rows and
-   source apps. */
-const updateBadge = () => h('span', {class: 'tag warning'}, icon('up'), 'Update');
+/* Ann: an update is the circle-and-up-arrow alone, no Update text --
+   the same mark on the picker, package and source rows and the
+   version-choice head. */
+const updateBadge = () => h('span', {class: 'update-mark', role: 'img', 'aria-label': 'Update'},
+  icon('circleUp'));
 const updateTag = b => b.update && updateBadge();
 function appPicker(builds, now, at, open, pick, off, edit) {
   return [h('button', {class: 'field picker', type: 'button', disabled: off, 'aria-expanded': at[open] ? 'true' : 'false',
@@ -2945,11 +2970,13 @@ function appPicker(builds, now, at, open, pick, off, edit) {
       updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')),
     at[open] && !off && h('div', {class: 'menu', role: 'menu'}, builds.map(x => h('button', {type: 'button', role: 'menuitem',
       'data-k': x.key, onclick: () => { at[open] = false; pick(x.key); }},
-      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}), h('span', {class: 'grow ellipsis'}, buildName(x)),
-      sourceBadge(x), updateTag(x), x.key === now.key && icon('check', 'tick'))),
+      h('img', {class: 'appicon', src: buildIcon(x), alt: ''}),
+      h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(x)), updateTag(x)),
+      h('span', {class: 'source-slot'}, sourceBadge(x)),
+      h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick')))),
       edit && h('button', {type: 'button', role: 'menuitem', class: 'edit-row', 'data-k': 'edit-packages',
         onclick: () => { at[open] = false; ui.pkgEditing = false; go('install/packages'); }},
-        icon('sliders', 'accent'), h('span', null, 'Edit install packages')))];
+        icon('sliders', 'accent'), h('span', {class: 'ellipsis'}, 'Edit install packages')))];
 }
 
 /** Install › Edit install packages, as iOS lists do it (Ann, option
@@ -3195,8 +3222,8 @@ function segment(label, options, now, pick, off) {
     options.map(([value, text], i) => h('button', {type: 'button', role: 'radio', disabled: off, 'aria-checked': i === at ? 'true' : 'false',
       onclick: () => { if (i !== at) pick(value); }}, text)));
 }
-/* Ann: Stable/Nightly stay in English, side by side, not translated. */
-const channelPicker = (b, now, pick, off) => b.channels.length > 1 && segment('Channel', b.channels.map(ch => [ch, raw(channelName(ch))]), now, pick, off);
+/* Ann: 正式版 and Nightly, side by side. */
+const channelPicker = (b, now, pick, off) => b.channels.length > 1 && segment('Channel', b.channels.map(ch => [ch, channelLabel(ch)]), now, pick, off);
 
 function appCard() {
   const running = S.run.running;
@@ -3513,10 +3540,12 @@ function advanced() {
   const pickedVersion = S.choice.version;
   const latest = S.latest && S.latest.key === key ? S.latest.version : undefined;
   if (!pickedVersion && latest === undefined) setTimeout(loadLatest);
+  const listed = S.versions && S.versions.key === key && S.versions.list;
   const shown = pickedVersion ? pickedVersion.version
-    : (b.version || ((b.latest || {})[S.choice.channel] || {}).version || latest);
-  const label = channelName(S.choice.channel);
-  const said = shown ? (shown === 'nightly' ? raw(label) : raw(label + ' ' + shown))
+    : (b.version || ((b.latest || {})[S.choice.channel] || {}).version
+       || (listed && listed[0] && listed[0].version) || latest);
+  const label = channelLabel(S.choice.channel);
+  const said = shown ? [label, shown === 'nightly' ? null : raw(' ' + shown)]
     : !pickedVersion && latest === undefined ? 'Loading versions' : '';
   const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
     ui.advanced = !open;
@@ -3541,11 +3570,20 @@ function advanced() {
   let body;
   if (!v) body = h('div', {class: 'dotline centered'}, spinner(), 'Loading versions');
   else if (v.error) body = [h('p', {class: 'error'}, v.error), secondary('Try again', () => { ui.versionsAsked = null; act('load_versions'); }, {small: true})];
-  else body = [h('div', {class: 'rows'}, row('latest', 'Latest', '', !picked, () => pick(null, null)),
-    v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
+  /* Ann: no Latest row over a list -- the first row is the newest,
+     picked by default, and picking it is picking the newest (no
+     version held), so a newer one still takes its place. A channel
+     with no list (a direct link) keeps the one row, saying what
+     version and date are known of it. */
+  else body = [h('div', {class: 'rows'}, v.list.length
+      ? v.list.map((rel, i) => row(rel.url, rel.version && rel.version !== 'nightly' ? rel.version : 'Latest',
+          fmtDay(rel.date), picked ? picked.url === rel.url : i === 0,
+          () => i === 0 ? pick(null, null) : pick(i, rel)))
+      : row('latest', b.version || 'Latest',
+          fmtDay(((b.latest || {})[S.choice.channel] || {}).date), !picked, () => pick(null, null))),
     v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
-  /* Ann: Stable and Nightly side by side again, in English; the
-     version list below is the picked channel's. */
+  /* Ann: 正式版 and Nightly side by side; the version list below is
+     the picked channel's. */
   return card(head, channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running), body);
 }
 

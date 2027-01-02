@@ -873,7 +873,7 @@ class Page(unittest.TestCase):
     def test_source_apps_add_to_install_and_packages_say_their_source(self):
         # Ann: a source app adds to Install from its page or by long
         # press, as its repository; install packages say Repository or
-        # Direct link, and Stable/Nightly sit side by side in English.
+        # Direct link, and 正式版/Nightly sit side by side.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("sourceHold(a, () => go('tools/sources/'", page)
@@ -881,19 +881,33 @@ class Page(unittest.TestCase):
         self.assertIn("on ? 'On Install' : 'Add to Install'", page)
         self.assertIn("b.kind === 'repo' ? 'Repository' : 'Direct link'", page)
         # Ann: the folded picker row shows no Repository/Direct link
-        # badge; the Update badge, up arrow and all (not the round
-        # refresh arrow), sits right behind the name instead of at
+        # badge; the update mark -- Lucide's circle-arrow-up alone,
+        # no Update text -- sits right behind the name instead of at
         # the row's right edge.
         self.assertNotIn("sourceBadge(now)", page)
         self.assertIn("buildName(now)),\n      updateTag(now), h('span', {class: 'grow'}), icon('updown', 'muted')", page)
-        self.assertIn("icon('up'), 'Update'", page)
+        self.assertIn("class: 'update-mark', role: 'img', 'aria-label': 'Update'", page)
+        self.assertIn("icon('circleUp')", page)
+        self.assertNotIn("icon('up'), 'Update'", page)
         self.assertNotIn("icon('refresh'), 'Update'", page)
-        # Ann: Stable/Nightly side by side in English again, not
-        # Chinese rows one under the other.
+        # Ann: in the open list the Update badge follows the name,
+        # Repository/Direct link share one column, and the tick
+        # keeps its slot on unchosen rows too, so nothing shifts.
+        # The Edit row's icon centres in the app-icon column.
+        self.assertIn("grid-template-columns: 2px 28px minmax(0, 1fr) auto 24px 2px", page)
+        self.assertIn("grid-template-columns: subgrid", page)
+        self.assertIn("h('span', {class: 'pickname'}, h('span', {class: 'ellipsis'}, buildName(x)), updateTag(x))", page)
+        self.assertIn("h('span', {class: 'source-slot'}, sourceBadge(x))", page)
+        self.assertIn("h('span', {class: 'tick-slot'}, x.key === now.key && icon('check', 'tick'))", page)
+        self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
+        # Ann: 正式版/Nightly side by side, not rows one under the
+        # other. Stable goes through the language table (正式版 in
+        # Chinese); Nightly stays raw English.
         self.assertNotIn("channelRow", page)
         self.assertIn("channelPicker(b, S.choice.channel, ch => choose(b.key, ch), S.run.running)", page)
-        self.assertIn("[ch, raw(channelName(ch))]", page)
-        self.assertIn("const label = channelName(S.choice.channel);", page)
+        self.assertIn("const channelLabel = c => c === 'stable' ? channelName(c) : raw(channelName(c));", page)
+        self.assertIn("[ch, channelLabel(ch)]", page)
+        self.assertIn("const label = channelLabel(S.choice.channel);", page)
         self.assertIn("picked.channels.includes('stable') ? 'stable' : picked.channels[0]", page)
 
     def test_check_device_row_changes_state_in_place(self):
@@ -1072,11 +1086,17 @@ class Page(unittest.TestCase):
         # picked by hand is shown as it is without reading.
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("const label = S.choice.channel === 'nightly' ? 'Nightly' : 'Release';", page)
+        self.assertIn("const label = channelLabel(S.choice.channel);", page)
         self.assertIn("said && h('span', {class: 'meta said version'}, said)", page)
         # Against the chevron, not centred by space-between (Ann's shot).
         self.assertIn(".section-toggle .said.version { margin-left: auto;", page)
         self.assertIn("act('load_latest', null, true)", page)
+        # Ann: no Latest row over a list -- the first row is the
+        # newest, checked by default, and picking it holds no
+        # version, so a newer one still takes its place.
+        self.assertIn("picked ? picked.url === rel.url : i === 0", page)
+        self.assertIn("() => i === 0 ? pick(null, null) : pick(i, rel)", page)
+        self.assertNotIn("row('latest', 'Latest', '', !picked", page)
         app = self.app
         try:
             app.choose_build(catalog.SIDESTORE, catalog.STABLE)
@@ -1109,6 +1129,25 @@ class Page(unittest.TestCase):
             with unittest.mock.patch.object(catalog, "latest") as latest:
                 app.load_latest()
                 latest.assert_not_called()
+            # Ann: the Nightly row shows its version and date; a
+            # nightly release naming no version has it read out of
+            # the IPA a piece at a time.
+            app.choose_build(catalog.LIVECONTAINER, catalog.STABLE)
+            app.choose_build(catalog.LIVECONTAINER, catalog.NIGHTLY)
+            nightly = catalog.Release("", "https://example.test/n.ipa", "nightly",
+                                      date="2027-01-01")
+            with unittest.mock.patch.object(catalog, "versions", return_value=[nightly]), \
+                    unittest.mock.patch.object(app_mod.http, "RangeFile") as remote, \
+                    unittest.mock.patch.object(app_mod.customize, "ipa_icon_and_version",
+                                               return_value=(None, "3.8.16.460")):
+                remote.return_value.__enter__.return_value = object()
+                app.load_versions()
+                for _ in range(100):
+                    if app.snapshot()["versions"]:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(app.snapshot()["versions"]["list"][0]["version"], "3.8.16.460")
+                self.assertEqual(app.snapshot()["versions"]["list"][0]["date"], "2027-01-01")
         finally:
             app.choose_build(catalog.SIDEINSTALLER, catalog.STABLE)
 
