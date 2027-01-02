@@ -314,8 +314,7 @@ class SideBySide:
 
             # 4 · Sign the app.
             step("sign", app_mod.ACTIVE)
-            ctx = install.Context(app.portal(apple), team, theirs["udid"], theirs["name"], app.choose, app.status,
-                                  app.progress, whose="their")
+            ctx = app.context(apple, team, whose="their", udid=theirs["udid"], name=theirs["name"])
             try:
                 sh = install.shared(ctx)
                 prepared = install.sign(ctx, sh, ipa, known, None, kept)

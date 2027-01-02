@@ -103,30 +103,41 @@ class Apple(Case):
 
 
 class QuietLoads(Apple):
-    """What a page reads by itself as it opens: nobody asked for it."""
+    """What a page reads by itself as it opens: nobody asked for it.
+    It runs behind the page, not as a task: no busy lock, no popup."""
+
+    def quiet_done(self):
+        self.until(lambda: self.siboot.developer._quota_thread is None, "the quiet reading's end")
+        return self.siboot.snapshot()
 
     def test_one_that_works_fills_the_page(self):
         self.assertEqual(self.act("certs", auto=True), {"ok": True})
-        self.assertEqual(self.ended()["error"], "")
-        self.assertEqual([c["serial"] for c in self.siboot.snapshot()["certs"]], ["SERIAL1", "SERIAL2"])
+        snap = self.quiet_done()
+        self.assertIsNone(snap["task"])            # no task was started for it
+        self.assertEqual([c["serial"] for c in snap["certs"]], ["SERIAL1", "SERIAL2"])
 
     def test_one_that_fails_shows_nothing(self):
         self.broken = portal.Lost("connection reset")
         self.act("certs", auto=True)
-        self.assertIsNone(self.ended())
-        self.assertTrue(self.said("nobody asked for it: siboot V lost the connection to Apple"), self.lines)
+        snap = self.quiet_done()
+        self.assertIsNone(snap["task"])
+        self.assertIsNone(snap["error_popup"])     # nobody asked for it: no error shown
+        self.assertIsNone(snap["certs"])
         # Tapped, the same load says it.
         self.act("certs")
         self.assertIn("lost the connection to Apple", self.ended()["error"])
 
     def test_it_never_asks_for_a_password_or_a_team(self):
-        def expired(keep=None, home=""):
-            raise RuntimeError("the sign-in expired")
+        def expired(keep=None, home="", **_kw):
+            error = gsa.WrongPassword("-20101 the saved sign-in was refused")
+            error.code = -20101
+            raise error
 
         self.patch(gsa, "resume", expired)
         self.act("certs", auto=True)
-        self.assertIsNone(self.ended())
-        self.assertTrue(self.said("not asked in its own load: Sign in with your Apple ID"), self.lines)
+        snap = self.quiet_done()
+        self.assertIsNone(snap["question"])
+        self.assertTrue(self.said("not asked in its own load: Sign-in has expired"), self.lines)
         self.act("certs")
         q = self.until(lambda: self.siboot.snapshot()["question"], "the sign-in")
         self.assertEqual((q["kind"], q["email"]), ("signin", "old@example.com"))
@@ -136,7 +147,8 @@ class QuietLoads(Apple):
         self.patch(app_mod.App, "portal", lambda a, apple: mock.Mock(teams=lambda: [
             TEAM, portal.Team("OTHER", "Work", "", False)]))
         self.act("app_ids", auto=True)
-        self.assertIsNone(self.ended())
+        snap = self.quiet_done()
+        self.assertIsNone(snap["question"])
         self.assertTrue(self.said("not asked in its own load: Which team signs?"), self.lines)
         self.assertIsNone(app_mod.saved_team())
 

@@ -206,6 +206,13 @@ a { color: var(--accent); text-decoration: none; }
 .brand button.device { background: none; border: 0; padding: 6px 10px; margin: -10px 0 -6px;
                        display: inline-flex; align-items: center; color: var(--accent); }
 .brand button.device:active { opacity: .6; }
+/* Ann: when the quota number changes (8 to 7, say) only the number
+   crossfades in place -- the words and the line stand still, the
+   height never moves. The old number is the ghost over the new
+   (update()), both centred in the number's own box. */
+.brand .quota-number { position: relative; display: inline-block; min-width: 1ch; text-align: center; }
+.brand .quota-number .fade-value { display: block; }
+.brand .quota-number .fade-ghost { position: absolute; inset: 0; text-align: center; pointer-events: none; }
 .brand .note { color: var(--secondary); font-size: 15px; font-style: italic; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; transition: color .5s; }
 .page-title { text-align: center; font-size: 34px; font-weight: 500; margin: 0; padding-top: 4px; }
@@ -466,11 +473,13 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
    theme colour, the tap area still 44 tall inside the row. */
 .btn.small.text { border: 0; background: none; color: var(--accent); min-height: 44px;
                   margin: -6px 0; padding: 4px 8px; font-size: 14px; }
-.btn:disabled { opacity: .4; cursor: default; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .4; cursor: default; }
+.btn[role="button"] { cursor: pointer; }
+.btn[role="button"]:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
 .btn, .field, .tool-tile, .row, .round, .linkish, .x {
   transition: transform .22s var(--ease), background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s;
 }
-.btn:active:not(:disabled), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
+.btn:active:not(:disabled):not([aria-disabled="true"]), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
 .round:active, .pick:active:not(:disabled) { transform: scale(.97); filter: brightness(1.12); }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btns.right { justify-content: flex-end; }
@@ -527,36 +536,43 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
-/* Certificates (Ann): each certificate its own box, three lines of
-   text -- name, serial, expiry -- taking the whole width, so the
-   date no longer wraps mid-date beside the buttons. The serial
-   stays on one line, shortened to the room there is: its head
-   gives way with an ellipsis and the last six characters always
-   show. The "In use" badge follows the expiry date on the third
-   line, not the name, where a long name wrapped around it, and
-   the certificate in use carries a theme-coloured bar down its
-   left side. Export/Revoke sit side by side centred under a
-   divider at the bottom of the box (Ann), never squeezed against
-   the text; a lone Revoke centres the same way. Refresh keeps
-   its full-width row under the card title (Ann: the capsule at
-   the title's right was too small). */
-.cert-list { display: flex; flex-direction: column; gap: 12px; }
-.row.cert { flex-direction: column; align-items: stretch; gap: 10px; min-height: 0;
-            padding: 16px; border: 1px solid var(--hairline); border-radius: var(--r-control);
-            background: rgb(var(--tint) / .03); position: relative; }
-.row.cert.current { padding-left: 24px; }
-.row.cert.current::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px;
-                            width: 4px; border-radius: 999px; background: var(--accent); }
-.row.cert .cert-serial { display: flex; min-width: 0; }
+/* Certificates (Ann, refined flat): one grouped list, no box in a
+   box and no Export/Revoke button row making each certificate tall.
+   A row is the seal badge, three lines (name with the "In use"
+   badge after it, serial, expiry with its dot) and a "more" mark;
+   the whole row taps open a bottom option sheet (Export / Revoke /
+   Cancel). The seal is centred against the whole three-line block
+   (align-items: center on the row, Ann: never sitting high), the
+   current certificate takes a pale theme wash instead of the old
+   bar, and a long name or serial gives way with an ellipsis so the
+   badge and the "more" mark never get squeezed. Refresh keeps its
+   full-width row under the card title (Ann: the capsule at the
+   title's right was too small). */
+.cert-list { display: flex; flex-direction: column; border: 1px solid var(--hairline);
+             border-radius: var(--r-control); background: rgb(var(--tint) / .03); overflow: hidden; }
+.row.cert { align-items: center; gap: 12px; min-height: 0; padding: 14px;
+            background: none; }
+.row.cert:last-child { border-bottom: 0; }
+.row.cert.current { background: rgb(var(--tint) / .09); background-clip: padding-box; }
+.row.cert:active:not(:disabled) { background: rgb(var(--tint) / .14); }
+.row.cert:disabled { opacity: .55; cursor: default; }
+.cert-seal { flex: none; align-self: center; display: grid; place-items: center;
+             width: 38px; height: 38px; color: var(--muted); }
+.cert-seal .icon { width: 34px; height: 34px; stroke-width: 1.6; }
+.row.cert.current .cert-seal { color: var(--accent); }
+.cert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cert-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cert-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cert-title .badge { flex: none; margin-left: 0; }
+.row.cert .cert-serial { display: flex; min-width: 0; font-family: var(--mono); font-size: 12.5px; }
 .row.cert .cert-serial-text { display: flex; min-width: 0; }
 .row.cert .serial-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.cert .serial-tail { flex: none; white-space: nowrap; }
-.row.cert .cert-expiry { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.row.cert .cert-expiry .badge { flex: none; margin-left: 0; }
-.cert-actions { display: flex; justify-content: center; gap: 10px;
-                border-top: 1px solid var(--hairline); padding-top: 12px; }
-.row.cert .cert-actions .btn.small { flex: 0 1 118px; min-width: 0; min-height: 38px;
-                                     padding: 6px 14px; border-radius: 10px; font-size: 14px; }
+.row.cert .cert-expiry { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cert-expiry .dot { width: 6px; height: 6px; }
+.cert-more { flex: none; align-self: center; display: grid; place-items: center;
+             width: 28px; height: 28px; color: var(--muted); }
+.cert-more .icon { width: 22px; height: 22px; stroke-width: 2.6; }
 /* Same padding-box stop as the picker menu: the tint under the
    translucent bottom hairline darkened that one line. The account
    boxes below keep the tint under their whole border, which is
@@ -1017,6 +1033,23 @@ body.typing #collapse-all { opacity: 0; visibility: hidden; pointer-events: none
 .popup .actions .btn { width: 100%; }
 .popup .actions.row { flex-direction: row; }
 .popup .actions.row .btn { flex: 1 1 0; width: auto; min-width: 0; padding-left: 8px; padding-right: 8px; }
+/* Ann: a certificate's options come up from the bottom, Apple
+   action-sheet style -- the certificate's name and state centred,
+   Export and Revoke flat rows split by hairlines, Cancel its own
+   row under them. It rises with the same popup animation; only its
+   place in the overlay (the foot) and its flat rows differ. */
+.popup.sheet { align-self: end; justify-self: center; padding: 20px 16px 16px; gap: 10px; }
+.popup.sheet .head { justify-content: center; text-align: center; }
+.popup.sheet h2 { min-width: 0; overflow-wrap: anywhere; }
+.popup.sheet .msg { text-align: center; margin-top: -6px; }
+.popup.sheet .actions { gap: 0; border: 1px solid var(--hairline); border-radius: 16px;
+                        overflow: hidden; background: var(--control); }
+.popup.sheet .actions .btn { min-height: 52px; border: 0; border-radius: 0; background: none;
+                              font-size: 17px; color: var(--accent); }
+.popup.sheet .actions .btn + .btn { border-top: 1px solid var(--hairline); }
+.popup.sheet .actions .btn.danger { color: var(--negative); }
+.popup.sheet .actions .btn:active:not(:disabled) { background: rgb(var(--tint) / .12); transform: none; }
+.popup.sheet .actions .btn.sheet-cancel { font-weight: 600; color: var(--text); }
 ol.guide { margin: 0; padding: 0; list-style: none; counter-reset: g; display: flex; flex-direction: column; gap: 10px; }
 ol.guide li { counter-increment: g; display: flex; gap: 12px; font-size: 15px; }
 ol.guide li::before { content: counter(g); flex: none; width: 24px; height: 24px; border-radius: 50%;
@@ -1199,6 +1232,38 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
 /* Ann: a source app row long-presses to Add to Install, so the hold
    must not select its text or bring up the system callout. */
 .source-app { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* A source app's page, Ann's flat grouped option B: the description
+   and Add to Install are one group split by a hairline, not two tall
+   cards. The add row is one Apple list row high in every state --
+   ready, already on Install, and no repository (whose reason sits
+   as a two-line note under the title, inside the same fixed height,
+   so nothing jumps). The plus sits in a pale theme disc, the title
+   takes the accent, and the repository is a small pill at the end
+   that gives way with an ellipsis before the title does. */
+.card.source-about { padding: 0; gap: 0; overflow: hidden; }
+.source-about .desc { padding: 14px 16px; }
+.row.add-install { height: 60px; min-height: 60px; padding: 4px 16px; gap: 10px; border-bottom: 0; }
+.source-about .desc + .row.add-install { border-top: 1px solid var(--hairline); }
+.row.add-install:active:not(:disabled) { background: rgb(var(--tint) / .08); background-clip: padding-box; }
+.row.add-install:disabled { cursor: default; }
+.row.add-install:disabled:not(.on):not(.off) { opacity: .55; }
+.row.add-install:focus-visible { outline: 2px solid rgb(var(--tint) / .55); outline-offset: -2px; }
+.add-disc { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+            background: rgb(var(--tint) / .13); color: var(--accent); }
+.add-disc .icon { width: 16px; height: 16px; stroke-width: 2.2; }
+.row.add-install.on .add-disc { background: rgb(var(--positive-rgb) / .14); color: var(--positive); }
+.row.add-install.off .add-disc { background: rgb(128 128 128 / .13); color: var(--muted); }
+.add-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.add-title { color: var(--accent); font-size: 16px; line-height: 1.25; font-weight: 600;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.add-install.on .add-title, .row.add-install.off .add-title { color: var(--muted); }
+.add-note { color: var(--secondary); font-size: 12px; line-height: 1.3; overflow: hidden;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.repo-pill { flex: 0 1 auto; min-width: 0; max-width: 44%; margin-left: auto; padding: 4px 10px;
+             border-radius: 99px; background: rgb(var(--tint) / .11); color: var(--accent); font-size: 13px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.add-install.on .repo-pill { background: rgb(128 128 128 / .12); color: var(--muted); }
+@media (max-width: 360px) { .repo-pill { max-width: 38%; } }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
              background: var(--raised); }
@@ -1688,6 +1753,9 @@ function expandUpdate(n) {
 
 /** A new element fades in: rising in a column, popping in a step's mark. */
 function enter(n) {
+  // The quota/certificate line under the phone's: first read, it is
+  // simply there (Ann: no jump, no placeholder while it is read).
+  if (n.nodeType === 1 && n.classList.contains('sign-line')) return;
   if (n.nodeType === 1 && (n.classList.contains('update-card') ||
       n.classList.contains('note-card'))) {
     expandUpdate(n); return;
@@ -1705,6 +1773,7 @@ function enter(n) {
 /** A gone element folds away in a column (its gap with it); elsewhere it just goes. */
 function leave(n) {
   const p = n.parentElement;
+  if (n.nodeType === 1 && n.classList.contains('sign-line')) { n.remove(); return; }
   if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight) { n.remove(); return; }
   if (!columnar(p)) { n.remove(); return; }
   n._leaving = true;
@@ -2439,13 +2508,28 @@ const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
 const portalBusy = t => !!(t && t.running && t.title === 'Reading the developer portal');
 /** The one refresh button every portal page has, the portal's own page and
  *  Tools › Certificates included: while its lists are read it says which
- *  stage, with the dots, in place of a task box at the top of the page. */
-const refreshButton = (t, reading, onclick) => reading
-  ? h('div', {class: 'btn secondary signin-btn', role: 'status'},
-      h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
-      h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
-                   onclick: () => act('cancel_task')}, icon('close')))
-  : secondary('Refresh data', onclick, {icon: 'refresh', disabled: busy()});
+ *  stage, with the dots, in place of a task box at the top of the page.
+ *  A div in both states, never a button at rest: the patcher matches by
+ *  tag, so button-to-div in the certificates card's column read as the
+ *  old button folding away while the new one rose in -- the two texts
+ *  overlapped and the certificate below ghosted and jumped (Ann's
+ *  video), as the package rows did on Edit/Done. The same div is
+ *  updated in place instead, its height unchanged, and the label keeps
+ *  the stage span's kind so only its words change. */
+const refreshButton = (t, reading, onclick) => {
+  const off = busy();
+  return h('div', {class: 'btn secondary' + (reading ? ' signin-btn' : ''),
+                   role: reading ? 'status' : 'button',
+                   tabindex: reading || off ? '-1' : '0',
+                   'aria-disabled': !reading && off ? 'true' : null,
+                   onclick: reading || off ? null : onclick,
+                   onkeydown: reading || off ? null : e => {
+                     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } }},
+    reading ? [h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
+               h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                            onclick: () => act('cancel_task')}, icon('close'))]
+            : [icon('refresh'), h('span', {class: 'signin-stage'}, 'Refresh data')]);
+};
 const appArt = key => logo(ART[key] || 'DownloadsLogo');
 
 // ---------------------------------------------------------------- talking
@@ -2541,6 +2625,8 @@ document.addEventListener('visibilitychange', () => {
   ping(); pollSoon(); repaint(); recheckScheme();
   // Back from Settings or WireGuard: what's on may have changed.
   if (S && !busy()) act('check', {backup: !!(ui.local && ui.local.closeWhenOn)}, true);
+  // Back in front on Install: the App ID quota is checked quietly.
+  if (S && ui.route === 'install') act('quota_check', null, true);
 });
 // Hidden: another app came in front (siboot knows then that the app it opened did).
 const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
@@ -2906,11 +2992,20 @@ function render() {
     else if (r === 'myapps') skeleton(['top', 'header', 'body'], dir);
     else skeleton(['top', 'header', 'note', 'body'], dir);
   }
-  // The portal's lists are cached: shown as they are, read again behind
-  // the page as it opens — unless they were read whole in the last 90
-  // seconds, when the cache is simply shown (and the tools pages that
-  // share two of them).
-  if (ui.wasPortal && ui.portal === null) delete ui.loaded['settings/portal'];
+  // The portal's lists are cached: shown as they are, each read again
+  // quietly behind its own page as that opens, five minutes from when
+  // it was last asked after (devportal; the tools pages share two of
+  // them). Leaving the portal, or the Apple ID or team changing, lets
+  // the next opening ask again — the five minutes are siboot's to keep.
+  const portalWho = [S.account.email, S.account.team].join('|');
+  if (ui.portalWho !== portalWho) {
+    ui.portalWho = portalWho;
+    for (const k of Object.keys(ui.loaded))
+      if (k.startsWith('settings/portal') || k.startsWith('portal-')) delete ui.loaded[k];
+  }
+  if (ui.wasPortal && ui.portal === null)
+    for (const k of Object.keys(ui.loaded))
+      if (k.startsWith('settings/portal') || k.startsWith('portal-')) delete ui.loaded[k];
   if (entering) for (const k of ['tools/certs', 'tools/entitlements']) if (k !== r) delete ui.loaded[k];
   if (entering || ui.reach !== S.device.reach || !ui.loaded[r]) autoload(r);
   if (ui.portal !== null) autoload('settings/portal');
@@ -2924,13 +3019,17 @@ function render() {
   // waiting for the 30-second poll to show whether loopback/direct is up.
   // The first opening is already checked at start, so it isn't asked twice.
   if (entering && r === 'install' && !fromWaiting && !busy()) act('check', null, true);
+  // Opening Install (the first opening too): the remembered quota
+  // shows at once, and Apple is asked again quietly behind it.
+  if (entering && r === 'install') act('quota_check', null, true);
   if (entering && r === 'tools/side') side('look', null, true).then(j => { ui.side.net = j; render(); });
   const J = JSON.stringify;
   const jobs = [];
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', 'top' + busy(), topBar);
-    fill('header', J([S.device, S.self_pair, S.portal && S.portal.left, signedWith(),
+    fill('header', J([S.device, S.self_pair, S.account && S.account.email,
+                      S.account && S.account.team, S.quota, signedWith(),
                       Math.floor(Date.now() / 86400000)]), installHeader);
     fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
     fill('app', J([S.choice, S.builds, S.custom, S.customized, S.customizable, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), ui.keptOpen, S.downloads]), appCard);
@@ -3036,15 +3135,23 @@ function autoload(r) {
   // Behind an unread error popup nothing auto-reads (its sign-in
   // question would top the popup); not marked loaded, so reading
   // the popup lets the next drawing read it.
-  if (ui.loaded[r] || busy() || S.error_popup) return;
+  if (busy() || S.error_popup) return;
   const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
-  const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
+  const load = (action, when, extra, key = r) => {
+    if (when && !ui.loaded[key]) { ui.loaded[key] = true; act(action, {auto: true, ...extra}, true); }
+  };
+  // The portal's page reads the App IDs quietly; a list's own page,
+  // that list alone. Certificates and Entitlements share theirs.
   if (r === 'settings/portal') load('portal', !!a.email);
+  if (r.startsWith('settings/portal/')) {
+    const part = r.split('/')[2];
+    if (['app_ids', 'profiles', 'groups', 'devices'].includes(part))
+      load('portal', !!a.email, {part}, 'portal-list:' + part);
+  }
   // Ann: the App IDs page badges each App ID installed or not, judged
-  // from the phone's apps -- read them once the list itself is in
-  // (the portal task first, this after it, never both at once).
-  if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids);
+  // from the phone's apps -- read them once the list itself is in.
+  if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids, null, 'portal-apps');
   if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && near);
   if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && near);
   if (r === 'tools/pairing') load('targets', S.targets == null && near);
@@ -3117,26 +3224,30 @@ function installHeader() {
   // (Ann) one line for what installs sign with: the Apple ID says
   // the App ID quota left, opening the App IDs page; an imported
   // certificate (personal or enterprise) says how long it has left,
-  // opening Tools › Certificates. The quota is the portal's last
-  // read (kept in its cache, shown at once when siboot starts); no
-  // read is started from here, and a paid team -- or one never
-  // read -- has no number to show. The certificate's end is the
-  // earlier of the certificate and its profile (owncert), already
-  // in the state, so this line needs no read either.
+  // opening Tools › Certificates. The quota is the one record kept
+  // per Apple ID and team (devportal): the remembered number shows
+  // at once, Apple is asked again quietly behind Install, and the
+  // number alone crossfades when it changes. A paid team -- or one
+  // never read -- has no number to show, and no "reading" line stands
+  // in meanwhile. The certificate's end is the earlier of the
+  // certificate and its profile (owncert), already in the state.
   const known = d.paired && (d.name || d.ios)
     ? h('div', {class: 'device'}, raw([d.name, d.ios && 'iOS ' + d.ios].filter(Boolean).join(' · '))) : null;
-  const cert = signedWith(), left = S.portal && S.portal.left;
+  const cert = signedWith(), left = S.quota && S.quota.left;
   let quota = null;
-  if (cert && cert.expires) {
-    const s = cert.expires - Date.now() / 1000, days = Math.floor(s / 86400);
-    quota = h('button', {class: 'device', type: 'button', onclick: () => go('tools/certs')},
-      s <= 0 ? 'Current certificate has expired'
-        : days < 1 ? 'Current certificate valid for less than a day'
-        : mix('Current certificate valid for %@ more days', raw(String(days))));
-  } else if (!cert && left != null) {
-    quota = h('button', {class: 'device', type: 'button',
+  if (cert) {
+    if (cert.expires) {
+      const s = cert.expires - Date.now() / 1000, days = Math.floor(s / 86400);
+      quota = h('button', {class: 'device sign-line', type: 'button', onclick: () => go('tools/certs')},
+        s <= 0 ? 'Current certificate has expired'
+          : days < 1 ? 'Current certificate valid for less than a day'
+          : mix('Current certificate valid for %@ more days', raw(String(days))));
+    }
+  } else if (left != null) {
+    quota = h('button', {class: 'device sign-line', type: 'button',
       onclick: () => openSettings('portal/app_ids')},
-      mix('App ID quota left: %@', raw(String(left))));
+      mix('App ID quota left: %@',
+          h('span', {class: 'quota-number'}, h('span', {class: 'fade-value'}, String(left)))));
   }
   return brand('SibootLogo', raw('siboot V'), [dotLine(text, tone), known, quota]);
 }
@@ -4253,40 +4364,51 @@ function appPopup(id) {
 function certsBody() {
   const certs = S.certs, t = taskFor('certs');
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
-  const row = c => {
+  // Ann's refined flat list: no Export/Revoke button row under each
+  // certificate. A row is the seal badge -- centred against the
+  // whole three-line block, never sitting high (Ann) -- the name
+  // with "In use" after it (a long name truncates, the badge stays),
+  // the serial shortened to its line with the last six characters
+  // always showing, the expiry with its dot, and a "more" mark at
+  // the right. The whole row taps open the bottom option sheet;
+  // Export and Revoke there run the same actions and confirmations
+  // as the old buttons did.
+  const sheet = c => {
     const e = expiry(c.expires, 'date');
-    // Three lines (Ann): the name, the serial, the expiry, each
-    // taking the whole width of the certificate's own box --
-    // sharing a line with Export/Revoke, the expiry wrapped
-    // mid-date. The serial is shortened to fit its line instead
-    // of wrapping onto another: the head truncates with an
-    // ellipsis (.serial-head) and the last six characters always
-    // show. "In use" follows the expiry date, not the name, so a
-    // long name gets the whole line and does not wrap around the
-    // badge; the certificate in use also gets the bar down its
-    // left side (.row.cert.current). The buttons sit side by
-    // side centred under a divider at the bottom (Ann).
-    const serial = c.serial || '';
-    return h('div', {class: 'row cert' + (c.current ? ' current' : ''), 'data-k': c.serial},
-      h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),
-        h('div', {class: 'meta cert-serial'},
+    localPopup({outsideClose: true, build: () => popup({cls: 'sheet', title: raw(c.name),
+      body: h('p', {class: 'msg'}, [c.current && 'In use', e.text].filter(Boolean).join(' · ')),
+      actions: [
+        c.current && secondary('Export', () => { closeLocal(); exportCert(); }, {disabled: busy()}),
+        secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,
+          message: 'Apps signed with “' + c.name + '” stop opening until they’re signed again.',
+          onok: () => act('revoke', {serial: c.serial})}), {danger: true, disabled: busy()}),
+        button('Cancel', closeLocal, {cls: 'sheet-cancel'})]})});
+  };
+  const row = c => {
+    const e = expiry(c.expires, 'date'), serial = c.serial || '';
+    return h('button', {class: 'row cert' + (c.current ? ' current' : ''), type: 'button',
+                        'data-k': c.serial, disabled: busy(), onclick: () => sheet(c)},
+      h('span', {class: 'cert-seal', 'aria-hidden': 'true'}, icon('seal')),
+      h('span', {class: 'cert-main'},
+        h('span', {class: 'cert-title'},
+          h('span', {class: 'strong cert-name'}, raw(c.name)),
+          c.current && h('span', {class: 'badge'}, 'In use')),
+        h('span', {class: 'meta cert-serial'},
           h('span', {class: 'cert-serial-text'},
             h('span', {class: 'serial-head'}, raw(serial.length > 6 ? serial.slice(0, -6) : serial)),
             serial.length > 6 && h('span', {class: 'serial-tail'}, raw(serial.slice(-6))))),
-        h('div', {class: 'meta cert-expiry'}, h('span', {class: e.tone}, e.text),
-          c.current && h('span', {class: 'badge'}, 'In use'))),
-      h('div', {class: 'cert-actions'},
-        c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),
-        secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,
-          message: 'Apps signed with “' + c.name + '” stop opening until they’re signed again.',
-          onok: () => act('revoke', {serial: c.serial})}), {small: true, danger: true, disabled: busy()})));
+        h('span', {class: 'meta cert-expiry'},
+          h('span', {class: 'dot ' + e.tone, 'aria-hidden': 'true'}),
+          h('span', {class: e.tone}, e.text))),
+      h('span', {class: 'cert-more', 'aria-hidden': 'true'}, icon('more')));
   };
   return [
     taskBox('certs'),
     signingCard(),
     card(sectionTitle('person', 'Apple ID certificates'),
       refreshButton(t, reading, () => act('certs')),
-      certs && (certs.length ? h('div', {class: 'cert-list'}, certs.map(row)) : meta('No certificates.'))),
+      certs && (certs.length ? h('div', {class: 'cert-list'}, certs.map(row)) : meta('No certificates.')),
+      !certs && S.account.email && h('div', {class: 'portal-empty'}, loadDots())),
     card(sectionTitle('file', 'From another device'),
       meta('Exported this Apple ID’s certificate on another iPhone or iPad? Import the .p12 file and siboot V signs with it here ' +
            'too, so on a free Apple ID neither device has to revoke the other’s.'),
@@ -4722,17 +4844,20 @@ function sourceAppBody(key) {
     taskBox('install'),
     have !== undefined && card(h('div', {class: 'dotline'}, h('span', {class: 'dot positive'}),
       'Installed' + (have ? ': ' + have : ''))),
-    (a.description || a.subtitle) && card(h('p', {class: 'desc'}, raw(a.description || a.subtitle))),
     (() => {
       const entry = installEntryOf(a), repo = repoOfSourceApp(a);
-      const on = !!entry;
-      return card(h('button', {class: 'row choice', type: 'button', 'data-k': 'add-to-install',
-        disabled: busy() || on || (!repo && !entry),
-        onclick: () => addSourceToInstall(a)},
-        icon(on ? 'check' : 'plus', on ? 'muted' : 'accent'),
-        h('span', {class: 'grow strong'}, on ? 'On Install' : 'Add to Install'),
-        (repo || (entry && entry.repo)) && h('span', {class: 'meta ellipsis', style: 'max-width:42%'}, repo || entry.repo)),
-        !repo && !entry && meta("This app's source doesn't say its GitHub repository, so it can't be added as a repository."));
+      const on = !!entry, off = !repo && !entry, name = repo || (entry && entry.repo);
+      return h('section', {class: 'card source-about'},
+        (a.description || a.subtitle) && h('p', {class: 'desc'}, raw(a.description || a.subtitle)),
+        h('button', {class: 'row add-install' + (on ? ' on' : off ? ' off' : ''), type: 'button',
+          'data-k': 'add-to-install', disabled: busy() || on || off,
+          onclick: () => addSourceToInstall(a)},
+          h('span', {class: 'add-disc'}, icon(on ? 'check' : 'plus')),
+          h('span', {class: 'add-main'},
+            h('span', {class: 'add-title'}, on ? 'On Install' : 'Add to Install'),
+            off && h('span', {class: 'add-note'},
+              "This app's source doesn't say its GitHub repository, so it can't be added as a repository.")),
+          name && h('span', {class: 'repo-pill'}, name)));
     })(),
     shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
     card(sectionTitle('install', a.versions.length > 1 ? 'Newest versions' : 'Newest version'),
@@ -6389,14 +6514,14 @@ const portalHas = part => part === 'app_ids' || part === 'certs' ? S[part] : S.p
 const portalRefused = part => S.portal && S.portal.refused[part];
 
 /** A list page's refresh, at its foot: that list only. The portal's own
- *  page refreshes all of them (portalActions). */
+ *  page refreshes the App IDs (portalActions). */
 const portalRefresh = part => {
   const t = taskFor('portal');
   return h('div', {class: 'portal-actions portal-foot'},
     refreshButton(t, portalBusy(t), () => act('portal', {part})));
 };
 /** Refresh, in the team card; Change team beside it only when the Apple ID
- *  has another team to change to (`portal.teams`, read as the lists load).
+ *  has another team to change to (`portal.teams`, read when the team is chosen or the page refreshed by hand).
  *  While a portal task runs the refresh button has the row to itself:
  *  the stage it says can be a long line (signing in, say). */
 const portalActions = () => {
@@ -6421,7 +6546,7 @@ function portalBody() {
   const team = !a.team ? 'Team not chosen yet'
     : [(a.free == null ? '' : a.free ? 'Free' : 'Paid'),
        a.free == null ? null : raw(' · '), teamValue(a.team)];
-  const left = S.portal && S.portal.left;
+  const left = S.quota && S.quota.left;
   return [
     taskBox('portal'),
     h('section', {class: 'card portal-summary'},
@@ -6448,7 +6573,7 @@ function portalBody() {
  *  on a paid team, which has no such number) the page keeps its
  *  plain about line -- no number is made up. */
 const appIdQuota = () => {
-  const left = S.portal.left, used = Math.max(0, Math.min(10, 10 - left));
+  const left = S.quota.left, used = Math.max(0, Math.min(10, 10 - left));
   return h('div', {class: 'appid-quota'},
     h('div', {class: 'appid-quota-head'},
       h('span', {class: 'appid-quota-title'}, 'App ID quota'),
@@ -6545,8 +6670,13 @@ function portalList(part) {
   const p = PORTAL[part], list = portalHas(part), no = portalRefused(part);
   return [
     taskBox('portal'),
-    card(part === 'app_ids' && S.portal && S.portal.left != null ? appIdQuota() : meta(p.about()),
+    card(part === 'app_ids' && S.quota ? appIdQuota() : meta(p.about()),
       no && h('div', {class: 'portal-empty warn'}, icon('warn'), h('span', null, 'Apple refused this list: ' + no)),
+      !list && !no && part === 'profiles' && S.account.free === true &&
+        h('div', {class: 'portal-empty warn'}, icon('warn'),
+          h('span', null, 'A free team’s provisioning profiles can’t be listed here. Refresh data asks Apple anyway.')),
+      !list && !no && !(part === 'profiles' && S.account.free === true) &&
+        h('div', {class: 'portal-empty'}, loadDots()),
       h('div', {class: 'btns'},
         p.add && secondary(p.add[0], p.add[1], {icon: 'plus', disabled: busy() || !list}),
         list && p.more && p.more(list)),

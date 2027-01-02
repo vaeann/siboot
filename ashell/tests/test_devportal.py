@@ -182,7 +182,7 @@ def stand_in(app, apple):
     """`app`, signed in, with Apple stood in for."""
     account = gsa.Account("a@example.com", xcode_token="t")
     account.save()
-    app.apple = lambda: (Session(apple), account)
+    app.apple = lambda account=None: (Session(apple), account or gsa.Account.load(''))
     app._show_accounts()
 
 
@@ -213,13 +213,49 @@ class Portal(Case):
         self.siboot.dismiss("error")        # read, as the page's button does
         return task["error"]
 
+    def load_all(self):
+        """Every list read by hand from its own page, as a user opening
+        each in turn would: the portal's page itself reads only the
+        App IDs (Ann's light reading)."""
+        for part in ("app_ids", "profiles", "certs", "groups", "devices"):
+            self.done("portal", part=part)
+        return self.state
+
+    def quiet_done(self):
+        """The quiet reading behind a page has ended."""
+        self.until(lambda: self.siboot.developer._quota_thread is None, "the quiet reading's end")
+        self.state = self.siboot.snapshot()
+        return self.state
+
+    def backdate_asked(self, seconds=301):
+        """Every list as if last asked after `seconds` ago, in memory
+        and in the cache alike."""
+        at = time.time() - seconds
+        for key in list(self.siboot.developer._asked):
+            self.siboot.developer._asked[key] = at
+        cache = state.path("portal-cache-TEAM123456.json")
+        if os.path.isfile(cache):
+            with open(cache) as f:
+                data = json.load(f)
+            data["asked_at"] = {part: at for part in ("app_ids", "profiles", "certs", "groups", "devices")}
+            data.pop("read_at", None)
+            with open(cache, "w") as f:
+                json.dump(data, f)
+        quota = state.path("app-id-quota-TEAM123456.json")
+        if os.path.isfile(quota):
+            with open(quota) as f:
+                data = json.load(f)
+            data["read_at"] = data["attempt_at"] = at
+            with open(quota, "w") as f:
+                json.dump(data, f)
+
     def names(self, part, key="name"):
         return [x[key] for x in (self.state["app_ids"] if part == "app_ids" else self.state["portal"][part])]
 
 
 class Lists(Portal):
     def test_everything_the_team_has(self):
-        self.done("portal")
+        self.load_all()
         s = self.state
         self.assertEqual(s["app_ids"][0], {"id": "A1", "identifier": "com.example.one", "name": "One",
                                            "expires": 1893553445, "capabilities": ["App Groups", "In-App Purchase"],
@@ -260,23 +296,26 @@ class Lists(Portal):
 
     def test_one_list_refused_leaves_the_others(self):
         self.at.refuse["ios/listProvisioningProfiles"] = (1200, "Not for free teams.")
-        self.done("portal")
+        self.done("portal", part="profiles")   # said refused in its place, no popup
         self.assertEqual(self.state["portal"]["refused"], {"profiles": "Not for free teams. (Apple code 1200)"})
         self.assertIsNone(self.state["portal"]["profiles"])
+        self.done("portal", part="groups")
         self.assertEqual(self.names("groups"), ["One", "Two"])
         # Allowed again, it's there and no longer said to be refused.
         self.at.refuse.clear()
-        self.done("portal")
+        self.done("portal", part="profiles")
         self.assertEqual((len(self.state["portal"]["profiles"]), self.state["portal"]["refused"]), (2, {}))
 
-    def test_all_refused_is_one_error(self):
-        for call in ("listAppIds", "listProvisioningProfiles", "listAllDevelopmentCerts", "listApplicationGroups", "listDevices"):
-            self.at.refuse["ios/" + call] = (1100, "Your session has expired. Please log in.")
-        self.assertEqual(self.refused("portal"), "Your session has expired. Please log in. (Apple code 1100)")
+    def test_a_refused_list_is_said_in_its_place(self):
+        # Nothing shown yet: refreshing by hand says it in the list's
+        # place, no popup; the other lists weren't asked after at all.
+        self.at.refuse["ios/listAppIds"] = (1100, "Your session has expired. Please log in.")
+        self.done("portal")
         self.assertIsNone(self.state["app_ids"])
-        # Behind the one popup, every list is said refused in its place.
-        self.assertEqual(sorted(self.state["portal"]["refused"]),
-                         ["app_ids", "certs", "devices", "groups", "profiles"])
+        self.assertEqual(self.state["portal"]["refused"],
+                         {"app_ids": "Your session has expired. Please log in. (Apple code 1100)"})
+        self.assertEqual([call for call, _ in self.at.asked if call.startswith("ios/list")],
+                         ["ios/listAppIds"])
 
     def test_signing_in_is_said_in_the_button_not_a_popup(self):
         """Ann: in the portal the sign-in stage goes in the refresh
@@ -306,7 +345,7 @@ class Lists(Portal):
         self.assertIsNone(self.ended())
 
     def test_no_connection_is_said_once(self):
-        self.done("portal")
+        self.load_all()
         self.at.down = True
         self.assertIn("lost the connection to Apple", self.refused("portal"))
         self.assertEqual(self.names("groups"), ["One", "Two"])          # what was read stays
@@ -314,11 +353,18 @@ class Lists(Portal):
     def test_the_page_loads_it_by_itself(self):
         self.at.down = True
         self.assertEqual(self.act("portal", auto=True), {"ok": True})
-        self.assertIsNone(self.ended())                                 # nobody asked for it: no error
+        self.quiet_done()                                               # nobody asked for it: no error
+        self.assertIsNone(self.state["task"])
+        self.assertIsNone(self.state["error_popup"])
         self.at.down = False
+        self.act("portal", auto=True)                                   # the failure started the five minutes
+        self.quiet_done()
+        self.assertIsNone(self.state["app_ids"])
+        self.backdate_asked()
         self.act("portal", auto=True)
-        self.ended()
-        self.assertEqual(len(self.siboot.snapshot()["portal"]["devices"]), 2)
+        self.quiet_done()
+        self.assertEqual(len(self.state["app_ids"]), 2)                 # the App IDs alone
+        self.assertIsNone(self.state["portal"]["devices"])
 
     def test_the_tools_share_its_lists(self):
         self.done("app_ids")
@@ -340,7 +386,7 @@ class Cache(Portal):
         return app, app.snapshot()
 
     def test_the_lists_show_at_once_after_a_restart(self):
-        self.done("portal")
+        self.load_all()
         _app, s = self.restarted()
         self.assertEqual([a["identifier"] for a in s["app_ids"]], ["com.example.one", "com.example.two"])
         self.assertEqual((s["certs"], s["portal"]["left"], s["portal"]["teams"]), ([], 8, 1))
@@ -349,13 +395,13 @@ class Cache(Portal):
         self.assertEqual(len(s["portal"]["devices"]), 2)
 
     def test_a_change_is_kept_for_the_next_opening(self):
-        self.done("portal")
+        self.load_all()
         self.done("delete_group", id="G1")
         _app, s = self.restarted()
         self.assertEqual([g["name"] for g in s["portal"]["groups"]], ["Two"])
 
     def test_a_damaged_or_another_teams_cache_is_no_cache(self):
-        self.done("portal")
+        self.load_all()
         cache = state.path("portal-cache-TEAM123456.json")
         with open(cache, "w") as f:
             f.write("{not json")
@@ -368,43 +414,19 @@ class Cache(Portal):
         self.assertIsNone(s["portal"])            # another team's lists aren't shown
 
     def test_a_failed_refresh_keeps_what_was_shown(self):
-        self.done("portal")
+        self.load_all()
         self.at.down = True
         self.assertIn("lost the connection to Apple", self.refused("portal"))
         self.assertEqual(self.names("groups"), ["One", "Two"])
         self.at.down = False
         self.at.refuse["ios/listProvisioningProfiles"] = (1200, "Not for free teams.")
-        self.done("portal")
-        self.assertEqual(len(self.state["portal"]["profiles"]), 2)   # the cached list stays
-        # A whole load says nothing over an older copy (a free team's
-        # profiles are refused every time).
+        # Refreshing that very list by hand says it; the cached list stays.
+        self.assertIn("Not for free teams", self.refused("portal", part="profiles"))
+        self.assertEqual(len(self.state["portal"]["profiles"]), 2)
         self.assertEqual(self.state["portal"]["refused"], {})
-        for call in ("listAppIds", "listProvisioningProfiles", "listAllDevelopmentCerts", "listApplicationGroups",
-                     "listDevices"):
-            self.at.refuse["ios/" + call] = (1100, "Your session has expired. Please log in.")
+        self.at.refuse["ios/listAppIds"] = (1100, "Your session has expired. Please log in.")
         self.assertIn("session has expired", self.refused("portal"))
         self.assertEqual(self.names("groups"), ["One", "Two"])       # still shown
-
-    def test_two_lists_at_a_time_in_batches(self):
-        self.done("portal")                       # the team is saved now
-        self.at.events, self.at.most = [], 0
-        self.at.delays = {"ios/listAppIds": 0.02, "ios/listProvisioningProfiles": 0.3}
-        self.done("portal")
-        self.assertEqual(self.at.most, 2)
-        at = {(call, what): when for call, what, when in self.at.events}
-        # The next batch waits for both of this one, not just the first done.
-        self.assertGreaterEqual(at[("ios/listAllDevelopmentCerts", "start")],
-                                at[("ios/listProvisioningProfiles", "end")] - 0.02)
-
-    def test_each_list_shows_as_it_lands(self):
-        self.done("portal")
-        self.at.app_ids.append(self.at.app_id("A3", "com.example.three", "Three", {}))
-        self.at.delays = {"ios/listProvisioningProfiles": 0.6}
-        self.act("portal")
-        self.until(lambda: len(self.siboot.snapshot()["app_ids"] or []) == 3, "the App IDs shown")
-        self.assertTrue(self.siboot.busy())       # the profiles are still being read
-        self.ended()
-        self.assertEqual(len(self.siboot.snapshot()["portal"]["profiles"]), 2)
 
     def test_a_paid_teams_count_is_cached_and_brought_up_to_date(self):
         self.at.free = False
@@ -426,134 +448,210 @@ class Cache(Portal):
         self.assertIsNone(self.siboot.snapshot()["portal"])
 
 
-class Fresh(Portal):
-    """Opening the portal again within 90 seconds of a whole read shows
-    the cache and doesn't ask Apple again. By hand, one list's own page,
-    a change, another Apple ID or team: none of those wait."""
+class Light(Portal):
+    """Ann's light reading: opening the portal reads only the App IDs
+    quietly, a list's page only that list, each at most every five
+    minutes (a failure counting), and refreshing by hand reads the
+    list in front of the user. Nothing else is asked after."""
 
     def lists_asked(self):
         return [call for call, _ in self.at.asked if call.startswith("ios/list")]
 
-    def backdate(self, seconds=91):
-        """The cache as if the lists were read whole `seconds` ago."""
-        cache = state.path("portal-cache-TEAM123456.json")
-        with open(cache) as f:
-            data = json.load(f)
-        data["read_at"] = time.time() - seconds
-        with open(cache, "w") as f:
-            json.dump(data, f)
+    def opened(self, part=None):
+        """A portal page opening by itself, once its quiet reading ended."""
+        sent = {"auto": True}
+        if part:
+            sent["part"] = part
+        self.assertEqual(self.act("portal", **sent), {"ok": True})
+        return self.quiet_done()
 
-    def opened(self):
-        """The portal page opening by itself, once its task has ended."""
-        self.assertEqual(self.act("portal", auto=True), {"ok": True})
-        self.ended()
-        self.state = self.siboot.snapshot()
-
-    def test_opening_again_within_90_seconds_shows_the_cache(self):
-        self.done("portal")                       # read whole, and kept with its time
+    def test_opening_the_portal_reads_only_the_app_ids(self):
+        self.opened()                             # first opening: the team, then the App IDs
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
+        self.assertEqual(len(self.state["app_ids"]), 2)
+        self.assertEqual(self.state["quota"]["left"], 8)
+        # The other rows have no count until their list is read.
+        self.assertIsNone(self.state["portal"]["groups"])
+        self.assertIsNone(self.state["portal"]["devices"])
+        self.assertIsNone(self.state["certs"])
         self.at.asked = []
-        self.opened()
-        self.assertEqual(self.lists_asked(), [])  # Apple isn't asked again
+        self.opened()                             # within five minutes: Apple isn't asked again
+        self.assertEqual(self.lists_asked(), [])
+        self.backdate_asked()
+        self.opened()                             # five minutes on: the App IDs again, still alone
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
+
+    def test_a_lists_page_reads_only_that_list(self):
+        self.opened("groups")
+        self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
         self.assertEqual(self.names("groups"), ["One", "Two"])
-        # Started again within the 90 seconds: still the cache, still no ask.
-        app = app_mod.App()
-        stand_in(app, self.at)
-        self.assertEqual(self.act("portal", auto=True), {"ok": True})
-        self.ended()
+        self.assertIsNone(self.state["app_ids"])  # the portal's page wasn't opened for it
+        self.at.asked = []
+        self.opened("groups")                     # within five minutes
         self.assertEqual(self.lists_asked(), [])
-
-    def test_opening_after_90_seconds_reads_them_again(self):
-        self.done("portal")
-        self.backdate()
+        self.opened("devices")                    # another list has its own five minutes
+        self.assertEqual(self.lists_asked(), ["ios/listDevices"])
+        self.backdate_asked()
         self.at.asked = []
-        self.opened()
-        self.assertEqual(len(self.lists_asked()), 5)
-        self.at.asked = []                        # and that read starts the 90 seconds again
+        self.opened("groups")
+        self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
+
+    def test_a_free_teams_profiles_are_never_read_quietly(self):
+        self.done("portal")                       # the team is saved, and free
+        self.at.asked = []
+        self.opened("profiles")
+        self.assertEqual(self.lists_asked(), [])  # Apple refuses it every time: not asked
+        self.assertIsNone(self.state["portal"]["profiles"])
+        self.done("portal", part="profiles")      # by hand asks anyway
+        self.assertEqual(self.lists_asked(), ["ios/listProvisioningProfiles"])
+        self.assertEqual(len(self.state["portal"]["profiles"]), 2)
+
+    def test_a_quiet_failure_is_silent_and_waits_five_minutes(self):
+        self.done("portal")
+        self.backdate_asked()
+        self.at.down = True
+        self.at.asked = []
+        self.opened("groups")
+        self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
+        self.assertFalse(self.state["task"] and self.state["task"]["running"])   # no task of its own
+        self.assertIsNone(self.state["error_popup"])
+        self.at.down = False
+        self.opened("groups")                     # the failure started the five minutes
+        self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
+        self.backdate_asked()
+        self.opened("groups")
+        self.assertEqual(self.names("groups"), ["One", "Two"])
+
+    def test_by_hand_always_reads_and_starts_the_five_minutes(self):
+        self.done("portal")
+        self.at.asked = []
+        self.done("portal")                       # the refresh button: the App IDs, no wait
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
+        self.at.asked = []
         self.opened()
         self.assertEqual(self.lists_asked(), [])
-
-    def test_no_cache_and_a_cache_with_no_time_read_as_a_first_opening(self):
-        self.opened()                             # nothing kept yet
-        self.assertEqual(len(self.lists_asked()), 5)
-        cache = state.path("portal-cache-TEAM123456.json")
-        with open(cache) as f:
-            data = json.load(f)
-        del data["read_at"]                       # kept before the time was
-        with open(cache, "w") as f:
-            json.dump(data, f)
-        self.at.asked = []
-        self.opened()
-        self.assertEqual(len(self.lists_asked()), 5)
-
-    def test_by_hand_always_reads_and_starts_the_90_seconds(self):
-        self.done("portal")
-        self.backdate()
-        self.at.asked = []
-        self.done("portal")                       # the refresh button, within no wait at all
-        self.assertEqual(len(self.lists_asked()), 5)
-        self.at.asked = []
-        self.opened()
-        self.assertEqual(self.lists_asked(), [])
-
-    def test_one_lists_own_page_reads_and_doesnt_make_the_rest_fresh(self):
-        self.done("portal")
-        self.backdate()
-        self.at.asked = []
-        self.done("portal", part="groups")
+        self.done("portal", part="groups")        # a list's own refresh: that list
         self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
         self.at.asked = []
-        self.opened()                             # the other four are still 91 seconds old
-        self.assertEqual(len(self.lists_asked()), 5)
+        self.opened("groups")
+        self.assertEqual(self.lists_asked(), [])
 
-    def test_a_change_reads_its_list_and_starts_the_90_seconds(self):
-        self.done("portal")
-        self.backdate()
+    def test_a_change_reads_its_list_and_starts_its_five_minutes(self):
+        self.load_all()
+        self.backdate_asked()
         self.at.asked = []
         self.done("delete_group", id="G1")
         self.assertEqual(self.lists_asked(), ["ios/listApplicationGroups"])
         self.at.asked = []
-        self.opened()
+        self.opened("groups")
         self.assertEqual(self.lists_asked(), [])
         self.assertEqual(self.names("groups"), ["Two"])
+        self.opened()                             # the App IDs are still due
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
 
-    def test_another_apple_id_or_team_isnt_held_back(self):
-        self.done("portal")
+    def test_stale_lists_dont_wait(self):
+        self.load_all()
         self.at.asked = []
         with self.siboot.lock:
             self.siboot._apple_changed()          # switched Apple ID or team, an install…
         self.opened()
-        self.assertEqual(len(self.lists_asked()), 5)
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
+        self.opened("groups")                     # stale too, however fresh its asking
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds", "ios/listApplicationGroups"])
 
-    def test_lists_cleared_since_are_read_however_fresh(self):
-        self.done("portal")
-        self.siboot.i["portal"] = None            # Tools changed a capability, say
+    def test_a_cache_from_before_each_list_had_its_time(self):
+        self.load_all()
+        cache = state.path("portal-cache-TEAM123456.json")
+        with open(cache) as f:
+            data = json.load(f)
+        data.pop("asked_at", None)
+        data["read_at"] = time.time()             # read whole just now, the old way
+        with open(cache, "w") as f:
+            json.dump(data, f)
+        app = app_mod.App()
+        stand_in(app, self.at)
         self.at.asked = []
-        self.opened()
-        self.assertEqual(len(self.lists_asked()), 5)
-        self.backdate(-10)                        # the clock was put back: no waiting on it
-        self.at.asked = []
-        self.opened()
-        self.assertEqual(len(self.lists_asked()), 5)
+        self.assertTrue(app.developer.open_portal() is False)   # within five minutes of it
+        self.assertEqual(self.lists_asked(), [])
+        data["read_at"] = time.time() - 301
+        with open(cache, "w") as f:
+            json.dump(data, f)
+        os.remove(state.path("app-id-quota-TEAM123456.json"))   # kept before the record was
+        app = app_mod.App()
+        stand_in(app, self.at)
+        app.developer.open_portal()
+        self.until(lambda: app.developer._quota_thread is None, "the quiet reading's end")
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
 
-    def test_a_failed_whole_read_keeps_the_old_time(self):
-        self.done("portal")
-        self.backdate()
-        self.at.down = True
-        self.assertIn("lost the connection to Apple", self.refused("portal"))
-        self.at.down = False
+    def test_certificates_share_their_five_minutes_with_the_portal(self):
+        self.assertEqual(self.act("certs", auto=True), {"ok": True})
+        self.quiet_done()
+        self.assertEqual(self.state["certs"], [])
+        self.assertEqual(self.lists_asked(), ["ios/listAllDevelopmentCerts"])
         self.at.asked = []
-        self.opened()                             # still due: the failure stamped nothing
-        self.assertEqual(len(self.lists_asked()), 5)
+        self.act("certs", auto=True)              # opening Tools › Certificates again
+        self.quiet_done()
+        self.opened("certs")                      # and the portal's count is the same list
+        self.assertEqual(self.lists_asked(), [])
+        self.done("certs")                        # by hand always reads
+        self.assertEqual(self.lists_asked(), ["ios/listAllDevelopmentCerts"])
+        self.at.asked = []
+        self.act("certs", auto=True)
+        self.quiet_done()
+        self.assertEqual(self.lists_asked(), [])
+
+    def test_a_paid_teams_count_is_read_by_hand_not_on_opening(self):
+        self.at.free = False
+        self.done("portal")                       # by hand: the App IDs and the count
+        self.assertEqual(self.state["portal"]["teams"], 1)
+        self.at.more_teams = [{"teamId": "TEAM654321", "name": "Other", "type": "Individual",
+                               "memberships": [{"name": "Apple Developer Program"}]}]
+        self.backdate_asked()
+        self.at.asked = []
+        self.opened()                             # quietly: the App IDs alone, no listTeams
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
+        self.assertEqual(self.state["portal"]["teams"], 1)      # the cached count stands
+        self.done("portal")                       # by hand brings it up to date
+        self.assertEqual(self.state["portal"]["teams"], 2)
+
+    def test_the_quota_check_and_the_portal_ask_once_between_them(self):
+        self.done("portal")
+        self.backdate_asked()
+        with open(state.path("app-id-quota-TEAM123456.json")) as f:
+            data = json.load(f)
+        data["read_at"] = data["attempt_at"] = time.time() - 301
+        with open(state.path("app-id-quota-TEAM123456.json"), "w") as f:
+            json.dump(data, f)
+        self.at.delays = {"ios/listAppIds": 0.4}
+        self.at.asked = []
+        self.act("quota_check")                   # behind Install
+        self.until(lambda: self.lists_asked(), "the check asking Apple")
+        self.act("portal", auto=True)             # the portal opening over it
+        self.quiet_done()
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])   # one asking, not two
+        self.assertEqual(len(self.state["app_ids"]), 2)
+
+    def test_a_quiet_reading_gives_way_to_what_the_user_starts(self):
+        self.done("portal")
+        self.backdate_asked()
+        self.at.app_ids.append(self.at.app_id("A3", "com.example.three", "Three", {}))
+        self.at.delays = {"ios/listAppIds": 0.5}
+        self.act("portal", auto=True)
+        self.until(lambda: self.at.asked and self.at.asked[-1][0] == "ios/listAppIds", "the quiet asking")
+        self.done("portal", part="groups")        # the user starts something: it goes first
+        self.quiet_done()
+        self.assertEqual(len(self.siboot.snapshot()["app_ids"]), 2)   # the quiet answer was dropped
 
 
 class OneList(Portal):
-    """A list's own page refreshes that list only; the portal's page, all."""
+    """A list's own page refreshes that list only; the portal's page,
+    the App IDs."""
 
     def lists_asked(self):
         return [call for call, _ in self.at.asked if call.startswith("ios/list")]
 
     def test_only_that_list_is_read_again(self):
-        self.done("portal")
+        self.load_all()
         self.at.groups.append({"applicationGroup": "G3", "identifier": "group.com.example.three", "name": "Three"})
         self.at.devices = self.at.devices[:1]
         self.at.asked = []
@@ -576,7 +674,7 @@ class OneList(Portal):
         self.assertEqual(self.state["portal"]["left"], 7)
 
     def test_one_that_cant_be_read_stays_shown_and_is_said(self):
-        self.done("portal")
+        self.load_all()
         self.at.refuse["ios/listApplicationGroups"] = (1200, "Not now.")
         # The user tapped refresh on this very list: one popup, the
         # cache stays, and no second saying in its place.
@@ -597,16 +695,17 @@ class OneList(Portal):
         self.done("portal", part="profiles")
         self.assertEqual((len(self.state["portal"]["profiles"]), self.state["portal"]["refused"]), (2, {}))
 
-    def test_a_part_that_isnt_one_reads_all_of_them(self):
+    def test_a_part_that_isnt_one_reads_the_app_ids(self):
         self.done("portal", part="nonsense")
-        self.assertEqual(len(self.state["portal"]["devices"]), 2)
-        self.assertEqual(len(self.lists_asked()), 5)
+        self.assertEqual(len(self.state["app_ids"]), 2)
+        self.assertIsNone(self.state["portal"]["devices"])
+        self.assertEqual(self.lists_asked(), ["ios/listAppIds"])
 
 
 class Changes(Portal):
     def setUp(self):
         super().setUp()
-        self.done("portal")
+        self.load_all()
         self.at.asked = []
 
     def test_an_app_id(self):
@@ -680,11 +779,11 @@ class Changes(Portal):
 
     def test_all_profiles_at_once(self):
         self.at.profiles.append(self.at.listed("P3", "Another", self.at.app_ids[0], False))
-        self.done("portal")
+        self.done("portal", part="profiles")
         self.assertEqual(self.done("delete_profiles"), "Deleted 3 profiles.")
         self.assertEqual(self.names("profiles"), [])
         self.at.profiles = [self.at.listed("P4", "Kept", self.at.app_ids[0], True)]
-        self.done("portal")
+        self.done("portal", part="profiles")
         self.at.refuse["ios/deleteProvisioningProfile"] = (35, "No.")
         self.assertEqual(self.refused("delete_profiles"), "No. (Apple code 35)")
 
@@ -763,6 +862,163 @@ class Changes(Portal):
         self.until(lambda: not self.siboot.busy(), "its end")
         self.assertIsNone(self.siboot.snapshot()["portal"])
 
+
+
+class Quota(Portal):
+    """Ann's rebuild: the App ID quota is one record per Apple ID and
+    team. Install shows the remembered number at once and Apple is
+    asked again quietly behind it; registering takes one off there and
+    then; every read of the list brings Apple's number back."""
+
+    def save_team(self, kind="free", home=""):
+        path = state.path(os.path.join(home, "team"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("TEAM123456\nTest\n%s\n" % kind)
+
+    def quota_file(self, home=""):
+        return state.path(os.path.join(home, "app-id-quota-TEAM123456.json"))
+
+    def backdate_quota(self, seconds=301, home=""):
+        with open(self.quota_file(home)) as f:
+            data = json.load(f)
+        data["read_at"] = data["attempt_at"] = time.time() - seconds
+        with open(self.quota_file(home), "w") as f:
+            json.dump(data, f)
+        if not home:
+            self.backdate_asked(seconds)     # the App IDs' asking is the same asking
+        return data
+
+    def asked_app_ids(self):
+        return [call for call, _ in self.at.asked if call == "ios/listAppIds"]
+
+    def checked(self):
+        self.until(lambda: self.siboot.developer._quota_thread is None, "the quiet check's end")
+        return self.siboot.snapshot()
+
+    def test_the_quiet_check_reads_only_the_app_ids_and_waits_five_minutes(self):
+        self.save_team()
+        self.at.left = 7
+        self.assertEqual(self.act("quota_check"), {"ok": True})
+        s = self.checked()
+        self.assertEqual(s["quota"], {"left": 7, "next_release": 1893553445})
+        self.assertIsNone(s["portal"]["groups"])     # no other list was read for it
+        self.assertEqual(len(s["app_ids"]), 2)       # the list itself is kept, as the portal shows it
+        self.assertEqual([call for call, _ in self.at.asked], ["ios/listAppIds"])
+        self.assertIsNone(s["task"])                 # nothing on the page says it ran
+        self.assertIsNone(s["error_popup"])
+        self.at.left = 6
+        self.act("quota_check")                      # within five minutes: not asked again
+        time.sleep(0.2)
+        self.assertEqual(len(self.asked_app_ids()), 1)
+        self.assertEqual(self.siboot.snapshot()["quota"]["left"], 7)
+        self.backdate_quota()
+        self.act("quota_check")
+        self.assertEqual(self.checked()["quota"]["left"], 6)
+
+    def test_a_failed_quiet_check_says_nothing_and_waits_just_as_long(self):
+        self.save_team()
+        self.at.down = True
+        self.act("quota_check")
+        s = self.checked()
+        self.assertIsNone(s["quota"])                # no number made up, no line drawn
+        self.assertIsNone(s["task"])
+        self.assertIsNone(s["error_popup"])          # no connection pops nothing up
+        self.at.down = False
+        self.at.left = 5
+        self.act("quota_check")                      # the failure started the five minutes
+        time.sleep(0.2)
+        self.assertEqual(len(self.asked_app_ids()), 1)
+        self.backdate_quota()
+        self.act("quota_check")
+        self.assertEqual(self.checked()["quota"]["left"], 5)
+
+    def test_no_check_for_a_paid_team_an_imported_certificate_or_no_team(self):
+        self.act("quota_check")                      # team not saved yet
+        time.sleep(0.2)
+        self.assertEqual(self.at.asked, [])
+        self.save_team("paid")
+        self.act("quota_check")
+        time.sleep(0.2)
+        self.assertEqual(self.at.asked, [])
+        self.assertIsNone(self.siboot.snapshot()["quota"])
+        self.save_team()
+        cert = state.path("certificates/0123456789abcdef.json")
+        os.makedirs(os.path.dirname(cert), exist_ok=True)
+        with open(cert, "w") as f:
+            f.write("{}")
+        state.save_settings({"signing_certificate": "0123456789abcdef"})
+        self.act("quota_check")                      # an imported certificate signs
+        time.sleep(0.2)
+        self.assertEqual(self.at.asked, [])
+        state.save_settings({"signing_certificate": ""})
+        self.act("quota_check")                      # back to the Apple ID: asked
+        self.assertEqual(self.checked()["quota"]["left"], 8)
+
+    def test_the_old_caches_number_is_taken_over_once(self):
+        self.done("portal")
+        os.remove(self.quota_file())
+        app = app_mod.App()
+        stand_in(app, self.at)
+        s = app.snapshot()
+        self.assertEqual((s["quota"]["left"], s["portal"]["left"]), (8, 8))
+        self.assertTrue(os.path.isfile(self.quota_file()))
+        # Read just now, by the cache's time: the quiet check waits.
+        self.at.asked = []
+        app.check_quota()
+        time.sleep(0.2)
+        self.assertEqual(self.asked_app_ids(), [])
+
+    def test_registering_takes_one_off_and_an_old_answer_cant_cover_it(self):
+        self.done("portal")
+        self.assertEqual(self.state["quota"]["left"], 8)
+        account = gsa.Account.load("")
+        team = portal.Team("TEAM123456", "Test", "", True)
+        with open(self.quota_file()) as f:
+            seq = json.load(f)["seq"]
+        self.siboot.developer.spend_quota(account, team,
+                                          portal.AppId("A3", "com.example.three", "Three", {}, 1893553445))
+        s = self.siboot.snapshot()
+        self.assertEqual((s["quota"]["left"], s["portal"]["left"]), (7, 7))
+        # A quiet check that set out before the registration brings 8:
+        # dropped whole, the spent place stays spent.
+        self.assertFalse(self.siboot.developer.note_quota(account, team, 8, [], expected_seq=seq))
+        self.assertEqual(self.siboot.snapshot()["quota"]["left"], 7)
+        self.assertTrue(self.siboot.developer.note_quota(account, team, 5, []))
+        self.assertEqual(self.siboot.snapshot()["quota"]["left"], 5)
+
+    def test_registering_in_the_portal_spends_even_when_the_list_wont_read_again(self):
+        self.done("portal")
+        self.at.refuse["ios/listAppIds"] = (1100, "Your session has expired. Please log in.")
+        self.done("add_app_id", identifier="com.example.three", name="Three")
+        self.assertEqual(self.siboot.snapshot()["quota"]["left"], 7)
+
+    def test_switching_accounts_drops_the_old_check_whole(self):
+        self.done("portal")                          # a@example.com: 8 remembered
+        self.backdate_quota()
+        other = gsa.Account("b@example.com", xcode_token="t", home="accounts/b")
+        other.save()
+        self.save_team(home="accounts/b")
+        self.at.left = 3
+        self.at.delays = {"ios/listAppIds": 0.5}
+        self.act("quota_check")
+        self.until(lambda: len(self.asked_app_ids()) == 2, "the check asking Apple")
+        self.assertEqual(self.act("account_use", email="b@example.com"), {"ok": True})
+        # The old check's answer is dropped; the new account's own check
+        # (the switch's trigger, not lost) reads its number.
+        self.until(lambda: (self.siboot.snapshot()["quota"] or {}).get("left") == 3,
+                   "the new account's quota")
+        with open(self.quota_file()) as f:
+            self.assertEqual(json.load(f)["left"], 8)   # not overwritten, not the other's
+        with open(self.quota_file("accounts/b")) as f:
+            self.assertEqual(json.load(f)["left"], 3)
+
+    def test_signing_out_takes_the_record_with_it(self):
+        self.done("portal")
+        self.assertTrue(os.path.isfile(self.quota_file()))
+        self.assertEqual(self.act("sign_out"), {"ok": True})
+        self.assertFalse(os.path.isfile(self.quota_file()))
+        self.assertIsNone(self.siboot.snapshot()["quota"])
 
 class Names(unittest.TestCase):
     def test_every_change_has_its_method_and_takes_what_the_page_sends(self):

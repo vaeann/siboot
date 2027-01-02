@@ -44,7 +44,7 @@ def http_client():
 
 
 class LoginError(Exception):
-    pass
+    code = None        # Apple's error number, where it gave one (`check`)
 
 
 class WrongPassword(LoginError):
@@ -142,9 +142,10 @@ class LocalFailed(Other):
     where it stopped, in the progress words; the technical detail is
     the message, for the log."""
 
-    def __init__(self, message, stage=""):
+    def __init__(self, message, stage="", cause=None):
         super().__init__(message)
         self.stage = stage
+        self.cause = cause    # what really failed, for `failure_kind`
 
 
 def check(response):
@@ -155,14 +156,17 @@ def check(response):
     what = "%d %s" % (code, status.get("em") or "")
     log("gsa: Apple answered %s" % what)
     if code in (-20101, -20970, -22406):
-        raise WrongPassword(what)
-    if code == -29004:
-        raise Mismatch(what)
-    if code in (-80045, -80046, -23782, -22410):   # -22410: an identity provisioned under another client info
-        raise IdentityRefused(what)
-    if code == -20209:
-        raise Stop("Apple locked this Apple Account for security reasons (%s); unlock it at iforgot.apple.com" % what)
-    raise Other("Apple error %s" % what)
+        error = WrongPassword(what)
+    elif code == -29004:
+        error = Mismatch(what)
+    elif code in (-80045, -80046, -23782, -22410):   # -22410: an identity provisioned under another client info
+        error = IdentityRefused(what)
+    elif code == -20209:
+        error = Stop("Apple locked this Apple Account for security reasons (%s); unlock it at iforgot.apple.com" % what)
+    else:
+        error = Other("Apple error %s" % what)
+    error.code = code
+    raise error
 
 
 def request_body(request):
@@ -198,7 +202,8 @@ class GrandSlam:
         self.anisette_lock = threading.Lock()
         self.info = a.info
         self.recent = None
-        self.bag = self._url_bag()
+        self.bag = None        # Apple's addresses, asked for when first needed (`url`)
+        self.bag_lock = threading.Lock()
 
     def _url_bag(self):
         """Apple's list of addresses, the first request of a sign-in. It has no
@@ -231,7 +236,14 @@ class GrandSlam:
                              ("X-Apple-App-Info", "com.apple.gs.xcode.auth")])
 
     def url(self, key):
-        v = self.bag.get(key)
+        # Asked for once, when first needed: a resumed sign-in whose token
+        # still lasts makes no request at all, and one that fails here fails
+        # at the step that needed an address, in the open.
+        with self.bag_lock:
+            if self.bag is None:
+                self.bag = self._url_bag()
+            bag = self.bag
+        v = bag.get(key)
         if not isinstance(v, str):
             raise RuntimeError("Apple's URL bag has no %s" % key)
         return v
@@ -292,7 +304,7 @@ class GrandSlam:
                     # A minute's work: never silently redo it, and never
                     # let it pass as a plain failure either -- the caller
                     # asks about a server (LocalFailed).
-                    raise LocalFailed(str(e), getattr(self.anisette, "stage", "")) from e
+                    raise LocalFailed(str(e), getattr(self.anisette, "stage", ""), cause=e) from e
                 log("gsa: anisette headers failed (%s); asking the same server again" % e)
                 time.sleep(1)
                 h = self.anisette.headers(self.http, self)
@@ -335,7 +347,7 @@ class GrandSlam:
                     raise Cancelled() from e
                 if isinstance(self.anisette, anisette.LocalAnisette) \
                         and isinstance(e, anisette.AnisetteError):
-                    raise LocalFailed(str(e), getattr(self.anisette, "stage", "")) from e
+                    raise LocalFailed(str(e), getattr(self.anisette, "stage", ""), cause=e) from e
                 raise
             self.recent = (time.monotonic(), h)
             return h
@@ -907,20 +919,104 @@ def login_on(gs, email, password, ask, flow=None):
     return account
 
 
-def _save_route(server, claim, home=""):
+def _save_route(server, claim, home="", info=None):
+    """The route that signed in, and with it what was actually claimed to
+    Apple (`info`: client info and user agent, without anything set by
+    hand), so a resume needn't ask the server what it advertises first.
+    A client info set by hand is never kept: it is read from the config
+    each time, as it stands then."""
+    lines = [server, claim]
+    if info and claim != anisette.CUSTOM and info.get("client_info"):
+        lines += [info["client_info"], info.get("user_agent") or ""]
     try:
-        state.write_private(state.path(os.path.join(home, "anisette-server")), "%s\n%s" % (server, claim))
+        state.write_private(state.path(os.path.join(home, "anisette-server")), "\n".join(lines))
     except OSError:
         pass
 
 
+def _route_lines(home=""):
+    return [l.strip() for l in state.read_text(os.path.join(home, "anisette-server")).splitlines()]
+
+
 def saved_route(home=""):
     """(server, claim) that signed the account in `home` in last, or None."""
-    lines = [l.strip() for l in state.read_text(os.path.join(home, "anisette-server")).splitlines()]
+    lines = _route_lines(home)
     if not lines or not lines[0]:
         return None
     claim = lines[1] if len(lines) > 1 and lines[1] in anisette.CLAIMS + (anisette.CUSTOM,) else anisette.ADVERTISED
     return lines[0], claim
+
+
+def saved_route_info(home=""):
+    """What the saved sign-in claimed to Apple, as the server advertised it
+    then, or None (signed in before it was kept, or claimed by hand)."""
+    route, lines = saved_route(home), _route_lines(home)
+    if route is None or route[1] == anisette.CUSTOM or len(lines) < 3 or not lines[2]:
+        return None
+    return {"client_info": lines[2], "user_agent": lines[3] if len(lines) > 3 else ""}
+
+
+def _base_info(claim, adv):
+    """What `claim` through a server advertising `adv` claims, without the
+    client config set by hand laid over it: what `_save_route` keeps."""
+    if not isinstance(adv, dict) or not adv.get("client_info"):
+        return None
+    return anisette.claim_info(claim, adv, {})
+
+
+def failure_kind(e):
+    """Why a sign-in step failed, in the ways every caller answers the
+    same, whichever route it took: "temporary" (no connection, a server
+    or Apple stumbling, an answer that says nothing sure -- the saved
+    sign-in is kept and no password is asked), "wait" (Apple is limiting
+    sign-ins: a password would only make it worse), "locked" (the
+    account itself is locked and must be unlocked with Apple first),
+    "expired" (the saved sign-in is really gone, or the identity
+    it belongs to is refused: sign in again with the password), "local"
+    (this iPhone failed to generate anisette data itself: the one
+    failure the caller asks about a server for), and "cancelled".
+
+    The local route wraps what really failed in LocalFailed, so it is
+    unwrapped first: Apple stumbling on the local route is temporary,
+    exactly as on a server, and only generation itself is "local". By
+    Apple's error number, not by the error's class: -20101 is the
+    credential refused, -20970 says nothing about it, -22406 is Apple
+    throttling or not believing the identity. What isn't recognised is
+    temporary: taken for expired by mistake it would burn a whole
+    sign-in, which is the step that draws codes, limits and refusals."""
+    if isinstance(e, LocalFailed):
+        if e.cause is None or isinstance(e.cause, anisette.AnisetteError):
+            return "local"     # generation itself; no cause kept is that too
+        return failure_kind(e.cause)
+    if isinstance(e, Cancelled):
+        return "cancelled"
+    if isinstance(e, Stop):
+        return "locked" if e.code == -20209 else "wait"
+    if isinstance(e, WrongPassword):
+        return {-20101: "expired", -22406: "wait"}.get(e.code, "temporary")
+    if isinstance(e, IdentityRefused):
+        return "expired"
+    if isinstance(e, anisette.NotMade):
+        code = str(e).split(" ", 1)[0]
+        if code in ("-29004", "-80045", "-80046", "-23782", "-22410"):
+            return "expired"
+        return "wait" if code == "429" else "temporary"
+    if isinstance(e, RuntimeError) and (str(e) == "not signed in" or "cannot sign in as" in str(e)):
+        return "expired"       # nothing saved, or no session can be made as claimed
+    return "temporary"         # Offline and Unreachable land here too
+
+
+def _claim_refused(e):
+    """Whether Apple refused what the sign-in claimed to be -- the one
+    resume failure a different claim from the server could get past.
+    Network and server stumbles say nothing about the claim, and asking
+    the server what it advertises now would only wait on the same
+    trouble."""
+    if isinstance(e, (ServiceRefused, IdentityRefused)):
+        return True
+    if isinstance(e, anisette.NotMade):
+        return failure_kind(e) == "expired"
+    return isinstance(e, RuntimeError) and "cannot sign in as" in str(e)
 
 
 def candidate_servers(client, home=""):
@@ -1039,6 +1135,15 @@ def _says(e):
     return 1 if isinstance(e, (ServiceRefused, IdentityRefused)) else 2
 
 
+def _after_code(e):
+    """The one answer once a verification code has gone out and the
+    sign-in still can't finish: stop, rather than start over and send
+    another code."""
+    return Other("A verification code was already sent and this sign-in couldn't finish "
+                 "(%s). Automatic retries stopped so no more codes are sent; "
+                 "sign in again by hand." % e)
+
+
 def login(email, password, ask, status, store_client, home="", local=None, progress=None, cancel=None):
     if anisette.local_enabled() if local is None else local:
         # One route only, read once: no Auto rotate, no silent server
@@ -1057,11 +1162,20 @@ def login(email, password, ask, status, store_client, home="", local=None, progr
                                     trying, saved_session(home) is not None, flow, status)
         except (WrongPassword, Stop, Cancelled):
             raise
+        except LocalFailed as e:
+            # The code-sent brake covers generation itself too: asking
+            # about a server here would sign in again and send another
+            # code. Before any code, generation failing still asks.
+            if flow.get("code_sent") and (failure_kind(e) == "local"
+                                          or isinstance(e.cause, IdentityRefused)):
+                log("gsa: stopping after a code was sent (%s); not asking about a server" % e)
+                raise _after_code(e) from e
+            raise
         except LoginError as e:
             if flow.get("code_sent"):
                 raise
             stage = getattr(gs.anisette, "stage", "") if gs is not None else ""
-            raise LocalFailed(str(e), stage) from e
+            raise LocalFailed(str(e), stage, cause=e) from e
         account.home = home
         # The route is saved like a server's: the saved sign-in is
         # resumed through this iPhone's own identity after a restart,
@@ -1144,7 +1258,7 @@ def _login_servers(email, password, ask, status, store_client, home=""):
                 account = login_through(gs, email, password, ask, trying, route == (server, claim) and
                                         saved_session(home) is not None, flow, status)
                 account.home = home
-                _save_route(server, claim, home)
+                _save_route(server, claim, home, _base_info(claim, adv))
                 with gs.anisette_lock:
                     gs.anisette.signed_in()
                 return gs, account
@@ -1159,9 +1273,7 @@ def _login_servers(email, password, ask, status, store_client, home=""):
                     log("gsa: stopping after a code was sent (%s: %s); not switching server or identity"
                         % (host, e))
                     if isinstance(e, (Mismatch, ServiceRefused, NoCode, IdentityRefused)):
-                        raise Other("A verification code was already sent and this sign-in couldn't finish "
-                                    "(%s). Automatic retries stopped so no more codes are sent; "
-                                    "sign in again by hand." % e) from e
+                        raise _after_code(e) from e
                     raise
                 if isinstance(e, Mismatch):
                     log("gsa: %s: Apple refused every identity offered through it (%s)" % (host, e.args[0]))
@@ -1213,10 +1325,15 @@ def resume(keep=None, home="", progress=None, cancel=None):
     sign-in was local -- the switch governs new sign-ins only, so a local
     account resumes locally even with it off, and an account with no saved
     route (signed in before routes were kept) resumes through a server.
+    What the sign-in claimed is kept with the route (`_save_route`), so the
+    server isn't asked what it advertises first; an account from before
+    that is asked once and kept when the resume works, never when it
+    fails. A token that still lasts resumes with no request at all.
     Offline or Unreachable when no password would help either; LocalFailed
-    when the local route fails, so the caller can ask about a server
-    instead of switching silently. `keep(account)` saves what was renewed
-    (Account.save)."""
+    (its `cause` what really failed) when the local route fails, so the
+    caller can ask about a server instead of switching silently. Other
+    failures come back as they are, for `failure_kind`. `keep(account)`
+    saves what was renewed (Account.save)."""
     account = saved_session(home)
     if account is None:
         raise RuntimeError("not signed in")
@@ -1230,24 +1347,52 @@ def resume(keep=None, home="", progress=None, cancel=None):
                 app_token(gs, account)
         except (Offline, Unreachable, Cancelled):
             raise
+        except LocalFailed:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            raise
         except (LoginError, anisette.AnisetteError, RuntimeError) as e:
             if cancel is not None and cancel.is_set():
                 raise Cancelled() from e
             stage = getattr(gs.anisette, "stage", "") if gs is not None else ""
-            raise LocalFailed(str(e), stage) from e
+            raise LocalFailed(str(e), stage, cause=e) from e
     else:
+        server, claim = route
+        kept = saved_route_info(home)
+        if kept is not None:
+            adv = kept
+        elif claim == anisette.CUSTOM:
+            # Claimed by hand: read from the config as it stands, and the
+            # server needn't be asked what it advertises to claim it.
+            adv = {"client_info": anisette.client_config().get("clientInfo", ""), "user_agent": ""}
+        else:
+            # Signed in before the claim was kept: asked once, and kept
+            # below when the resume works.
+            adv = _advertised(server)
         try:
-            adv = anisette.advertised(http_client(), route[0])
-        except anisette.AnisetteError as e:
-            if not e.reached:
-                check_online()
-            raise
-        gs = GrandSlam(route[0], adv, route[1], home)
-        if stale:
+            gs = _resume_through(server, claim, adv, account, stale, home)
+        except Exception as e:
+            # The kept claim refused: the server may claim another
+            # machine now. Ask it once; only a different claim is worth
+            # another try (another identity file, maybe a new identity).
+            # Anything else -- no connection, a server stumbling, Apple
+            # limiting sign-ins, the credential itself refused -- says
+            # nothing about the claim, so the server isn't asked. The
+            # settings' server choice plays no part: the saved sign-in
+            # belongs to this route.
+            if kept is None or not _claim_refused(e):
+                raise
             try:
-                app_token(gs, account)
-            except LoginError as e:
-                raise RuntimeError(str(e)) from e
+                fresh = _advertised(server)
+            except Exception:
+                raise e
+            if _base_info(claim, fresh) in (None, _base_info(claim, adv)):
+                raise
+            log("gsa: %s claims another machine now; resuming as that" % host_of(server))
+            adv = fresh
+            gs = _resume_through(server, claim, adv, account, stale, home)
+        if claim != anisette.CUSTOM and _base_info(claim, adv) != kept:
+            _save_route(server, claim, home, _base_info(claim, adv))
     if stale:
         try:
             (keep or Account.save)(account)
@@ -1255,6 +1400,21 @@ def resume(keep=None, home="", progress=None, cancel=None):
             pass
     return gs, account
 
+
+def _advertised(server):
+    try:
+        return anisette.advertised(http_client(), server)
+    except anisette.AnisetteError as e:
+        if not e.reached:
+            check_online()
+        raise
+
+
+def _resume_through(server, claim, adv, account, stale, home):
+    gs = GrandSlam(server, adv, claim, home)
+    if stale:
+        app_token(gs, account)
+    return gs
 
 def probe(server, claim):
     """Whether Apple takes `claim` through `server` right now, asked with a

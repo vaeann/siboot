@@ -74,8 +74,8 @@ def forget(home):
         names = os.listdir(state.path(home) if home else state.home())
     except OSError:
         names = []
-    for name in names:                  # the developer portal's cached lists
-        if name.startswith("portal-cache-") and name.endswith(".json"):
+    for name in names:                  # the portal's cached lists, the quota record
+        if (name.startswith("portal-cache-") or name.startswith("app-id-quota-")) and name.endswith(".json"):
             try:
                 os.remove(state.path(os.path.join(home, name)))
             except OSError:

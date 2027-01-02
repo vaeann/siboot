@@ -213,8 +213,10 @@ class Page(SignedIn):
 
     def test_another_one_typed_at_a_sign_in_is_added(self):
         """Before, it took over the first one's files, and its team."""
-        def expired(keep=None, home=""):
-            raise RuntimeError("the sign-in expired")
+        def expired(keep=None, home="", **_kw):
+            error = gsa.WrongPassword("-20101 the saved sign-in was refused")
+            error.code = -20101
+            raise error
 
         self.patch(gsa, "resume", expired)
         self.siboot.spawn_task("certs", "Loading", lambda a: a.apple()[1].email)

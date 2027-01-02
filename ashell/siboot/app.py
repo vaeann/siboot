@@ -107,9 +107,10 @@ class Failure(Exception):
     """A task's end, in words for the page, with SideInstaller's guide for it
     when there's one ({title, steps, action: [label, what] or None})."""
 
-    def __init__(self, message, guide=None):
+    def __init__(self, message, guide=None, title=""):
         super().__init__(message)
         self.guide = guide
+        self.title = title    # the error popup's own title, where it has one
 
 
 class Cancelled(Failure):
@@ -495,7 +496,7 @@ class App:
             "anisette_probe": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "latest": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
-            "lc_apps": None, "portal": None, "update": None, "crashes": None,
+            "lc_apps": None, "portal": None, "quota": None, "update": None, "crashes": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
             "notify": {"permission": "not_asked", "next": None},
         }
@@ -840,6 +841,7 @@ class App:
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "latest": latest, "apps": i["apps"],
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
+                "quota": i["quota"],
                 "jit_apps": i["jit_apps"],
                 "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
                 "jit_on": [{"bundle_id": a.bundle_id, "name": a.name, "prepared": a.prepared} for a in jit.sessions()],
@@ -1108,6 +1110,7 @@ class App:
         Cancel), or None while another runs."""
         if not self.busy_lock.acquire(blocking=False):
             return None
+        self.developer.cancel_quota()   # what the user started goes first
         with self.lock:
             self.job += 1
             self.current, self.worker = threading.Event(), None
@@ -1249,6 +1252,8 @@ class App:
         except Cancelled as e:
             return None, words(e), "", getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps")
         except Exception as e:
+            if isinstance(e, Failure) and e.title:
+                return None, words(e), e.title, False
             if getattr(self.local, "signin_error", None) is e:
                 return None, words(e), "Sign-in failed", False
             if getattr(self.local, "tool", "") in ("account", "portal", "certs", "entitlements", "apps"):
@@ -2084,32 +2089,76 @@ class App:
                     saved is None or self.apple_pair[1].home == saved.home):
                 return self.apple_pair
             if saved is not None:
-                self.status("Signing in with the saved sign-in")
+                # A token that still lasts resumes with no request at
+                # all, so nothing is said: the status line only speaks
+                # when Apple is actually being asked to renew it.
+                stale = not saved.token_fresh()
+                if stale:
+                    self.status("Signing in with the saved sign-in")
                 try:
                     return self._signed_in(gsa.resume(
                         self._save_account, saved.home,
                         progress=lambda stage: self.local_progress(stage) if stage
-                        else self.status("Signing in with the saved sign-in"),
+                        else (self.status("Signing in with the saved sign-in")
+                              if stale else None),
                         cancel=getattr(self.local, "cancel", None)))
-                except (gsa.Offline, gsa.Unreachable, Cancelled):
-                    raise           # a password wouldn't get there either
-                except gsa.LocalFailed as e:
-                    # A locally signed-in account resumes locally; when
-                    # that fails the user picks a server, never a silent
-                    # switch (the sign-in then asks for the password).
-                    if not self._retry_with_server(e):
-                        raise Cancelled("Sign-in cancelled.") from e
-                    return self._sign_in(saved.email, account is not None, local=False)
+                except Cancelled:
+                    raise
                 except Exception as e:
+                    kind = self._answer_failure(e)
+                    if kind == "local":
+                        # Generation itself failed: the user picks a
+                        # server, never a silent switch (the sign-in
+                        # then asks for the password).
+                        if not self._retry_with_server(e):
+                            raise Cancelled("Sign-in cancelled.") from e
+                        return self._sign_in(saved.email, account is not None, local=False)
                     log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
+                    return self._sign_in(saved.email, account is not None, expired=True)
             return self._sign_in(saved.email if saved else "", account is not None)
 
-    def _sign_in(self, email, only=False, local=None):
+    def _answer_failure(self, e):
+        """The one answer to a sign-in failure, whichever route it took
+        (`gsa.failure_kind`): temporary, wait and locked end the task
+        here, in Ann's settled words, with the saved sign-in kept and
+        neither a password nor a server asked for -- a whole sign-in
+        is the step that draws codes, limits and refusals. The other
+        kinds come back for the caller: "expired" asks for the
+        password, "local" asks about a server."""
+        kind = gsa.failure_kind(e)
+        if kind == "cancelled":
+            raise Cancelled("Sign-in cancelled.") from e
+        if kind in ("temporary", "wait", "locked"):
+            log("apple: sign-in failed for now (%s); not asking for the password" % e)
+            raise self._sign_in_failure(kind) from e
+        return kind
+
+    def _sign_in_failure(self, kind):
+        """A sign-in failure that ends the task, in the words Ann
+        settled; the saved sign-in stays as it was. Locked is its
+        own words: waiting never unlocks an account."""
+        if kind == "locked":
+            return Failure("This Apple ID has been locked. Please unlock it on Apple's website "
+                           "and try again.",
+                           title="Account locked")
+        if kind == "wait":
+            return Failure("Apple has temporarily limited sign-in attempts. Please try again later.",
+                           title="Too many sign-in attempts")
+        return Failure("Temporarily unable to connect. Please try again later.",
+                       title="Connection failed")
+
+    def _sign_in(self, email, only=False, local=None, expired=False):
         """Asks for a password and signs in: as `email` alone with `only`,
         else as whichever Apple ID is typed, which is the one in use from
-        then on. With `apple_lock`."""
-        answer = self.ask("signin", "Sign in again" if only else "Sign in with your Apple ID", "Your password goes "
-                          "only to Apple and is never saved.", email=email, only=only)
+        then on. `expired`: the saved sign-in is really gone, and the
+        popup says so. With `apple_lock`."""
+        if expired:
+            answer = self.ask("signin", "Sign-in has expired",
+                              "The saved sign-in has expired. Please sign in again.",
+                              email=email, only=only)
+        else:
+            answer = self.ask("signin", "Sign in again" if only else "Sign in with your Apple ID",
+                              "Your password goes only to Apple and is never saved.", email=email, only=only)
         if not isinstance(answer, dict):
             raise Cancelled("Sign-in cancelled.")
         if not only:
@@ -2179,6 +2228,8 @@ class App:
         a popup is for errors and questions only). "" (generation
         done) falls back to the plain signing-in stage while a
         sign-in is still under way."""
+        if getattr(self.local, "tool", "") == "quota":
+            return                   # the quiet check says nothing anywhere
         if stage:
             self.show(stage)
         elif getattr(self.local, "signing_in", False):
@@ -2208,44 +2259,71 @@ class App:
 
     def _retry_with_server(self, e):
         """The local route failed: ask, never fall back silently. The
-        popup says where it stopped in plain words; detail in the log."""
-        log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
-        where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
-                 "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
-                 "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
-                     e.stage, "It stopped before Apple was asked.")
-        return self.choose("Generating anisette on this iPhone failed",
-                           where, ["Retry with a server"]) == "Retry with a server"
+        popup says what failed in plain words; detail in the log.
+        Generation itself and Apple refusing the identity it made are
+        the two failures a server can get past."""
+        if isinstance(getattr(e, "cause", None), gsa.IdentityRefused):
+            log("anisette: Apple refused the local identity: %s" % e)
+            title = "Apple refused the sign-in identity"
+            where = "Apple did not accept the identity generated on this iPhone. " \
+                    "You can retry with a server."
+        else:
+            log("anisette: local generation failed at %s: %s" % (e.stage or "sign-in", e))
+            title = "Generating anisette on this iPhone failed"
+            where = {"Downloading Apple's program": "It stopped while downloading Apple's program.",
+                     "Provisioning on this iPhone": "It stopped while provisioning the identity on this iPhone.",
+                     "Generating sign-in data": "It stopped while generating the sign-in data."}.get(
+                         e.stage, "It stopped before Apple was asked.")
+        return self.choose(title, where, ["Retry with a server"]) == "Retry with a server"
 
     def _server_after_local(self, e):
-        """Local generation failed mid-work -- a fresh token let the
+        """The local route failed mid-work -- a fresh token let the
         account in, and installing or refreshing was the first to need
-        anisette data. Ask (never switch silently); on yes, sign that
-        account in through a server, so the caller can run its work
-        again. False when the user says no."""
-        if not self._retry_with_server(e):
+        anisette data. Temporary, wait and locked end here (`_answer_failure`);
+        generation itself asks about a server (never a silent switch),
+        and a sign-in really gone asks for the password again. On
+        either yes the caller runs its work again. False when the user
+        says no to a server."""
+        kind = self._answer_failure(e)
+        if kind == "local" and not self._retry_with_server(e):
             return False
         with self.apple_lock:
             pair, used = self.apple_pair, accounts.in_use()
             email = pair[1].email if pair else (used.email if used else "")
             self.apple_pair = None
-            self._sign_in(email, only=True, local=False)
+            self._sign_in(email, only=True,
+                          local=False if kind == "local" else None,
+                          expired=kind == "expired")
         return True
 
     def _login(self, email, password, home, local=None):
-        try:
-            return gsa.login(email, password, self.ask_code, self.status,
-                             sources.client(), home, local=local,
-                             progress=self.local_progress,
-                             cancel=getattr(self.local, "cancel", None))
-        except gsa.LocalFailed as e:
-            if not self._retry_with_server(e):
-                raise Cancelled("Sign-in cancelled.") from e
-            self.show("Signing in to Apple")
-            return gsa.login(email, password, self.ask_code, self.status,
-                             sources.client(), home, local=False)
-        except gsa.Cancelled:
-            raise Cancelled("Sign-in cancelled.")
+        route, asked = local, False
+        while True:
+            try:
+                return gsa.login(email, password, self.ask_code, self.status,
+                                 sources.client(), home, local=route,
+                                 progress=self.local_progress,
+                                 cancel=getattr(self.local, "cancel", None))
+            except gsa.Cancelled:
+                raise Cancelled("Sign-in cancelled.")
+            except (gsa.LocalFailed, gsa.Offline, gsa.Unreachable, gsa.Stop) as e:
+                # Temporary, wait and locked end here in the settled
+                # words, on either route. Generation itself asks about
+                # a server once, and so does Apple refusing the identity
+                # this iPhone made -- a whole sign-in is the one place
+                # switching route can still get in, and only when asked.
+                # (Resume and mid-work keep their own answers: expired
+                # there asks for the password, never a server.)
+                kind = self._answer_failure(e)
+                identity = isinstance(e, gsa.LocalFailed) and \
+                    isinstance(e.cause, gsa.IdentityRefused)
+                if asked or not (kind == "local" or identity):
+                    raise
+                asked = True
+                if not self._retry_with_server(e):
+                    raise Cancelled("Sign-in cancelled.") from e
+                self.show("Signing in to Apple")
+                route = False
 
     def add_account(self):
         """Settings › Apple ID › Add an Apple ID. Its team is asked for now:
@@ -2255,6 +2333,11 @@ class App:
             pair = self._sign_in("")
         self.team(pair)
         return "Signed in as %s." % masked_email(pair[1].email)
+
+    def check_quota(self):
+        """The App ID quota behind Install, checked against Apple quietly
+        (devportal): not while an imported certificate signs."""
+        return self.developer.check_quota(lambda: not owncert.chosen())
 
     def use_account(self, email):
         """Settings › Apple ID: what installs and the tools sign in with.
@@ -2266,18 +2349,23 @@ class App:
             account = accounts.find(email)
             if account is None:
                 raise Failure("That Apple ID is signed out.")
+            self.developer.cancel_quota()   # the old account's check is dropped whole
             accounts.use(email)
             self._show_accounts()
             self._apple_changed()
             saved = saved_team(account.home)
         self.notify_reschedule()
-        return not (saved and saved[2] is not None)
+        needs_team = not (saved and saved[2] is not None)
+        if not needs_team:
+            self.check_quota()   # its remembered number shows; Apple is asked behind it
+        return needs_team
 
     def read_team(self):
         """The Apple ID in use's team, read from Apple and saved, for its
         row in Settings. Nothing to say when it's done: the row says it."""
         self.mobile.require_internet("apple")
         self.team(self.apple())
+        self.check_quota()   # the team is saved now: the quota may be asked after
         return ""
 
     def _save_account(self, account):
@@ -2330,6 +2418,9 @@ class App:
                 # Another team's lists aren't this one's: the new team's
                 # cached ones show, and are read again as their page opens.
                 self._apple_changed()
+        # The count just read is the portal's: opening it needn't ask
+        # Apple again for how many teams there are.
+        self.developer.note_teams(apple[1], team.id, len(teams))
         return team
 
     def change_team(self, refresh_portal=False):
@@ -2342,7 +2433,10 @@ class App:
         except Cancelled:
             return ""
         if refresh_portal:
-            return self.developer.load()
+            # The App IDs for the team picked; its team count was read
+            # on the way to picking it.
+            return self.developer.load(teams=False)
+        self.check_quota()   # another team's quota, remembered or asked after
         return ""
 
     def sign_in_handoff(self, apple, team, cert):
@@ -2365,11 +2459,18 @@ class App:
                               account.xcode_expiry_ms // 1000, data, cert.machine_id, identifier, adi_pb, servers,
                               serial)
 
-    def context(self, apple, team):
+    def context(self, apple, team, whose="this", udid=None, name=None):
         with self.lock:
-            udid, name = self.i["device"]["udid"], self.i["device"]["name"] or "iPhone"
+            udid = udid or self.i["device"]["udid"]
+            name = name or self.i["device"]["name"] or "iPhone"
+        note = spend = fail = None
+        if apple and team and team.free:
+            account = apple[1]
+            note = lambda left, ids: self.developer.note_quota(account, team, left, ids)
+            spend = lambda app_id: self.developer.spend_quota(account, team, app_id)
+            fail = lambda: self.developer.note_quota_failure(account, team)
         return install.Context(self.portal(apple) if apple else None, team, udid, name, self.choose, self.status,
-                               self.progress)
+                               self.progress, whose=whose, quota_note=note, quota_spend=spend, quota_fail=fail)
 
     # ------------------------------------------------------------ Signing with a certificate of the user's own
 
@@ -2409,10 +2510,16 @@ class App:
         return {}
 
     def signing_changed(self):
-        """The install's steps say what signs."""
+        """The install's steps say what signs. An imported certificate has
+        no App ID quota to ask after; back to the Apple ID, it is checked
+        behind Install again."""
         with self.lock:
             if not self.i["run"]["running"]:
                 self.i["run"] = self._run((self.i["choice"] or {}).get("build") or catalog.SIDEINSTALLER)
+        if owncert.chosen():
+            self.developer.cancel_quota()
+        else:
+            self.check_quota()
 
     # ------------------------------------------------------------ Install
 
@@ -3570,12 +3677,12 @@ class App:
         return "Deleted."
 
     def load_certs(self):
-        """Tools › Certificates."""
+        """Tools › Certificates, by hand: the same list the portal
+        counts, read and kept the same way, so opening either page
+        quietly within five minutes doesn't ask Apple again."""
         apple = self.apple()
         team = self.team(apple)
-        self.status("Reading the certificates")
-        self._keep(certs=[c.json() for c in self.portal(apple).certificate_list(team.id)])
-        self.developer.remember()
+        self.developer.read("certs", self.portal(apple), team, apple[1])
         return ""
 
     def use_certificate(self, data, password):
@@ -3895,15 +4002,31 @@ class App:
 
     def load_app_ids(self):
         """Tools › Entitlements: the team's App IDs."""
-        apple = self.apple()
-        self.developer.read("app_ids", self.portal(apple), self.team(apple), apple[1])
+        try:
+            apple = self.apple()
+            team = self.team(apple)
+        except Exception:
+            target = self.developer._quota_target()
+            if target is not None:
+                self.developer.note_quota_failure(*target)
+            raise
+        self.developer.read("app_ids", self.portal(apple), team, apple[1])
         return ""
 
     def add_capabilities(self, app_id, capabilities):
         apple = self.apple()
         team = self.team(apple)
         p = self.portal(apple)
-        app = next((a for a in p.app_ids(team.id) if a.id == app_id), None)
+        try:
+            listed, left = p.app_ids_and_room(team.id)
+        except Exception:
+            self.developer.note_quota_failure(apple[1], team)
+            raise
+        if team.free and left is None:
+            left = max(portal_mod.FREE_APP_IDS - sum(
+                1 for a in listed if not a.expires or a.expires > install.now()), 0)
+        self.developer.note_quota(apple[1], team, left, listed)
+        app = next((a for a in listed if a.id == app_id), None)
         if app is None:
             raise Failure("That App ID is gone.")
         ok, refused = [], []
@@ -3929,7 +4052,7 @@ class App:
         App ID, another team has others): the last lists read for this Apple
         ID and team are shown meanwhile, and read again as their page opens.
         With the lock."""
-        self.i["certs"] = self.i["app_ids"] = self.i["portal"] = None
+        self.i["certs"] = self.i["app_ids"] = self.i["portal"] = self.i["quota"] = None
         self.developer.show_cached(stale=True)
 
     def load_jit_apps(self):
@@ -4200,10 +4323,12 @@ class App:
             if self.working():
                 raise Failure(BUSY)
             account = accounts.find(email) if email else accounts.in_use()
+            self.developer.cancel_quota()
             self.apple_pair = None
             accounts.forget(account.home if account else "")
             self._show_accounts()
             self._apple_changed()
+        self.check_quota()   # whoever is in use now, if anyone
 
     def set_anisette_client(self, fields):
         """Settings › Anisette server › Client config. As another device to

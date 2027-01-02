@@ -224,11 +224,14 @@ def claims():
     return (CUSTOM,) if "clientInfo" in client_config() else CLAIMS
 
 
-def claim_info(claim, advertised):
+def claim_info(claim, advertised, config=None):
     """What Apple is told, or None when `claim` can't be made through a server
     that advertises `advertised`: only one naming a Mac can claim another, and
-    a Mac spelled "macOS" (jkcoxson's since December 2026) is never claimed."""
-    config = client_config()
+    a Mac spelled "macOS" (jkcoxson's since December 2026) is never claimed.
+    `config` is the client config set by hand (the saved one, unless given:
+    gsa saves what a sign-in claimed without it, so a hand-set user agent or
+    Xcode version is laid over it again at resume, never frozen in)."""
+    config = client_config() if config is None else config
     if claim == CUSTOM:
         if "clientInfo" not in config:
             return None

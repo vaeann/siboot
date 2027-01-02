@@ -346,6 +346,13 @@ class Install(unittest.TestCase):
         self.assertEqual(install.app_id_cost(sh, "com.example.a", team), (1, 3, 1900000000))
         self.assertIsNone(install.app_id_cost(sh, "com.x1", team))
         self.assertIsNone(install.app_id_cost(sh, "com.example.a", portal.Team("T", "", "", False)))
+        # What Apple said is left stands over counting the list (Ann's
+        # quota record): seven listed but one left, ten listed but two
+        # left (expired ones hold no place).
+        self.assertEqual(install.app_id_cost(install.Shared(self.cert, full[:7], left=1),
+                                             "com.example.a", team), (1, 1, 1900000000))
+        self.assertEqual(install.app_id_cost(install.Shared(self.cert, full, left=2),
+                                             "com.example.a", team), (1, 2, 1900000000))
 
     def test_reusing_an_uninstalled_app_id(self):
         # Ann: the ten are used, Gnoix holds a place but isn't installed,
@@ -388,6 +395,44 @@ class Install(unittest.TestCase):
         # same identifier again instead of taking a new place.
         entry = install.Installed(bundle_id="cn.oily.gnoix.TEAM123456", reused=True)
         self.assertTrue(install.Installed(**entry.json()).reused)
+
+
+    def test_registering_an_app_id_spends_the_quota_there_and_then(self):
+        # Ann: the quota Install shows is kept in step by the signing
+        # itself -- a new App ID takes one off the record the moment
+        # Apple registers it (whatever fails after), reusing or
+        # covering one takes none, and Apple refusing for fullness
+        # puts the record at none left.
+        team = portal.Team("TEAM123456", "Test", "", True)
+        spent, noted = [], []
+        main = type("Main", (), {"name": "A"})()
+
+        def context(fake):
+            return install.Context(fake, team, "00008140-TEST", "Test iPhone", lambda *a: None,
+                                   lambda t: None, lambda t, p: None,
+                                   quota_note=lambda left, ids: noted.append(left),
+                                   quota_spend=lambda app_id: spent.append(app_id.identifier))
+
+        fake = FakePortal(self.cert)
+        sh = install.Shared(self.cert, [], left=8)
+        install.apple_profile(context(fake), sh, main, "com.example.a.TEAM123456", None, None)
+        self.assertEqual((spent, sh.left), (["com.example.a.TEAM123456"], 7))
+        # The same identifier again (a refresh, a cover install, a
+        # reuse): no new App ID, nothing spent.
+        install.apple_profile(context(fake), sh, main, "com.example.a.TEAM123456", None, None)
+        self.assertEqual((len(spent), sh.left), (1, 7))
+        # None left by Apple's word is full, however short the list is.
+        with self.assertRaises(install.OutOfAppIds):
+            install.apple_profile(context(fake), install.Shared(self.cert, [], left=0),
+                                  main, "com.example.b.TEAM123456", None, None)
+        self.assertEqual([c for c in fake.calls if c[0] == "add_app_id"],
+                         [("add_app_id", "com.example.a.TEAM123456")])
+        # Apple itself refusing: the record is put at none left.
+        refusing = FakePortal(self.cert, refuse_app_id=True)
+        with self.assertRaises(install.OutOfAppIds):
+            install.apple_profile(context(refusing), install.Shared(self.cert, [], left=2),
+                                  main, "com.example.b.TEAM123456", None, None)
+        self.assertEqual(noted, [0])
 
 
 # ---------------------------------------------------------------- handoff
@@ -953,6 +998,21 @@ class Page(unittest.TestCase):
         self.assertIn("sourceHold(a, () => go('tools/sources/'", page)
         self.assertIn("'data-k': 'add-to-install'", page)
         self.assertIn("on ? 'On Install' : 'Add to Install'", page)
+        # Ann, flat grouped option B: the description and Add to
+        # Install are one group split by a hairline, not two tall
+        # cards; the row is one fixed height in every state (the
+        # no-repository reason is a note inside it), the plus sits
+        # in a pale disc, and the repository is a pill that
+        # ellipsises instead of squeezing the title.
+        self.assertIn("class: 'card source-about'", page)
+        self.assertIn(".card.source-about { padding: 0; gap: 0; overflow: hidden; }", page)
+        self.assertIn(".source-about .desc + .row.add-install { border-top: 1px solid var(--hairline); }", page)
+        self.assertIn(".row.add-install { height: 60px; min-height: 60px;", page)
+        self.assertIn("class: 'add-disc'", page)
+        self.assertIn("class: 'repo-pill'", page)
+        self.assertIn(".repo-pill { flex: 0 1 auto; min-width: 0; max-width: 44%;", page)
+        self.assertIn("class: 'add-note'", page)
+        self.assertNotIn("style: 'max-width:42%'", page)
         self.assertIn("b.kind === 'repo' ? 'Repository' : 'Direct link'", page)
         # Ann: the folded picker row shows no Repository/Direct link
         # badge and no update arrow behind the name (option B) -- an
@@ -2022,23 +2082,38 @@ class Page(unittest.TestCase):
         # IDs page, in the link colour with no chevron; an imported
         # certificate (personal or enterprise)
         # says its time left ("当前证书剩余有效期 87 天") and opens
-        # Tools › Certificates. The quota is the portal's last read;
-        # with none read (a paid team, or never opened) that line
-        # isn't drawn, and no read is started from Install. The
-        # certificate's end comes with the state (owncert's earlier of
-        # certificate and profile), so it needs no read either.
+        # Tools › Certificates. The quota is the one record kept per
+        # Apple ID and team: the remembered number shows at once,
+        # Apple is asked again quietly behind Install (opening it, or
+        # coming back in front on it), and with none read (a paid
+        # team, or never read) that line isn't drawn -- no "reading"
+        # line stands in. When the number changes, only the number
+        # crossfades in place. The certificate's end comes with the
+        # state (owncert's earlier of certificate and profile).
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         head = page[page.index("function installHeader()"):page.index("function updateBanner()")]
-        self.assertIn("const cert = signedWith(), left = S.portal && S.portal.left;", head)
-        self.assertIn("if (cert && cert.expires) {", head)
+        self.assertIn("const cert = signedWith(), left = S.quota && S.quota.left;", head)
+        self.assertIn("if (cert) {", head)
         self.assertIn("onclick: () => go('tools/certs')", head)
         self.assertIn("mix('Current certificate valid for %@ more days', raw(String(days)))", head)
         self.assertIn("'Current certificate has expired'", head)
         self.assertIn("'Current certificate valid for less than a day'", head)
-        self.assertIn("} else if (!cert && left != null) {", head)
+        self.assertIn("} else if (left != null) {", head)
         self.assertIn("onclick: () => openSettings('portal/app_ids')", head)
-        self.assertIn("mix('App ID quota left: %@', raw(String(left)))", head)
+        # Only the number crossfades: it alone is the fade-value, in
+        # its own box the ghost lies over; the words stand still.
+        self.assertIn("h('span', {class: 'quota-number'}, h('span', {class: 'fade-value'}, String(left)))", head)
+        self.assertIn(".brand .quota-number { position: relative; display: inline-block;", page)
+        self.assertIn(".brand .quota-number .fade-ghost { position: absolute; inset: 0;", page)
+        # First read, the line is simply there; gone, it goes -- no
+        # rising, folding or placeholder jump.
+        self.assertIn("class: 'device sign-line'", head)
+        self.assertIn("n.classList.contains('sign-line')) return;", page)
+        self.assertIn("n.classList.contains('sign-line')) { n.remove(); return; }", page)
+        # Opening Install, and coming back in front on it, ask quietly.
+        self.assertIn("if (entering && r === 'install') act('quota_check', null, true);", page)
+        self.assertIn("if (S && ui.route === 'install') act('quota_check', null, true);", page)
         self.assertIn("[dotLine(text, tone), known, quota]", head)   # under the phone's line
         self.assertIn(".brand button.device { background: none; border: 0;", page)
         # Ann: no chevron on that line; the link colour alone says it
@@ -2047,7 +2122,7 @@ class Page(unittest.TestCase):
         self.assertIn("display: inline-flex; align-items: center; color: var(--accent); }", page)
         # The header redraws when the number lands or changes, when
         # the signing certificate is switched, and as its days tick.
-        self.assertIn("fill('header', J([S.device, S.self_pair, S.portal && S.portal.left, signedWith(),", page)
+        self.assertIn("S.account && S.account.team, S.quota, signedWith(),", page)
 
     def test_app_id_rows_badge_installed_or_not(self):
         # Ann: on the App IDs page each name carries a badge after it --
@@ -2067,7 +2142,7 @@ class Page(unittest.TestCase):
         self.assertIn("on ? 'Installed' : 'Not installed'", page)
         self.assertIn(".badge.installed { color: var(--positive);", page)
         self.assertIn(".badge.not-installed { color: var(--muted);", page)
-        self.assertIn("if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids);", page)
+        self.assertIn("if (r === 'settings/portal/app_ids') load('apps', !!a.email && S.apps == null && near && !!S.app_ids, null, 'portal-apps');", page)
         self.assertIn("S.app_ids, S.certs, S.apps, S.installed,", page)   # redraws when the read lands
         # Ann's beautified page: the name stays on one line (a long
         # one ellipsises, the badge never drops to the next line),
@@ -2078,7 +2153,8 @@ class Page(unittest.TestCase):
         self.assertIn(".appid-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }", page)
         self.assertIn("h('span', {class: 'appid-bundle'}, raw(a.identifier))", page)
         self.assertIn("h('span', {class: 'appid-expiry ' + e.tone}, e.text)", page)
-        self.assertIn("part === 'app_ids' && S.portal && S.portal.left != null ? appIdQuota() : meta(p.about())", page)
+        self.assertIn("part === 'app_ids' && S.quota ? appIdQuota() : meta(p.about())", page)
+        self.assertIn("const left = S.quota.left, used = Math.max(0, Math.min(10, 10 - left));", page)
         self.assertIn("mix('%@ of 10 left', raw(String(left)))", page)
         self.assertIn("Array.from({length: 10}", page)
         self.assertIn("mix('%@ used', raw(String(used)))", page)
@@ -2864,49 +2940,66 @@ class Page(unittest.TestCase):
         self.assertIn("row.animate([{transform: `translateY(${dy}px)`}, {transform: 'none'}],", page)
 
     def test_certificate_rows_are_three_lines(self):
-        # Ann: each certificate its own box, name, serial and expiry
-        # each on its own line taking the whole width; sharing a
-        # line with Export/Revoke, the expiry wrapped mid-date.
-        # The serial is shortened to the room on its line instead of
-        # wrapping onto another (in full it did), its last six
-        # characters always showing; "In use" follows the expiry
-        # date, not the name, where a long name wrapped around it,
-        # and the certificate in use carries a bar down its left
-        # side. Export/Revoke sit side by side centred under a
-        # divider at the bottom of the box; Refresh keeps its
-        # full-width row under the card title (Ann: the capsule at
-        # the title's right was too small, back to the big button).
+        # Ann's refined flat list: no Export/Revoke button row under
+        # each certificate (it made the card tall and empty). A row
+        # is the seal badge centred against the whole three-line
+        # block (Ann: never sitting high), the name with "In use"
+        # after it, the serial shortened to its line with the last
+        # six characters always showing, the expiry with its dot,
+        # and a "more" mark; the whole row taps open a bottom option
+        # sheet (Export / Revoke / Cancel, a lone Revoke with Cancel
+        # only) running the same actions as the old buttons. Refresh
+        # keeps its full-width row under the card title (Ann: the
+        # capsule at the title's right was too small).
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
-        self.assertIn("h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),\n"
-                      "        h('div', {class: 'meta cert-serial'},", page)
-        self.assertNotIn("raw(c.name), c.current && h('span', {class: 'badge'}, 'In use')", page)
+        self.assertIn("return h('button', {class: 'row cert' + (c.current ? ' current' : ''), type: 'button',", page)
+        self.assertIn("h('span', {class: 'cert-seal', 'aria-hidden': 'true'}, icon('seal')),", page)
+        self.assertIn(".row.cert { align-items: center; gap: 12px; min-height: 0; padding: 14px;", page)
+        self.assertIn(".cert-seal { flex: none; align-self: center; display: grid; place-items: center;", page)
+        self.assertIn(".cert-more { flex: none; align-self: center; display: grid; place-items: center;", page)
+        self.assertIn("h('span', {class: 'strong cert-name'}, raw(c.name)),\n"
+                      "          c.current && h('span', {class: 'badge'}, 'In use')),", page)
+        self.assertIn(".cert-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }", page)
         self.assertIn("raw(serial.length > 6 ? serial.slice(0, -6) : serial)", page)
         self.assertIn("serial.length > 6 && h('span', {class: 'serial-tail'}, raw(serial.slice(-6)))", page)
-        self.assertIn("h('div', {class: 'meta cert-expiry'}, h('span', {class: e.tone}, e.text),\n"
-                      "          c.current && h('span', {class: 'badge'}, 'In use'))),", page)
+        self.assertIn("h('span', {class: 'dot ' + e.tone, 'aria-hidden': 'true'}),", page)
+        self.assertIn("h('span', {class: 'cert-more', 'aria-hidden': 'true'}, icon('more')));", page)
+        self.assertIn(".cert-list { display: flex; flex-direction: column; border: 1px solid var(--hairline);", page)
+        self.assertIn(".row.cert.current { background: rgb(var(--tint) / .09); background-clip: padding-box; }", page)
+        # The old button row and the current bar are gone whole.
+        self.assertNotIn("cert-actions", page)
+        self.assertNotIn(".row.cert.current::before", page)
         self.assertNotIn("h('div', {class: 'meta break'}, raw(c.serial))", page)
-        self.assertIn("class: 'row cert' + (c.current ? ' current' : '')", page)
-        self.assertIn("h('div', {class: 'cert-list'}, certs.map(row))", page)
-        self.assertIn(".cert-list { display: flex; flex-direction: column; gap: 12px; }", page)
-        self.assertIn(".row.cert { flex-direction: column; align-items: stretch; gap: 10px; min-height: 0;", page)
-        self.assertIn(".row.cert.current::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px;",
-                      page)
-        self.assertIn("h('div', {class: 'cert-actions'},\n"
-                      "        c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),", page)
-        self.assertIn(".cert-actions { display: flex; justify-content: center; gap: 10px;", page)
-        self.assertIn(".row.cert .cert-actions .btn.small { flex: 0 1 118px; min-width: 0; min-height: 38px;", page)
-        self.assertNotIn(".row.cert { align-items: center; gap: 8px; }", page)
-        self.assertNotIn(".row.cert .btn.small { align-self: center; }", page)
+        # The bottom option sheet: name and state centred, Export
+        # only on the certificate in use, Revoke red, Cancel its own
+        # row; tapping outside closes it.
+        self.assertIn("localPopup({outsideClose: true, build: () => popup({cls: 'sheet', title: raw(c.name),", page)
+        self.assertIn("c.current && secondary('Export', () => { closeLocal(); exportCert(); }, {disabled: busy()}),", page)
+        self.assertIn("secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,", page)
+        self.assertIn("button('Cancel', closeLocal, {cls: 'sheet-cancel'})]})});", page)
+        self.assertIn(".popup.sheet { align-self: end; justify-self: center; padding: 20px 16px 16px; gap: 10px; }", page)
+        self.assertIn(".popup.sheet .actions .btn.danger { color: var(--negative); }", page)
         self.assertIn("card(sectionTitle('person', 'Apple ID certificates'),\n"
                       "      refreshButton(t, reading, () => act('certs')),", page)
         self.assertNotIn("cert-refresh", page)
+        # Ann's video: tapping Refresh, the reading stage overlapped
+        # "Refresh data" and the certificate below ghosted and jumped.
+        # At rest it was a <button>, reading a <div>, and the patcher
+        # matches by tag -- in the card's column the old folded away
+        # while the new rose in, both on screen at once. A div in both
+        # states (as the package rows on Edit/Done) is updated in
+        # place; the label keeps the stage span's kind, so only its
+        # words change and the height never moves.
+        self.assertIn("return h('div', {class: 'btn secondary' + (reading ? ' signin-btn' : ''),", page)
+        self.assertNotIn("secondary('Refresh data'", page)
+        self.assertIn("h('span', {class: 'signin-stage'}, 'Refresh data')", page)
+        self.assertIn("role: reading ? 'status' : 'button',", page)
+        self.assertIn("'aria-disabled': !reading && off ? 'true' : null,", page)
+        self.assertIn(".btn:disabled, .btn[aria-disabled=\"true\"] { opacity: .4; cursor: default; }", page)
         self.assertIn(".row.cert .serial-head { min-width: 0; overflow: hidden; "
                       "text-overflow: ellipsis; white-space: nowrap; }", page)
         self.assertIn(".row.cert .serial-tail { flex: none; white-space: nowrap; }", page)
-        self.assertIn(".row.cert .cert-expiry { display: flex; align-items: center; flex-wrap: wrap; "
-                      "gap: 6px; min-width: 0; }", page)
-        self.assertIn(".row.cert .cert-expiry .badge { flex: none; margin-left: 0; }", page)
         self.assertNotIn(".row.cert .cert-serial .badge", page)
 
     def test_edit_packages_is_the_native_navigation_layout(self):

@@ -96,21 +96,30 @@ def special_of(main, bundles):
 
 class Shared:
     """What one install, or one refresh pass, asks Apple once for every app:
-    the certificate, and the team's App IDs (ones the task makes join them)."""
+    the certificate, and the team's App IDs (ones the task makes join them).
+    `left`: how many more App IDs Apple lets a free team register, as the
+    list was read (None: a paid team, or Apple didn't say and none could
+    be counted); registering one takes it down with the quota record."""
 
-    def __init__(self, cert, app_ids):
-        self.cert, self.app_ids = cert, app_ids
+    def __init__(self, cert, app_ids, left=None):
+        self.cert, self.app_ids, self.left = cert, app_ids, left
 
 
 class Context:
     """`ask(title, message, options)`: the user's pick (None cancels);
     `status(text)`, `progress(text, pct)` for the page. `portal` and `team`
     are None where a certificate of the user's own signs. `whose`: the iPhone
-    it signs for, "this" one or "their" (Side by Side)."""
+    it signs for, "this" one or "their" (Side by Side). The quota record
+    (devportal) is kept in step through `quota_note(left, app_ids)` when
+    the list is read, `quota_spend(app_id)` when one is registered, and
+    `quota_fail()` when the list couldn't be read; all bound to the
+    account and team signing, which a refresh's may not be the one in use."""
 
-    def __init__(self, portal, team, udid, device_name, ask, status, progress, whose="this"):
+    def __init__(self, portal, team, udid, device_name, ask, status, progress, whose="this",
+                 quota_note=None, quota_spend=None, quota_fail=None):
         self.portal, self.team, self.udid, self.device_name = portal, team, udid, device_name
         self.ask, self.status, self.progress, self.whose = ask, status, progress, whose
+        self.quota_note, self.quota_spend, self.quota_fail = quota_note, quota_spend, quota_fail
 
 
 def date(unix):
@@ -146,20 +155,45 @@ def certificate(ctx):
     return ctx.portal.certificate(team)
 
 
+def _outcome(future):
+    try:
+        return future.result(), None
+    except Exception as e:
+        return None, e
+
+
 def shared(ctx):
     """The certificate, the iPhone registered with the team, and the team's
-    App IDs, at the same time."""
+    App IDs, at the same time. The list brings how many App IDs are left
+    with it, into the quota record Install shows — read here, it needn't
+    be asked again behind the page."""
     ctx.status("Registering %s iPhone and getting the certificate" % ctx.whose)
     team = ctx.team.id
     with ThreadPoolExecutor(3) as pool:
         cert = pool.submit(certificate, ctx)
         device = pool.submit(ctx.portal.ensure_device, team, ctx.udid, ctx.device_name)
-        app_ids = pool.submit(ctx.portal.app_ids, team)
+        app_ids = pool.submit(ctx.portal.app_ids_and_room, team)
+        listed, listed_error = _outcome(app_ids)
+        left = None
+        if listed_error is None:
+            ids, room = listed
+            if ctx.team.free:
+                left = room if room is not None else max(portal_mod.FREE_APP_IDS - sum(
+                    1 for a in ids if not a.expires or a.expires > now()), 0)
+                if ctx.quota_note is not None:
+                    ctx.quota_note(left, ids)
+        elif ctx.team.free and ctx.quota_fail is not None:
+            ctx.quota_fail()
         try:
             device.result()
         except portal_mod.PortalError as e:
             raise refused(e, "Apple wouldn't register %s iPhone (%s)." % (ctx.whose, e))
-        return Shared(cert.result(), app_ids.result())
+        got_cert, cert_error = _outcome(cert)
+        if cert_error is not None:
+            raise cert_error
+        if listed_error is not None:
+            raise listed_error
+        return Shared(got_cert, listed[0], left)
 
 
 class Prepared:
@@ -233,8 +267,9 @@ def app_id_cost(sh, original_id, team):
     i = new_identifier(original_id, team.id)
     if not team.free or any(a.identifier == i for a in sh.app_ids):
         return None
-    nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
-    return 1, max(portal_mod.FREE_APP_IDS - len(sh.app_ids), 0), nxt
+    nxt = min((a.expires for a in sh.app_ids if a.expires > now()), default=None)
+    left = sh.left if sh.left is not None else max(portal_mod.FREE_APP_IDS - len(sh.app_ids), 0)
+    return 1, left, nxt
 
 
 def reusable_app_ids(app_ids, installed_ids, at=None):
@@ -281,8 +316,10 @@ def apple_profile(ctx, sh, main, identifier, build, special):
     # The App ID: the team's, or a new one.
     app_id = next((a for a in sh.app_ids if a.identifier == identifier), None)
     if app_id is None:
-        if ctx.team.free and len(sh.app_ids) >= portal_mod.FREE_APP_IDS:
-            nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
+        # Full is what Apple said is left, not how long the list is: an
+        # expired App ID still listed holds no place.
+        if ctx.team.free and (sh.left == 0 or (sh.left is None and len(sh.app_ids) >= portal_mod.FREE_APP_IDS)):
+            nxt = min((a.expires for a in sh.app_ids if a.expires > now()), default=None)
             raise OutOfAppIds("This Apple Account has used all %d App IDs for this week.%s" % (
                 portal_mod.FREE_APP_IDS, " Another frees up on %s." % date(nxt) if nxt else ""), nxt)
         ctx.status("Registering an App ID for %s" % main.name)
@@ -290,12 +327,18 @@ def apple_profile(ctx, sh, main, identifier, build, special):
             app_id = ctx.portal.add_app_id(team, identifier, main.name)
         except portal_mod.PortalError as e:
             if e.code in (9120, 9401) or "maximum" in e.message.lower():
-                nxt = min((a.expires for a in sh.app_ids if a.expires > 0), default=None)
+                nxt = min((a.expires for a in sh.app_ids if a.expires > now()), default=None)
+                if ctx.team.free and ctx.quota_note is not None:
+                    ctx.quota_note(0, sh.app_ids)   # Apple says none are left: the record says so too
                 raise OutOfAppIds("Apple has no App ID left for %s this week (%s). Wait for one to expire."
                                   % (main.name, e), nxt)
             raise refused(e, "Apple refused the App ID %s (%s)." % (identifier, e))
         log("install: 新建 App ID %s" % app_id.identifier)
         sh.app_ids.append(app_id)
+        if sh.left is not None:
+            sh.left = max(sh.left - 1, 0)
+        if ctx.team.free and ctx.quota_spend is not None:
+            ctx.quota_spend(app_id)   # the place is spent, whatever fails next
 
     # Increased Memory Limit, then the app group, then the profile.
     if memory != OFF:

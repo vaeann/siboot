@@ -423,7 +423,14 @@ class SignIn(Case):
         account.xcode_expiry_ms = 0
         account.save()
         self.assertTrue(gsa.resume()[1].token_fresh())
+        asked = [s.asked for s in self.servers]
         self.patch(gsa, "URL_BAG", closed_port() + "/lookup")
+        self.assertTrue(gsa.resume()[1].token_fresh(),
+                        "a token that still lasts resumes with no request at all")
+        self.assertEqual([s.asked for s in self.servers], asked,
+                         "and the server isn't asked what it advertises")
+        account.xcode_expiry_ms = 0
+        account.save()
         with self.assertRaises(gsa.Unreachable):
             gsa.resume()
         with open(state.path("anisette-server"), "w") as f:
@@ -443,8 +450,11 @@ class SignIn(Case):
         self.patch(gsa, "URL_BAG", closed_port() + "/lookup")
         a = app_mod.App()
         self.patch(a, "ask", lambda *args, **kw: self.fail("asked for the password"))
-        with self.assertRaises(gsa.Unreachable):
+        with self.assertRaises(app_mod.Failure) as caught:
             a.apple()
+        self.assertEqual((caught.exception.title, str(caught.exception)),
+                         ("Connection failed",
+                          "Temporarily unable to connect. Please try again later."))
 
 
 class SerialNumber(Case):

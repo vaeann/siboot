@@ -654,7 +654,7 @@ def action(app, r, web):
     a = _s(r, "action")
     # "settings" saves on every change (a colour drag: a line each 300 ms);
     # logging it buried the log (Ann).
-    if a not in ("answer", "check", "delete_log", "page_error", "settings"):
+    if a not in ("answer", "check", "quota_check", "delete_log", "page_error", "settings"):
         log("page: %s" % " ".join(filter(None, (a, _s(r, "do")))))
     ok = {"ok": True}
     # `auto`: the page's own load as a tool's page opens, not a tap. `alone`: a Shortcut's command (main.run_there).
@@ -748,6 +748,12 @@ def action(app, r, web):
             app.signing_changed()
             return ok
         if a == "certs":
+            # Opening Tools › Certificates by itself reads the list
+            # quietly (devportal), sharing the portal's five minutes;
+            # tapping refresh reads it as a task and says its failure.
+            if r.get("auto") is True:
+                app.developer.open_part("certs")
+                return ok
             return task("certs", "Reading the certificates", lambda x: x.load_certs())
         if a == "revoke":
             serial = _s(r, "serial")
@@ -777,6 +783,9 @@ def action(app, r, web):
         if a == "pair_again":
             return task("pairing", "Pairing", lambda x: x.pair_again())
         if a == "app_ids":
+            if r.get("auto") is True:
+                app.developer.open_part("app_ids")
+                return ok
             return task("entitlements", "Reading the App IDs", lambda x: x.load_app_ids())
         if a == "capabilities":
             app_id, caps = _s(r, "app_id"), _strings(r, "capabilities")
@@ -791,16 +800,20 @@ def action(app, r, web):
                 return task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bid, script))
             return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name, script))
         if a == "portal":
-            # A list's own page sends its part and only that list is read
-            # again; the portal's page sends none and all of them are. The
-            # page opening by itself (`auto`) doesn't read them again when
-            # they were read whole moments ago: the cache is already shown,
-            # and no task is even started. By hand always reads.
+            # A list's own page sends its part; the portal's page sends
+            # none. Opening by itself (`auto`) reads quietly behind the
+            # page — the App IDs on the portal's page, that list alone
+            # on its own — at most every five minutes, no task started.
+            # By hand always reads, as a task that says its failure:
+            # that list, or the App IDs from the portal's page.
             part = _s(r, "part") if _s(r, "part") in devportal.PARTS else None
-            auto = r.get("auto") is True
-            if auto and part is None and app.developer.opening_fresh():
+            if r.get("auto") is True:
+                if part is None:
+                    app.developer.open_portal()
+                else:
+                    app.developer.open_part(part)
                 return ok
-            return task("portal", "Reading the developer portal", lambda x: x.developer.load(part, auto=auto))
+            return task("portal", "Reading the developer portal", lambda x: x.developer.load(part))
         if a in devportal.CHANGES:
             title, fields = devportal.CHANGES[a]
             sent = [_strings(r, k) if k == "groups" else _s(r, k) for k in fields]
@@ -927,6 +940,11 @@ def action(app, r, web):
         if a in ("devmode_show", "devmode_on"):
             on = a == "devmode_on"
             return task("settings", "Developer Mode", lambda x: x.developer_mode(on))
+        if a == "quota_check":
+            # Install opening, or siboot back in front on it: the App ID
+            # quota is checked against Apple quietly (devportal).
+            app.check_quota()
+            return ok
         if a == "check":
             if r.get("now") is True:
                 # Turn on Loopback's Check again: answered when it's done.

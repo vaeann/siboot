@@ -8,12 +8,24 @@ certificates are the lists Tools › Entitlements and Tools › Certificates sho
 the rest is the state's `portal`.
 
 The lists are kept on disk per Apple ID and team (`portal-cache-<team>.json`
-in the account's folder), with when they were last read whole: opening the
-portal shows them at once and reads them again behind the page, two lists
-at a time, each shown as it lands — unless they were read whole less than
-90 seconds ago (Ann's throttle), when the cached lists are simply shown.
-Refreshing by hand, a change, one list's own page, another Apple ID or
-team: none of those wait."""
+in the account's folder), with when each was last asked after (Ann's light
+reading): opening the portal shows the cached counts at once and quietly
+reads only the App IDs behind the page; a list's own page quietly reads
+only that list. Each list is asked after at most every five minutes, a
+failure counting as an asking, and a quiet read never pops anything up,
+never holds the busy lock, and gives way to whatever the user starts.
+Refreshing by hand reads the list in front of the user (the portal's own
+page: the App IDs, and a paid team's team count) and says its failure.
+A free team's profiles are never read quietly — Apple refuses that list
+every time — its page says so, and refreshing by hand asks anyway.
+
+The App ID quota left is its own record per Apple ID and team
+(`app-id-quota-<team>.json`, Ann's rebuild): the one place Install, the
+App IDs page and the popups read it from. Every read of the App ID list
+brings the number back into it, registering an App ID takes one off it
+there and then, and behind Install it is checked against Apple again —
+quietly, at most every five minutes, never in the way of what the user
+started."""
 
 import base64
 import json
@@ -50,9 +62,11 @@ CHANGES = {
 
 NONE = {"profiles": None, "groups": None, "devices": None, "left": None, "teams": None, "assigned": {}, "refused": {}}
 
-# Opening the portal again this soon after the lists were last read whole
-# shows the cache and doesn't read them again.
-FRESH_FOR = 90
+# A list is asked after quietly at most this often (Ann): a read that
+# failed waits just as long as one that read. The quota behind Install
+# is the App ID list's own asking, on the same five minutes.
+LIST_FOR = 300
+QUOTA_FOR = LIST_FOR
 UDID = re.compile("[0-9A-Fa-f]{40}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}")
 
 # The cache's shape: each list's entries and the fields the page reads of
@@ -89,8 +103,12 @@ def _cache_ok(data, email, team_id):
         return False
     if data.get("email") != email or data.get("team") != team_id:
         return False
-    read_at = data.get("read_at")       # absent in a cache kept before it was
+    read_at = data.get("read_at")       # a whole read's time, in a cache kept before each list had its own
     if read_at is not None and not (type(read_at) in (int, float) and read_at >= 0):
+        return False
+    asked = data.get("asked_at")        # when each list was last asked after, read or refused
+    if asked is not None and not (isinstance(asked, dict) and all(
+            k in PARTS and type(v) in (int, float) and v >= 0 for k, v in asked.items())):
         return False
     if not all(_list_ok(part, data.get(part)) for part in PARTS):
         return False
@@ -115,10 +133,23 @@ class Refused(ValueError):
 class Developer:
     def __init__(self, app):
         self.app = app
-        # The lists may have changed at Apple since they were read whole
-        # (another Apple ID or team, an install): the next opening reads
-        # them however fresh the cache says it is.
-        self.stale = False
+        # Lists that may have changed at Apple since they were read
+        # (another Apple ID or team, an install): their next quiet
+        # reading doesn't wait out the five minutes.
+        self.stale = set()
+        # When each list was last asked after, by (Apple ID, team, list):
+        # kept in the cache too, so the five minutes survive a restart.
+        self._asked = {}
+        # The quota record's lock, and the quiet reading behind the
+        # pages: one list at a time, told to stop by whatever the user
+        # starts. `_quiet_pending`: lists asked for while one is being
+        # read, each with who may ask (the quota check's word on an
+        # imported certificate, and whether only a free team counts).
+        self._quota_lock = threading.RLock()
+        self._quota_cancel = None
+        self._quota_thread = None
+        self._quota_gen = 0
+        self._quiet_pending = {}
 
     # ------------------------------------------------------------ the lists
 
@@ -146,29 +177,98 @@ class Developer:
             return None
         return data if _cache_ok(data, account.email, team_id) else None
 
-    def _write_cache(self, account, team_id, read_at=None):
-        """The lists as the page shows them now, kept for the next opening.
-        `read_at` is when they were last read whole, given only by a whole
-        read (or a change's list read again): kept as it was otherwise, so
-        one list read again doesn't make the rest look fresh. A cache that
+    @staticmethod
+    def _asked_of(data):
+        """When each list in a cache was last asked after: its own times,
+        or a whole read's one time for them all (a cache kept before)."""
+        if not data:
+            return {}
+        asked = dict(data.get("asked_at") or {})
+        whole = data.get("read_at")
+        if type(whole) in (int, float):
+            for part in PARTS:
+                asked.setdefault(part, whole)
+        return asked
+
+    def _asked_at(self, account, team_id, part):
+        """When this list was last asked after for this Apple ID and
+        team, or 0: this run's memory, else the cache's word. The App
+        IDs' asking is also the quota record's (a free team)."""
+        key = (account.email.lower(), team_id or "", part)
+        at = self._asked.get(key, 0)
+        if not at and team_id:
+            at = self._asked_of(self._read_cache(account, team_id)).get(part, 0)
+            self._asked[key] = at
+        if part == "app_ids" and team_id:
+            # Installing and Tools read the list too, and say so in the
+            # quota record: that asking counts here as well.
+            record = self._quota_record(account, team_id)
+            if record:
+                at = max(at, record.get("read_at") or 0, record.get("attempt_at") or 0)
+        return at
+
+    def _due(self, account, team_id, part):
+        """Whether Apple may be asked for this list again quietly: five
+        minutes since it was last asked after, however that went, or
+        the list is stale (it may have changed since). A clock put
+        back waits for nothing."""
+        if part in self.stale:
+            return True
+        return not 0 <= time.time() - self._asked_at(account, team_id, part) < LIST_FOR
+
+    def _mark_asked(self, account, team_id, part, at=None):
+        """This list was just asked after, read or refused: the next
+        quiet reading waits its five minutes from here."""
+        self._asked[(account.email.lower(), team_id or "", part)] = time.time() if at is None else at
+        self.stale.discard(part)
+
+    def _write_cache(self, account, team_id):
+        """The lists as the page shows them now, kept for the next
+        opening, with when each was last asked after. A cache that
         can't be written is only a slower opening next time."""
-        if read_at is None:
-            kept = self._read_cache(account, team_id)
-            read_at = kept.get("read_at") if kept else None
+        # Only the Apple ID and team in use have their lists shown, so
+        # only theirs are kept: another account's lists never land in
+        # this one's cache file.
+        current = accounts.in_use()
+        saved = self._saved_team(account.home)
+        if not current or current.email.lower() != account.email.lower() or not saved or saved[0] != team_id:
+            return
+        asked = self._asked_of(self._read_cache(account, team_id))
+        for part in PARTS:
+            at = self._asked.get((account.email.lower(), team_id, part))
+            if at:
+                asked[part] = max(asked.get(part, 0), at)
         with self.app.lock:
             shown = self.app.i["portal"]
             if shown is None:
                 return
+            shown = dict(shown)
+            record = self._quota_record(account, team_id) if saved[2] is True else None
+            shown["left"] = record["left"] if record else None
             data = {"version": 1, "email": account.email, "team": team_id,
                     "app_ids": self.app.i["app_ids"], "certs": self.app.i["certs"],
                     "profiles": shown["profiles"], "groups": shown["groups"], "devices": shown["devices"],
                     "portal": shown}
-            if read_at is not None:
-                data["read_at"] = read_at
+            if asked:
+                data["asked_at"] = asked
         try:
             state.write_private(self._cache_path(account, team_id), json.dumps(data))
         except (OSError, TypeError, ValueError) as e:
             log("portal: the cache couldn't be kept: %s" % e)
+
+    def note_teams(self, account, team_id, count):
+        """How many teams the Apple ID has, just read from Apple (the
+        team being chosen, or the portal refreshed by hand): shown and
+        kept, so opening the portal needn't ask again for the count."""
+        current = accounts.in_use()
+        saved = self._saved_team(account.home)
+        if not current or current.email.lower() != account.email.lower() or not saved or saved[0] != team_id:
+            return
+        with self.app.lock:
+            if self.app.i["portal"] is None:
+                self.app.i["portal"] = dict(NONE)
+            self.app.i["portal"] = dict(self.app.i["portal"], teams=count)
+        self._write_cache(account, team_id)
 
     def remember(self):
         """Keeps the lists as they stand for the Apple ID and team in use:
@@ -188,47 +288,418 @@ class Developer:
         kind = lines[2] if len(lines) > 2 else ""
         return lines[0], lines[1] if len(lines) > 1 else "", True if kind == "free" else False if kind == "paid" else None
 
-    def show_cached(self, stale=False):
-        """The last lists read for the Apple ID and team in use, shown at
-        once when siboot starts or the Apple ID changes; the portal reads
-        them again behind the page as it opens, unless they were read
-        whole moments ago. `stale`: they may have changed at Apple since
-        (another Apple ID or team, an install), so the next opening reads
-        them however fresh the cache is. With the app's lock, or before
-        anything else runs."""
-        self.stale = stale
+    # ------------------------------------------------------------ the quota
+    # One record per Apple ID and team: how many App IDs are left, when
+    # the next one frees up, when Apple last said so and when it was last
+    # asked. Install, the App IDs page and the popups all read this one
+    # record (through the state's `quota`, and the portal's `left` kept
+    # in step with it); every read of the App ID list writes the number
+    # Apple gave back into it, and registering an App ID takes one off
+    # it at once. `seq` rises with every write, so a quiet check that
+    # was overtaken by a registration (or a newer read) knows its answer
+    # is old and drops it instead of covering the newer number.
+
+    @staticmethod
+    def _quota_path(account, team_id):
+        safe = re.sub(r"[^A-Za-z0-9-]", "-", team_id)
+        return account.path("app-id-quota-%s.json" % safe)
+
+    @staticmethod
+    def _next_release(app_ids, at=None):
+        """When the next App ID frees up (unix seconds), or None: the
+        soonest expiry still to come among `app_ids` (the portal's
+        entries or Apple's AppIds)."""
+        at = time.time() if at is None else at
+        ends = []
+        for a in app_ids or []:
+            end = a.get("expires") if isinstance(a, dict) else getattr(a, "expires", 0)
+            if type(end) in (int, float) and end > at:
+                ends.append(end)
+        return min(ends) if ends else None
+
+    @staticmethod
+    def _quota_shown(record):
+        """The record as the page is shown it, or None when no number is
+        known (never read, a paid team): no line is drawn then."""
+        if not record or type(record.get("left")) is not int:
+            return None
+        return {"left": record["left"], "next_release": record.get("next_release")}
+
+    def _read_quota(self, account, team_id):
+        try:
+            with open(self._quota_path(account, team_id), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("version") != 1:
+            return None
+        if data.get("email") != account.email or data.get("team") != team_id:
+            return None
+        if data.get("left") is not None and type(data.get("left")) is not int:
+            return None
+        for k in ("next_release", "read_at", "attempt_at"):
+            if data.get(k) is not None and type(data.get(k)) not in (int, float):
+                return None
+        if type(data.get("seq")) is not int:
+            return None
+        return data
+
+    def _write_quota(self, account, team_id, record):
+        try:
+            state.write_private(self._quota_path(account, team_id), json.dumps(record))
+        except (OSError, TypeError, ValueError) as e:
+            log("quota: the record couldn't be kept: %s" % e)
+
+    def _quota_record(self, account, team_id):
+        """The quota record kept for this Apple ID and team, or None.
+        Before the record existed the number lived in the portal's
+        cache: that one is taken over once, with when it was read, and
+        from then on the record is the only place it lives."""
+        with self._quota_lock:
+            record = self._read_quota(account, team_id)
+            if record is not None:
+                return record
+            cache = self._read_cache(account, team_id)
+            left = (cache.get("portal") or {}).get("left") if cache else None
+            if type(left) is not int:
+                return None
+            read_at = self._asked_of(cache).get("app_ids") or 0
+            record = {"version": 1, "email": account.email, "team": team_id,
+                      "left": max(0, min(portal.FREE_APP_IDS, left)),
+                      "next_release": self._next_release(cache.get("app_ids"), read_at or None),
+                      "read_at": read_at, "attempt_at": read_at, "seq": 1}
+            self._write_quota(account, team_id, record)
+            return record
+
+    def _sync_quota(self, account, team_id, record):
+        """Shows `record` where the page reads the quota, when it is the
+        Apple ID and team in use (a refresh signs in with another: its
+        record is kept, the page keeps showing this one's)."""
+        current = accounts.in_use()
+        if not current or current.email.lower() != account.email.lower():
+            return
+        saved = self._saved_team(account.home)
+        if not saved or saved[0] != team_id:
+            return
+        shown = self._quota_shown(record) if saved[2] is True else None
+        with self.app.lock:
+            self.app.i["quota"] = shown
+            if self.app.i["portal"] is not None:
+                self.app.i["portal"] = dict(self.app.i["portal"],
+                                             left=shown["left"] if shown else None)
+
+    @staticmethod
+    def _team_parts(team):
+        """(id, free) of a portal Team or a saved (id, name, free)."""
+        if isinstance(team, tuple):
+            return team[0], team[2]
+        return team.id, team.free
+
+    def note_quota(self, account, team, left, app_ids=None, expected_seq=None):
+        """Apple has just said how many App IDs are left: that number,
+        whole, is the record now. `expected_seq`: the record as it stood
+        when a quiet check set out — changed since (a registration took
+        one off, a newer read landed), the check's older answer is
+        dropped whole. True when it was kept."""
+        team_id, free = self._team_parts(team)
+        if not free or type(left) is not int:
+            if free is False:
+                self._sync_quota(account, team_id, None)
+            return False
+        with self._quota_lock:
+            record = self._quota_record(account, team_id)
+            if expected_seq is not None and (record["seq"] if record else 0) != expected_seq:
+                return False
+            now = time.time()
+            record = {"version": 1, "email": account.email, "team": team_id,
+                      "left": max(0, min(portal.FREE_APP_IDS, left)),
+                      "next_release": (self._next_release(app_ids, now) if app_ids is not None
+                                       else record.get("next_release") if record else None),
+                      "read_at": now, "attempt_at": now,
+                      "seq": (record["seq"] if record else 0) + 1}
+            self._write_quota(account, team_id, record)
+        self._mark_asked(account, team_id, "app_ids")
+        self._sync_quota(account, team_id, record)
+        return True
+
+    def spend_quota(self, account, team, app_id=None):
+        """An App ID was just registered: one place is gone, taken off
+        the record there and then — whatever fails after the
+        registration, the place is spent. With no number known yet
+        there is nothing to take off; the next read says it whole."""
+        team_id, free = self._team_parts(team)
+        if not free:
+            return
+        with self._quota_lock:
+            record = self._quota_record(account, team_id)
+            if record is None or type(record.get("left")) is not int:
+                return
+            now = time.time()
+            ends = [e for e in (record.get("next_release"),
+                                getattr(app_id, "expires", None)) if type(e) in (int, float) and e > now]
+            record = dict(record, left=max(0, record["left"] - 1),
+                          next_release=min(ends) if ends else None,
+                          attempt_at=max(record.get("attempt_at") or 0, now),
+                          seq=record["seq"] + 1)
+            self._write_quota(account, team_id, record)
+        self._sync_quota(account, team_id, record)
+
+    def note_quota_failure(self, account, team):
+        """Asking Apple for the App ID list failed: the number kept
+        stands, and the quiet check waits its five minutes from this
+        attempt just as from one that read."""
+        team_id, free = self._team_parts(team)
+        if not free:
+            return
+        with self._quota_lock:
+            record = self._quota_record(account, team_id) or {
+                "version": 1, "email": account.email, "team": team_id, "left": None,
+                "next_release": None, "read_at": 0, "attempt_at": 0, "seq": 0}
+            record = dict(record, attempt_at=time.time(), seq=record["seq"] + 1)
+            self._write_quota(account, team_id, record)
+        self._mark_asked(account, team_id, "app_ids")
+        self._sync_quota(account, team_id, record)
+
+    def _quota_target(self):
+        """(account, saved team) the quota check may ask for, or None:
+        signed in, its team saved and free. An imported certificate
+        signing instead is the caller's word (`check_quota`)."""
+        if self.app.headless:
+            return None
         account = accounts.in_use()
         team = self._saved_team(account.home) if account else None
+        return (account, team) if account and team and team[2] is True else None
+
+    def _quiet_target(self):
+        """(account, saved team or None) a quiet list reading may ask
+        for, or None: signed in. No team saved yet is read quietly
+        only when Apple lists the one team (choosing is a question,
+        and a quiet reading asks none)."""
+        if self.app.headless:
+            return None
+        account = accounts.in_use()
+        if not account:
+            return None
+        return account, self._saved_team(account.home)
+
+    def cancel_quota(self):
+        """What the user started goes first: a quiet reading waiting or
+        asking stops, whatever it brings is dropped, and lists still
+        waiting their turn are let go (their page asks again as it
+        next opens)."""
+        with self._quota_lock:
+            self._quota_gen += 1
+            self._quiet_pending = {}
+            if self._quota_cancel is not None:
+                self._quota_cancel.set()
+
+    def check_quota(self, eligible=lambda: True):
+        """Behind Install (Ann): the quota remembered shows at once, and
+        Apple is asked again quietly — only the App ID list, only while
+        nothing the user started is running, at most every five
+        minutes, and a failure (the sign-in run out, a code wanted, no
+        connection) says nothing and pops nothing up. `eligible`: False
+        while an imported certificate signs, when there is no quota to
+        show or ask after. True when a check was set going."""
+        if not eligible():
+            return False
+        target = self._quota_target()
+        if target is None or not self._due(target[0], target[1][0], "app_ids"):
+            return False
+        return self._quietly("app_ids", eligible, free_only=True)
+
+    def open_portal(self):
+        """The portal opening by itself: the cached counts already
+        show, and only the App IDs are read quietly behind the page —
+        the same asking the quota check makes, never a second one."""
+        return self.open_part("app_ids")
+
+    def open_part(self, part):
+        """A list's page opening by itself (the portal's, Tools ›
+        Certificates, Tools › Entitlements): the cached list already
+        shows, and that list alone is read quietly behind the page,
+        at most every five minutes. A free team's profiles are never
+        asked after quietly: Apple refuses that list every time, and
+        its page says so. True when a reading was set going."""
+        if part not in PARTS:
+            return False
+        target = self._quiet_target()
+        if target is None:
+            return False
+        account, team = target
+        if part == "profiles" and team and team[2] is True:
+            return False
+        if not self._due(account, team[0] if team else None, part):
+            return False
+        return self._quietly(part)
+
+    def _quietly(self, part, eligible=lambda: True, free_only=False):
+        """Sets the quiet reading of `part` going, or leaves it waiting
+        its turn behind the list being read now (one at a time: the
+        same list asked for twice is read once)."""
+        with self._quota_lock:
+            if self._quota_thread is not None and self._quota_thread.is_alive():
+                self._quiet_pending.setdefault(part, []).append((eligible, free_only))
+                return False
+            self._quota_gen += 1
+            gen, cancel = self._quota_gen, threading.Event()
+            self._quota_cancel = cancel
+            thread = threading.Thread(target=self._quiet_run, args=(gen, cancel, part, eligible, free_only),
+                                      daemon=True, name="portal-quiet")
+            self._quota_thread = thread
+        thread.start()
+        return True
+
+    def _quiet_run(self, gen, cancel, part, eligible, free_only):
+        app = self.app
+        app.local.quiet = True       # asks for nothing: no password, no code
+        app.local.cancel = cancel
+        app.local.tool = "quota"     # and says nothing anywhere (local_progress)
+        try:
+            while part is not None:
+                self._quiet_one(gen, cancel, part, eligible, free_only)
+                with self._quota_lock:
+                    if cancel.is_set() or gen != self._quota_gen or not self._quiet_pending:
+                        return
+                    part, askers = next(iter(self._quiet_pending.items()))
+                    del self._quiet_pending[part]
+                # Whoever asked for it: read it if any of them may.
+                eligible = lambda askers=askers: any(e() for e, _ in askers)
+                free_only = all(f for _, f in askers)
+        finally:
+            with self._quota_lock:
+                if self._quota_thread is threading.current_thread():
+                    self._quota_thread = None
+                    self._quota_cancel = None
+                    if self._quiet_pending:
+                        # Asked for after this reading was cancelled (the
+                        # account switched, and its own check queued
+                        # behind the old one): it runs now, fresh.
+                        part, askers = next(iter(self._quiet_pending.items()))
+                        del self._quiet_pending[part]
+                        self._quota_gen += 1
+                        gen, cancel = self._quota_gen, threading.Event()
+                        self._quota_cancel = cancel
+                        thread = threading.Thread(
+                            target=self._quiet_run,
+                            args=(gen, cancel, part,
+                                  lambda askers=askers: any(e() for e, _ in askers),
+                                  all(f for _, f in askers)),
+                            daemon=True, name="portal-quiet")
+                        self._quota_thread = thread
+                        thread.start()
+
+    def _quiet_one(self, gen, cancel, part, eligible, free_only):
+        """One list read quietly: only while idle, only the Apple ID
+        and team still in use when the answer lands, and a failure
+        leaves what was shown standing and says nothing."""
+        app = self.app
+        # Only while idle: a task the user started is never waited
+        # behind for long, and starting one cancels this outright.
+        while app.busy() and not cancel.is_set():
+            cancel.wait(0.1)
+        if cancel.is_set() or gen != self._quota_gen or not eligible():
+            return
+        target = self._quiet_target()
+        if target is None:
+            return
+        account, saved = target
+        if free_only and not (saved and saved[2] is True):
+            return
+        if part == "profiles" and saved and saved[2] is True:
+            return
+        if not self._due(account, saved[0] if saved else None, part):
+            return
+        seq = None
+        if part == "app_ids" and saved and saved[2] is True:
+            record = self._quota_record(account, saved[0])
+            seq = record["seq"] if record else 0
+        try:
+            apple = app.apple(account)
+            # The saved team, or Apple listing the one team there is
+            # (several is a choice, and quiet asks none: it cancels).
+            team = app.team(apple)
+            if saved is None or saved[0] != team.id or saved[2] is None:
+                # The team is saved now (or is another than the lists
+                # shown): its cached lists and quota show before this
+                # list lands over them.
+                with app.lock:
+                    self.show_cached(stale=True)
+            got = self._fetch(part, app.portal(apple), team)
+        except Exception as e:
+            if not cancel.is_set() and gen == self._quota_gen and self._still_current(account, saved):
+                log("portal: the quiet reading of the %s couldn't: %s" % (PARTS[part], e))
+                try:
+                    self._quiet_failed(part, account, self._saved_team(account.home) or saved, e)
+                except Exception:
+                    if not cancel.is_set():
+                        raise
+            return
+        if cancel.is_set() or gen != self._quota_gen or not eligible():
+            return
+        if not self._still_current(account, (team.id, team.name, team.free)):
+            return                   # switched meanwhile: dropped whole
+        try:
+            self._show(part, got, account, team, expected_seq=seq)
+        except Exception:
+            if not cancel.is_set():
+                raise                # cancelled as it landed: dropped whole
+
+    def _still_current(self, account, saved):
+        """The Apple ID in use is still `account`, on the team `saved`
+        names (or no team was saved when the reading set out, and the
+        one it saved is the one in use)."""
+        current = accounts.in_use()
+        if not current or current.email.lower() != account.email.lower():
+            return False
+        now = self._saved_team(account.home)
+        return saved is None or bool(now and now[0] == saved[0])
+
+    def _quiet_failed(self, part, account, saved, error):
+        """A quiet reading that couldn't: the five minutes run from
+        this asking, what was shown stands, and a list Apple refused
+        with nothing shown is said refused in its place. No connection
+        says nothing at all."""
+        team_id = saved[0] if saved else None
+        self._mark_asked(account, team_id, part)
+        if part == "app_ids" and saved and saved[2] is True:
+            self.note_quota_failure(account, saved)
+        if team_id and isinstance(error, portal.PortalError) and not isinstance(error, portal.Lost):
+            with self.app.lock:
+                shown = self.app.i[part] if part in ("app_ids", "certs") else (self.app.i["portal"] or {}).get(part)
+            if shown is None:
+                self._refused(part, error)
+        if team_id:
+            self._write_cache(account, team_id)
+
+    def show_cached(self, stale=False):
+        """The last lists read for the Apple ID and team in use, shown at
+        once when siboot starts or the Apple ID changes; each is read
+        again quietly behind its own page as that opens, five minutes
+        from when it was last asked after. `stale`: they may have
+        changed at Apple since (another Apple ID or team, an install),
+        so that next reading doesn't wait. With the app's lock, or
+        before anything else runs."""
+        self.stale = set(PARTS) if stale else set()
+        account = accounts.in_use()
+        team = self._saved_team(account.home) if account else None
+        # The quota remembered for this Apple ID and team shows at once,
+        # cache or no cache: Install needn't wait for the portal.
+        record = self._quota_record(account, team[0]) if account and team and team[2] is True else None
+        self.app.i["quota"] = self._quota_shown(record)
         data = self._read_cache(account, team[0]) if account and team else None
         if data is None:
             return
+        for part, at in self._asked_of(data).items():
+            key = (account.email.lower(), team[0], part)
+            self._asked[key] = max(self._asked.get(key, 0), at)
         shown = dict(data["portal"])
         if team[2] is True:
             shown["teams"] = 1          # a free Apple ID has the one team
+        # The quota record is the one place the number lives: whatever an
+        # older cache kept in its lists, the record's number is shown.
+        shown["left"] = record["left"] if record else None
         self.app.i.update(app_ids=data["app_ids"], certs=data["certs"], portal=shown)
-
-    def opening_fresh(self):
-        """The portal opening by itself needn't read the lists: the cache
-        for the Apple ID and team in use was read whole less than
-        FRESH_FOR seconds ago, and nothing since may have changed them.
-        No cache, no saved team, or a time still to come (the clock was
-        put back): read them, as a first opening does."""
-        if self.stale:
-            return False
-        with self.app.lock:
-            shown = self.app.i["portal"]
-            if shown is None:
-                return False            # cleared since (Tools changed a capability, say)
-            refused = shown.get("refused") or {}
-            have = {part: (self.app.i[part] if part in ("app_ids", "certs") else shown.get(part)) is not None
-                    or part in refused for part in PARTS}
-            if not all(have.values()):
-                return False            # a list is missing, not merely refused: read it
-        account = accounts.in_use()
-        team = self._saved_team(account.home) if account else None
-        data = self._read_cache(account, team[0]) if account and team else None
-        read_at = data.get("read_at") if data else None
-        return read_at is not None and 0 <= time.time() - read_at < FRESH_FOR
 
     def _listed(self, part, key, value):
         """One entry of a list the page shows."""
@@ -240,11 +711,13 @@ class Developer:
         return found
 
     def _fetch(self, part, p, team):
-        """One list from Apple, as what the page is shown of it. Nothing is
-        shown here: `load` reads two at a time in their own threads and
-        shows each as it lands, from its own thread."""
+        """One list from Apple, as what the page is shown of it. Nothing
+        is shown here: `_show` shows and keeps it."""
         if part == "app_ids":
             listed, left = p.app_ids_and_room(team.id)
+            if team.free and left is None:   # Apple didn't say: count what's held
+                left = max(portal.FREE_APP_IDS - sum(
+                    1 for a in listed if not a.expires or a.expires > time.time()), 0)
             return {"app_ids": [{"id": a.id, "identifier": a.identifier, "name": a.name, "expires": a.expires,
                                  "capabilities": portal.capabilities(a.features),
                                  "grouped": a.features.get(portal.APP_GROUPS) is True} for a in listed],
@@ -253,12 +726,22 @@ class Developer:
             return {"certs": [c.json() for c in p.certificate_list(team.id)]}
         return {part: getattr(p, part)(team.id)}
 
-    def _show(self, part, got, account, team):
-        """One list just read, shown and kept."""
+    def _show(self, part, got, account, team, expected_seq=None):
+        """One list just read, shown and kept, its asking timed for the
+        five minutes. The App ID list brings the quota Apple gave with
+        it, into the one record Install reads; a quiet reading overtaken
+        since it set out (`expected_seq`) is dropped whole, list and
+        all. True when it was shown."""
+        if part == "app_ids" and expected_seq is not None:
+            if not self.note_quota(account, team, got["left"], got["app_ids"], expected_seq=expected_seq):
+                return False
+        self._mark_asked(account, team.id, part)
         if part in ("app_ids", "certs"):
             self.app._keep(**{part: got[part]})
             if part == "app_ids":
-                self._keep(left=got["left"])
+                if expected_seq is None:
+                    self.note_quota(account, team, got["left"], got["app_ids"])
+                self._keep(left=got["left"] if team.free else None)
         else:
             self._keep(**got)
         with self.app.lock:
@@ -266,111 +749,55 @@ class Developer:
         if part in refused:
             self._keep(refused={k: v for k, v in refused.items() if k != part})
         self._write_cache(account, team.id)
+        return True
 
     def read(self, part, p, team, account=None):
-        """One list from Apple, shown and kept (Tools › Entitlements, and a
-        list read again after a change)."""
+        """One list from Apple, shown and kept (Tools › Certificates and
+        Entitlements, and a list read again after a change)."""
         self.app.status("Reading the %s" % PARTS[part])
-        self._show(part, self._fetch(part, p, team), account or p.account, team)
+        account = account or p.account
+        try:
+            got = self._fetch(part, p, team)
+        except Exception:
+            self._mark_asked(account, team.id, part)
+            if part == "app_ids":
+                self.note_quota_failure(account, team)
+            raise
+        self._show(part, got, account, team)
 
-    def _batch(self, parts, p, team):
-        """Two lists read at once: {part: (what was read, or the error)}.
-        The portal and its connection are safe to ask from two threads
-        (http.Client is, and the anisette headers are one cached set under
-        their lock); showing and keeping happen in `load`'s thread. A
-        cancelled load stops waiting: the reads are only reads, and what
-        they bring is dropped."""
-        got = {}
-
-        def fetch(part):
-            try:
-                got[part] = (self._fetch(part, p, team), None)
-            except Exception as e:      # said in `load`, in the lists' order
-                got[part] = (None, e)
-
-        threads = [threading.Thread(target=fetch, args=(part,), daemon=True, name="portal-" + part)
-                   for part in parts]
-        for t in threads:
-            t.start()
-        while any(t.is_alive() for t in threads):
-            self.app.check_cancel()
-            time.sleep(0.02)
-        return got
-
-    def load(self, part=None, auto=False):
-        """All of them, two at a time, each shown and kept as it lands; or
-        just `part`, from that list's own page, the others left as shown.
-        A list Apple refuses this team is said in its place, with the others
-        shown; one already shown from the cache stays shown. How many teams
-        the Apple ID has: a free one has the one, and isn't asked; a paid
-        one's is read after the lists, so the cached count shows meanwhile
-        and is brought up to date behind the page. `auto` is the page
-        opening by itself: read whole moments ago, the cache is shown and
-        Apple isn't asked again. By hand, and one list's own page, always
-        read."""
-        if auto and part not in PARTS and self.opening_fresh():
-            return ""
-        p, team = self._signed_in()
+    def load(self, part=None, teams=True):
+        """Refreshing by hand: just `part`, from that list's own page, or
+        the portal's own page — the App IDs alone (its live count and
+        the quota), and a paid team's team count with them (`teams`:
+        not when the team was just chosen, which read the count on its
+        way). The other lists are left as shown; their own pages read
+        them. A list Apple refuses with nothing shown is said refused
+        in its place and the task succeeds; refused with an older copy
+        shown, the user tapped refresh on this very list, so the error
+        popup says it. No connection is the popup either way."""
+        try:
+            p, team = self._signed_in()
+        except Exception:
+            target = self._quota_target()
+            if target is not None:
+                self.note_quota_failure(*target)
+            raise
         if part in PARTS:
             return self._load_one(part, p, team)
-        account = p.account
-        with self.app.lock:
-            shown = self.app.i["portal"] or {}
-            teams = 1 if team.free else shown.get("teams")
-            had = {part: (self.app.i[part] if part in ("app_ids", "certs") else shown.get(part)) is not None
-                   for part in PARTS}
-        refused, lost = {}, None
-        parts = list(PARTS)
-        for at in range(0, len(parts), 2):
-            batch = parts[at:at + 2]
-            self.app.status("Reading the %s" % PARTS[batch[0]])
-            got = self._batch(batch, p, team)
-            for part in batch:
-                read, error = got[part]
-                if error is None:
-                    self._show(part, read, account, team)
-                elif isinstance(error, portal.Lost):
-                    lost = lost or error
-                elif isinstance(error, portal.PortalError):
-                    log("portal: the %s: %s" % (PARTS[part], error))
-                    refused[part] = error
-                else:
-                    raise error
-            if lost is not None:
-                raise lost              # no connection: the rest would say the same
-        if len(refused) == len(PARTS):
-            # An expired session, say: one popup, and each list with
-            # nothing shown said refused in its place behind it.
-            self._keep(refused={part: str(e) for part, e in refused.items() if not had[part]})
-            self._write_cache(account, team.id)
-            raise refused[parts[0]]
-        if not team.free:
+        said = self._load_one("app_ids", p, team)
+        # A list loaded anew knows nothing of an App ID's groups.
+        self._keep(assigned={})
+        if team.free:
+            self.note_teams(p.account, team.id, 1)
+        elif teams:
             try:
-                teams = len(p.teams())
+                self.note_teams(p.account, team.id, len(p.teams()))
             except (portal.Lost, portal.PortalError):
                 pass                    # the cached count stands
-        # A refused list is a list's state, not a task error: with
-        # nothing shown it is said refused in its place; an older copy
-        # stays shown and a whole load says nothing (a free team's
-        # profiles are refused every time). Only every list refused,
-        # no connection or a failed sign-in is the error popup.
-        self._keep(refused={part: str(e) for part, e in refused.items() if not had[part]},
-                   assigned={}, teams=teams)
-        # Read whole: the next opening within FRESH_FOR shows this cache.
-        # (Some lists refused still counts: they were asked, and a free
-        # team's profiles are refused every time. No connection, or every
-        # list refused, raised above and keeps the old time.)
-        self.stale = False
-        self._write_cache(account, team.id, read_at=time.time())
-        return ""
+        self._write_cache(p.account, team.id)
+        return said
 
     def _load_one(self, part, p, team):
-        """One list read again from its own page: shown and kept, the other
-        lists and the cache's copy of them untouched. Refused with
-        nothing shown, it is said refused in its place and the task
-        succeeds, as in a full load; refused with an older copy shown,
-        the user tapped refresh on this very list, so the error popup
-        says it. No connection is the popup either way."""
         self.app.status("Reading the %s" % PARTS[part])
         with self.app.lock:
             shown = self.app.i["portal"] or {}
@@ -378,12 +805,19 @@ class Developer:
         try:
             self._show(part, self._fetch(part, p, team), p.account, team)
         except portal.PortalError as e:
+            self._mark_asked(p.account, team.id, part)
+            if part == "app_ids":
+                self.note_quota_failure(p.account, team)
             if isinstance(e, portal.Lost) or had:
+                self._write_cache(p.account, team.id)
                 raise
             log("portal: the %s: %s" % (PARTS[part], e))
             self._refused(part, e)
             self._write_cache(p.account, team.id)
             return ""
+        except Exception:
+            self._mark_asked(p.account, team.id, part)
+            raise
         return ""
 
     def _refused(self, part, e):
@@ -413,17 +847,17 @@ class Developer:
 
     def change(self, name, *args):
         """One of CHANGES; what it says when it's done."""
-        p, team = self._signed_in()
+        try:
+            p, team = self._signed_in()
+        except Exception:
+            target = self._quota_target()
+            if target is not None:
+                self.note_quota_failure(*target)
+            raise
         self.app.status("Asking Apple")
         part, said = getattr(self, name)(p, team, *args)
         again = self._again(part, p, team) if part else True
-        if part and again is True:
-            # The change and its list are current: an opening within
-            # FRESH_FOR shows the cache, as after a whole read. One that
-            # couldn't be read again isn't stamped: it has to be read.
-            self.stale = False
-            self._write_cache(p.account, team.id, read_at=time.time())
-        elif isinstance(again, portal.Lost):
+        if isinstance(again, portal.Lost):
             said += " The list couldn't be read again: %s" % again
         return said
 
@@ -434,6 +868,8 @@ class Developer:
         if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", identifier):
             raise Refused("A bundle ID looks like com.example.app: letters, digits, dots and hyphens.")
         added = p.add_app_id(team.id, identifier, name.strip() or identifier)
+        # The place is spent now, whatever reading the list again brings.
+        self.spend_quota(p.account, team, added)
         log("portal: new App ID %s" % added.identifier)
         return "app_ids", "Registered “%s”." % added.identifier
 
