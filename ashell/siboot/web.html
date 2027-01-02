@@ -538,14 +538,14 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row:last-child { border-bottom: 0; }
 /* Certificates (Ann, refined flat): one grouped list, no box in a
    box and no Export/Revoke button row making each certificate tall.
-   A row is the seal badge, three lines (name with the "In use"
-   badge after it, serial, expiry with its dot) and a "more" mark;
-   the whole row taps open a bottom option sheet (Export / Revoke /
-   Cancel). The seal is centred against the whole three-line block
-   (align-items: center on the row, Ann: never sitting high), the
-   current certificate takes a pale theme wash instead of the old
-   bar, and a long name or serial gives way with an ellipsis so the
-   badge and the "more" mark never get squeezed. Refresh keeps its
+   A row is three lines (name with the "In use" badge after it,
+   serial, expiry with its dot) and a "more" mark, no leading badge
+   icon (Ann: the placeholder column looked bad); the text starts
+   at the row's own padding. The whole row taps open a bottom
+   option sheet (Export / Revoke / Cancel). The current
+   certificate takes a pale theme wash instead of the old bar, and
+   a long name or serial gives way with an ellipsis so the badge
+   and the "more" mark never get squeezed. Refresh keeps its
    full-width row under the card title (Ann: the capsule at the
    title's right was too small). */
 .cert-list { display: flex; flex-direction: column; border: 1px solid var(--hairline);
@@ -556,10 +556,6 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row.cert.current { background: rgb(var(--tint) / .09); background-clip: padding-box; }
 .row.cert:active:not(:disabled) { background: rgb(var(--tint) / .14); }
 .row.cert:disabled { opacity: .55; cursor: default; }
-.cert-seal { flex: none; align-self: center; display: grid; place-items: center;
-             width: 38px; height: 38px; color: var(--muted); }
-.cert-seal .icon { width: 34px; height: 34px; stroke-width: 1.6; }
-.row.cert.current .cert-seal { color: var(--accent); }
 .cert-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cert-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cert-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2515,20 +2511,27 @@ const portalBusy = t => !!(t && t.running && t.title === 'Reading the developer 
  *  overlapped and the certificate below ghosted and jumped (Ann's
  *  video), as the package rows did on Edit/Done. The same div is
  *  updated in place instead, its height unchanged, and the label keeps
- *  the stage span's kind so only its words change. */
-const refreshButton = (t, reading, onclick) => {
-  const off = busy();
-  return h('div', {class: 'btn secondary' + (reading ? ' signin-btn' : ''),
+ *  the stage span's kind so only its words change. `quiet` is a stage
+ *  read without a task (the certificates page's first, silent read):
+ *  the same words and dots in the button, but no cancel -- there is
+ *  no task to cancel -- and the button still taps through to a manual
+ *  refresh, which then reads as a task with its cancel. The dots
+ *  live in the button alone either way (Ann: the separate row of
+ *  dots under it, at the first certificate's place, looked wrong,
+ *  and tapping refresh before the silent read landed showed both). */
+const refreshButton = (t, reading, onclick, quiet) => {
+  const off = busy(), stage = reading ? t.status || t.title : quiet;
+  return h('div', {class: 'btn secondary' + (stage ? ' signin-btn' : ''),
                    role: reading ? 'status' : 'button',
                    tabindex: reading || off ? '-1' : '0',
                    'aria-disabled': !reading && off ? 'true' : null,
                    onclick: reading || off ? null : onclick,
                    onkeydown: reading || off ? null : e => {
                      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } }},
-    reading ? [h('span', {class: 'signin-stage'}, t.status || t.title), loadDots(),
-               h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
-                            onclick: () => act('cancel_task')}, icon('close'))]
-            : [icon('refresh'), h('span', {class: 'signin-stage'}, 'Refresh data')]);
+    stage ? [h('span', {class: 'signin-stage'}, stage), loadDots(),
+             reading && h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',
+                                     onclick: () => act('cancel_task')}, icon('close'))]
+          : [icon('refresh'), h('span', {class: 'signin-stage'}, 'Refresh data')]);
 };
 const appArt = key => logo(ART[key] || 'DownloadsLogo');
 
@@ -2571,6 +2574,7 @@ async function poll() {
   }
   try { render(); pipFollow(); }
   catch (e) { reportPageError(e); }
+  if (repaintOnState && S && !document.hidden) { repaintOnState = false; repaint(); }
   const quick = S && (busy() || S.question || S.pairing || (S.location.playing && ui.route === 'tools/location'));
   // After a stop the listener is made again (web.py `watch`): the first
   // asks may land while it's down, so the first three failures retry
@@ -2622,7 +2626,7 @@ function ping() { if (!document.hidden) fetch('api/use', {method: 'POST'}).catch
 setInterval(ping, 45000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  ping(); pollSoon(); repaint(); recheckScheme();
+  ping(); pollSoon(); repaint(true); recheckScheme();
   // Back from Settings or WireGuard: what's on may have changed.
   if (S && !busy()) act('check', {backup: !!(ui.local && ui.local.closeWhenOn)}, true);
   // Back in front on Install: the App ID quota is checked quietly.
@@ -2632,13 +2636,28 @@ document.addEventListener('visibilitychange', () => {
 const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
 window.addEventListener('pagehide', hidden);
-window.addEventListener('pageshow', () => { repaint(); recheckScheme(); });
+window.addEventListener('pageshow', () => { repaint(true); recheckScheme(); });
+window.addEventListener('focus', () => repaint(true));
 
-/** Back in front, WebKit sometimes leaves part of the page unpainted until it's touched: painted again (BariStore). */
-function repaint() {
-  const r = document.documentElement;
-  r.style.transform = 'translateZ(0)';
-  requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transform = ''; }));
+/** Back in front, WebKit sometimes leaves part of the page unpainted until it's touched (Ann: the top
+ *  half stayed the ground colour, the bottom was fine, a tap brought it back). One nudge two frames
+ *  long can land before compositing really resumes, so the nudge repeats over the first moment back,
+ *  and once more after the next state lands (`again`): each is the same invisible layer toggle, no
+ *  scroll is touched and nothing flashes. */
+let repaintTimers = [], repaintOnState = true;
+function repaint(again) {
+  if (document.hidden) return;
+  if (again) repaintOnState = true;
+  repaintTimers.forEach(clearTimeout);
+  const nudge = () => {
+    if (document.hidden) return;
+    const r = document.documentElement;
+    r.style.transform = 'translateZ(0)';
+    void r.offsetHeight;
+    requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transform = ''; }));
+  };
+  nudge();
+  repaintTimers = [90, 300, 700].map(ms => setTimeout(nudge, ms));
 }
 
 /** Hands a link to iOS through siboot (the view the page is in opens no other app itself). */
@@ -4365,14 +4384,13 @@ function certsBody() {
   const certs = S.certs, t = taskFor('certs');
   const reading = !!(t && t.running && t.title === 'Reading the certificates');
   // Ann's refined flat list: no Export/Revoke button row under each
-  // certificate. A row is the seal badge -- centred against the
-  // whole three-line block, never sitting high (Ann) -- the name
-  // with "In use" after it (a long name truncates, the badge stays),
-  // the serial shortened to its line with the last six characters
-  // always showing, the expiry with its dot, and a "more" mark at
-  // the right. The whole row taps open the bottom option sheet;
-  // Export and Revoke there run the same actions and confirmations
-  // as the old buttons did.
+  // certificate, and no leading badge icon (Ann: the placeholder
+  // column looked bad). A row is the name with "In use" after it
+  // (a long name truncates, the badge stays), the serial shortened
+  // to its line with the last six characters always showing, the
+  // expiry with its dot, and a "more" mark at the right. The whole
+  // row taps open the bottom option sheet; Export and Revoke there
+  // run the same actions and confirmations as the old buttons did.
   const sheet = c => {
     const e = expiry(c.expires, 'date');
     localPopup({outsideClose: true, build: () => popup({cls: 'sheet', title: raw(c.name),
@@ -4388,7 +4406,6 @@ function certsBody() {
     const e = expiry(c.expires, 'date'), serial = c.serial || '';
     return h('button', {class: 'row cert' + (c.current ? ' current' : ''), type: 'button',
                         'data-k': c.serial, disabled: busy(), onclick: () => sheet(c)},
-      h('span', {class: 'cert-seal', 'aria-hidden': 'true'}, icon('seal')),
       h('span', {class: 'cert-main'},
         h('span', {class: 'cert-title'},
           h('span', {class: 'strong cert-name'}, raw(c.name)),
@@ -4406,9 +4423,13 @@ function certsBody() {
     taskBox('certs'),
     signingCard(),
     card(sectionTitle('person', 'Apple ID certificates'),
-      refreshButton(t, reading, () => act('certs')),
-      certs && (certs.length ? h('div', {class: 'cert-list'}, certs.map(row)) : meta('No certificates.')),
-      !certs && S.account.email && h('div', {class: 'portal-empty'}, loadDots())),
+      // Before the first silent read lands there is no list and no
+      // task: the button itself says it is reading (no cancel, still
+      // tappable for a manual refresh), and no second row of dots
+      // sits under it where the first certificate will be.
+      refreshButton(t, reading, () => act('certs'),
+                    !certs && S.account.email && !reading ? 'Reading the certificates' : null),
+      certs && (certs.length ? h('div', {class: 'cert-list'}, certs.map(row)) : meta('No certificates.'))),
     card(sectionTitle('file', 'From another device'),
       meta('Exported this Apple ID’s certificate on another iPhone or iPad? Import the .p12 file and siboot V signs with it here ' +
            'too, so on a free Apple ID neither device has to revoke the other’s.'),
@@ -7311,6 +7332,7 @@ setInterval(() => { if (S && !document.hidden && statusPage() && !busy())
 // While Loopback's steps are open, it's checked often: they close once it answers.
 setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', {backup: true}, true); }, 3000);
 try { render(); } catch (e) { reportPageError(e); }
+repaint(true);
 })();
 </script>
 </body>

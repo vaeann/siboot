@@ -117,7 +117,7 @@ class Bridge:
 
     def load(self, url):
         self.page_url = url
-        self._ask("couldn't load", lambda own: self._load(own.web, url))
+        self._ask("couldn't load", lambda own: self._load_styled(own, url))
 
     def reload_page(self):
         """The page's address loaded again in siboot's own view: iOS may
@@ -130,7 +130,7 @@ class Bridge:
             return False
         url = self.page_url
         return self._ask("the page could not be loaded again",
-                         lambda own: self._load(own.web, url) or True) is True
+                         lambda own: self._load_styled(own, url) or True) is True
 
     def reload(self, url):
         """The page again, at the #route it was at when the view still knows
@@ -141,7 +141,7 @@ class Bridge:
             here = self._address(own.web)
             target = here if here.startswith(url) else url
             self.page_url = target
-            self._load(own.web, target)
+            self._load_styled(own, target)
         self._ask("couldn't load again", again)
 
     def restyle(self, scheme=None):
@@ -313,6 +313,14 @@ class Bridge:
         call(None, own.controller, "dismissViewControllerAnimated:completion:", (BOOL, True), (ID, None))
         call(None, own.web, "release")
         call(None, own.controller, "release")
+
+    def _load_styled(self, own, url):
+        """The ground colour brought up to the saved theme first, then the
+        page loaded: a reload after picked colours changed (or a system
+        scheme change while the page was gone) must not leave the old
+        colour under a page whose top half WebKit hasn't repainted yet."""
+        self._restyle(own)
+        self._load(own.web, url)
 
     def _load(self, web, url):
         o = self.o

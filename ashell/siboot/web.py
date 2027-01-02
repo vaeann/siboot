@@ -834,7 +834,7 @@ def action(app, r, web):
             state.save_settings(patch)
             if {"notify_leads", "language", "signing_certificate"} & patch.keys():
                 app.notify_reschedule()
-            if {"theme", "appearance"} & patch.keys():
+            if {"theme", "appearance", "main_color", "secondary_color"} & patch.keys():
                 web.bridge.restyle()
             return ok
         if a == "scheme":

@@ -2487,8 +2487,11 @@ class Page(unittest.TestCase):
                       "appearanceNow === 'system' ? 'light dark' : schemeNow",
                       'html[data-appearance="system"] { color-scheme: light dark; }',
                       'html[data-scheme="dark"] { color-scheme: dark; }',
-                      "ping(); pollSoon(); repaint(); recheckScheme();",
-                      "window.addEventListener('pageshow', () => { repaint(); recheckScheme(); });",
+                      "ping(); pollSoon(); repaint(true); recheckScheme();",
+                      "window.addEventListener('pageshow', () => { repaint(true); recheckScheme(); });",
+                      "window.addEventListener('focus', () => repaint(true));",
+                      "repaintTimers = [90, 300, 700].map(ms => setTimeout(nudge, ms));",
+                      "if (repaintOnState && S && !document.hidden) { repaintOnState = false; repaint(); }",
                       "act('scheme_ask', null, true)"):
             self.assertIn(shown, page)
         chunk = page[page.index("const THEMES ="):page.index("/** siboot's own pictures")]
@@ -2602,8 +2605,11 @@ class Page(unittest.TestCase):
         self.assertTrue(web.action(None, {"action": "settings",
                                           "settings": {"appearance": "dark"}}, fake_web)["ok"])
         self.assertEqual(state.settings()["appearance"], "dark")
+        self.assertTrue(web.action(None, {"action": "settings",
+                                          "settings": {"secondary_color": "0B8589"}}, fake_web)["ok"])
         self.assertTrue(web.action(None, {"action": "scheme", "scheme": "light"}, fake_web)["ok"])
-        self.assertEqual(seen, [None, "light"])
+        self.assertEqual(seen, [None, None, "light"],
+                         "picked colours restyle the ground too, not only theme/appearance")
         self.assertEqual(web.action(None, {"action": "scheme_ask"}, fake_web),
                          {"ok": True, "scheme": "dark"})
 
@@ -2941,12 +2947,12 @@ class Page(unittest.TestCase):
 
     def test_certificate_rows_are_three_lines(self):
         # Ann's refined flat list: no Export/Revoke button row under
-        # each certificate (it made the card tall and empty). A row
-        # is the seal badge centred against the whole three-line
-        # block (Ann: never sitting high), the name with "In use"
-        # after it, the serial shortened to its line with the last
-        # six characters always showing, the expiry with its dot,
-        # and a "more" mark; the whole row taps open a bottom option
+        # each certificate (it made the card tall and empty), and no
+        # leading badge icon (Ann: the placeholder column looked
+        # bad). A row is the name with "In use" after it, the serial
+        # shortened to its line with the last six characters always
+        # showing, the expiry with its dot, and a "more" mark; the
+        # whole row taps open a bottom option
         # sheet (Export / Revoke / Cancel, a lone Revoke with Cancel
         # only) running the same actions as the old buttons. Refresh
         # keeps its full-width row under the card title (Ann: the
@@ -2954,9 +2960,8 @@ class Page(unittest.TestCase):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("return h('button', {class: 'row cert' + (c.current ? ' current' : ''), type: 'button',", page)
-        self.assertIn("h('span', {class: 'cert-seal', 'aria-hidden': 'true'}, icon('seal')),", page)
+        self.assertNotIn("cert-seal", page)
         self.assertIn(".row.cert { align-items: center; gap: 12px; min-height: 0; padding: 14px;", page)
-        self.assertIn(".cert-seal { flex: none; align-self: center; display: grid; place-items: center;", page)
         self.assertIn(".cert-more { flex: none; align-self: center; display: grid; place-items: center;", page)
         self.assertIn("h('span', {class: 'strong cert-name'}, raw(c.name)),\n"
                       "          c.current && h('span', {class: 'badge'}, 'In use')),", page)
@@ -2980,8 +2985,20 @@ class Page(unittest.TestCase):
         self.assertIn("button('Cancel', closeLocal, {cls: 'sheet-cancel'})]})});", page)
         self.assertIn(".popup.sheet { align-self: end; justify-self: center; padding: 20px 16px 16px; gap: 10px; }", page)
         self.assertIn(".popup.sheet .actions .btn.danger { color: var(--negative); }", page)
-        self.assertIn("card(sectionTitle('person', 'Apple ID certificates'),\n"
-                      "      refreshButton(t, reading, () => act('certs')),", page)
+        self.assertIn("refreshButton(t, reading, () => act('certs'),\n"
+                      "                    !certs && S.account.email && !reading ? 'Reading the certificates' : null),", page)
+        # Ann: before the first silent read lands, the dots sat in a
+        # row of their own under the button, at the first
+        # certificate's place, and tapping refresh then showed two
+        # sets. The button itself says it is reading now -- no
+        # cancel, there is no task -- and the row below is gone.
+        self.assertNotIn("!certs && S.account.email && h('div', {class: 'portal-empty'}, loadDots())", page)
+        self.assertIn("const refreshButton = (t, reading, onclick, quiet) => {", page)
+        self.assertIn("reading && h('button', {class: 'x signin-cancel', type: 'button', 'aria-label': 'Cancel',", page)
+        # The portal pages share the button without the quiet stage:
+        # their reading state and cancel are as they were.
+        self.assertIn("refreshButton(t, portalBusy(t), () => act('portal', {part})))", page)
+        self.assertIn("refreshButton(t, portalBusy(t), () => act('portal')),", page)
         self.assertNotIn("cert-refresh", page)
         # Ann's video: tapping Refresh, the reading stage overlapped
         # "Refresh data" and the certificate below ghosted and jumped.
@@ -2991,7 +3008,7 @@ class Page(unittest.TestCase):
         # states (as the package rows on Edit/Done) is updated in
         # place; the label keeps the stage span's kind, so only its
         # words change and the height never moves.
-        self.assertIn("return h('div', {class: 'btn secondary' + (reading ? ' signin-btn' : ''),", page)
+        self.assertIn("return h('div', {class: 'btn secondary' + (stage ? ' signin-btn' : ''),", page)
         self.assertNotIn("secondary('Refresh data'", page)
         self.assertIn("h('span', {class: 'signin-stage'}, 'Refresh data')", page)
         self.assertIn("role: reading ? 'status' : 'button',", page)

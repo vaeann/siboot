@@ -225,6 +225,22 @@ class FullScreen(unittest.TestCase):
         self.assertEqual(self.bridge.scheme(), "dark")
         self.assertEqual(ui.sent("setOverrideUserInterfaceStyle:")[-1][2:], (0,))
 
+    def test_reload_restyles_the_ground_first(self):
+        # A page loaded again (killed in the background) gets the ground
+        # colour of the theme now saved, picked colours included, before
+        # it loads -- not the colour from when the view was presented.
+        before = state.settings()
+        self.addCleanup(state.save_settings, before)
+        self.assertTrue(self.bridge.present(URL, WINDOW))
+        state.save_settings({"theme": "mist", "appearance": "light", "secondary_color": "0B8589"})
+        self.bridge.reload_page()
+        colours = [e[2:] for e in self.ui.sent("colorWithRed:green:blue:alpha:")]
+        self.assertEqual(colours[-1], (231 / 255, 243 / 255, 243 / 255, 1.0))
+        order = [e[1] for e in self.ui.log]
+        self.assertLess(len(order) - 1 - order[::-1].index("setBackgroundColor:"),
+                        len(order) - 1 - order[::-1].index("loadRequest:"),
+                        "ground first, then the page")
+
     def test_the_window_it_goes_over(self):
         other = "0F000000-0000-4000-8000-000000000000"
         for windows, active, asked, where in (
