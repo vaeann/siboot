@@ -847,8 +847,19 @@ class Page(unittest.TestCase):
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn(".count { position: absolute; top: 12px; right: 12px; width: 24px; height: 24px; padding: 0; border-radius: 50%;", page)
+        # The badge is a span inside the tile: the tile-title span rule
+        # must not override its 13px/line-height 1, or the number sits
+        # oversized and off-centre in the circle (Ann spotted it).
+        self.assertIn(".grid > .tool-tile span:not(.count) {", page)
+        self.assertIn(".grid > .tool-tile span:not(.count) { font-size: clamp(13px, 3.8dvh, 17px); }", page)
+        self.assertNotIn(".grid > .tool-tile span {", page)
         self.assertIn(".tool-tile .count { top: 4px; right: 4px; width: 20px; height: 20px; }", page)
-        self.assertIn("#tabbar button .count { top: 1px; right: auto; left: calc(50% + 5px); width: 18px; height: 18px; font-size: 11px; letter-spacing: -.5px; }", page)
+        self.assertIn("#tabbar button .count { top: 1px; right: auto; left: calc(50% + 5px); width: 18px; height: 18px; font-size: 11px; }", page)
+        # Ann: the number sat off centre in both circles. Grid centring
+        # centres the line box, not the digit ink; trim to cap height,
+        # and no letter-spacing trailing the digit to shift it sideways.
+        self.assertIn("text-box: trim-both cap alphabetic;", page)
+        self.assertNotIn("letter-spacing: -.5px", page)
         self.assertIn("b.getAttribute('data-tab') === 'tools'", page)
         # The tab bar draws before the first state arrives: reading
         # S.updates with S null stopped the page, tab bar alone.
@@ -869,6 +880,25 @@ class Page(unittest.TestCase):
         self.assertLess(start.index("setInterval"), start.index("try { render(); }"))
         self.assertIn("try { render(); } catch (e) { reportPageError(e); }", start)
         self.assertIn("if (!S || (calm && since === actions)) {", page)
+
+    def test_back_from_a_stop_the_page_is_back_in_about_a_second(self):
+        # Ann: coming back from the background felt slow. The log put
+        # the rebuild at a fixed 2.0 s, nearly all of it waiting: the
+        # watch looked 4x a second, closing the listener waited up to
+        # 0.5 s for its next wake, and a dead page was given 1.5 s
+        # before being loaded again because a live one only retried
+        # after 1.5 s. Now the watch looks 10x a second, the listener
+        # wakes every 0.05 s, the page retries its first three
+        # failures in 0.3 s, and the wait is 0.8 s -- a live page is
+        # back inside it and isn't loaded again over it.
+        self.assertEqual((web.Web.tick, web.Web.back), (0.1, 0.8))
+        with open(os.path.join(helpers.ROOT, "siboot", "web.py"), encoding="utf-8") as f:
+            server = f.read()
+        self.assertIn('kwargs={"poll_interval": 0.05}', server)
+        with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("const soon = lost && lost <= 3 && !document.hidden ? 300 : null;", page)
+        self.assertIn("soon !== null ? soon : pipWanted ? 600", page)
 
     def test_source_apps_add_to_install_and_packages_say_their_source(self):
         # Ann: a source app adds to Install from its page or by long
@@ -932,7 +962,17 @@ class Page(unittest.TestCase):
         self.assertNotIn("tick-slot", page)
         self.assertNotIn("icon('check', 'tick')", page)
         self.assertIn("class: x.key === now.key ? 'on' : null", page)
-        self.assertIn(".menu button.on { background: rgb(var(--tint) / .12); }", page)
+        # Ann: the highlight's bottom line looked thicker than the
+        # one above it -- the tint ran under the row's own
+        # translucent bottom hairline and darkened it, while the
+        # line above sits over plain raised. The tint stops at the
+        # padding box, here and on the version-choice rows.
+        self.assertIn(".menu button.on { background: rgb(var(--tint) / .12); "
+                      "background-clip: padding-box; }", page)
+        self.assertIn(".menu button.on:active { background: rgb(var(--tint) / .18); "
+                      "background-clip: padding-box; }", page)
+        self.assertIn(".row.choice.on { background: rgb(var(--tint) / .09); "
+                      "background-clip: padding-box; }", page)
         self.assertIn(".menu button.edit-row > .icon { justify-self: center; }", page)
         # Ann: on the package-management page the Add button under
         # the list is centred, plus and label together; the
@@ -1908,7 +1948,8 @@ class Page(unittest.TestCase):
         # Ann: under the phone's line on Install, one line for what
         # installs sign with. The Apple ID says the App ID quota left
         # ("App ID 剩余名额 6 个"), tapping it goes straight to the App
-        # IDs page; an imported certificate (personal or enterprise)
+        # IDs page, in the link colour with no chevron; an imported
+        # certificate (personal or enterprise)
         # says its time left ("当前证书剩余有效期 87 天") and opens
         # Tools › Certificates. The quota is the portal's last read;
         # with none read (a paid team, or never opened) that line
@@ -1929,6 +1970,10 @@ class Page(unittest.TestCase):
         self.assertIn("mix('App ID quota left: %@', raw(String(left)))", head)
         self.assertIn("[dotLine(text, tone), known, quota]", head)   # under the phone's line
         self.assertIn(".brand button.device { background: none; border: 0;", page)
+        # Ann: no chevron on that line; the link colour alone says it
+        # taps, on both the quota and the certificate wording.
+        self.assertNotIn("icon('chevron'", head)
+        self.assertIn("display: inline-flex; align-items: center; color: var(--accent); }", page)
         # The header redraws when the number lands or changes, when
         # the signing certificate is switched, and as its days tick.
         self.assertIn("fill('header', J([S.device, S.self_pair, S.portal && S.portal.left, signedWith(),", page)
@@ -2757,8 +2802,9 @@ class Page(unittest.TestCase):
         # date, not the name, where a long name wrapped around it,
         # and the certificate in use carries a bar down its left
         # side. Export/Revoke sit side by side centred under a
-        # divider at the bottom of the box; Refresh is a capsule at
-        # the right of the card title, not a full row of its own.
+        # divider at the bottom of the box; Refresh keeps its
+        # full-width row under the card title (Ann: the capsule at
+        # the title's right was too small, back to the big button).
         with open(os.path.join(helpers.ROOT, "siboot", "web.html"), encoding="utf-8") as f:
             page = f.read()
         self.assertIn("h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(c.name)),\n"
@@ -2781,9 +2827,9 @@ class Page(unittest.TestCase):
         self.assertIn(".row.cert .cert-actions .btn.small { flex: 0 1 118px; min-width: 0; min-height: 38px;", page)
         self.assertNotIn(".row.cert { align-items: center; gap: 8px; }", page)
         self.assertNotIn(".row.cert .btn.small { align-self: center; }", page)
-        self.assertIn("sectionTitle('person', 'Apple ID certificates',\n"
-                      "        h('div', {class: 'cert-refresh'}, refreshButton(t, reading, () => act('certs'))))", page)
-        self.assertIn(".cert-refresh .btn { min-height: 34px; padding: 5px 12px; border-radius: 999px;", page)
+        self.assertIn("card(sectionTitle('person', 'Apple ID certificates'),\n"
+                      "      refreshButton(t, reading, () => act('certs')),", page)
+        self.assertNotIn("cert-refresh", page)
         self.assertIn(".row.cert .serial-head { min-width: 0; overflow: hidden; "
                       "text-overflow: ellipsis; white-space: nowrap; }", page)
         self.assertIn(".row.cert .serial-tail { flex: none; white-space: nowrap; }", page)

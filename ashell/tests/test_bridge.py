@@ -462,7 +462,7 @@ class Watch(unittest.TestCase):
 
     def test_after_a_stop_it_has_less_time(self):
         """iOS stopped a-Shell: the listener is asked at once, and a page
-        that was ended meanwhile is loaded again 1.5 s later."""
+        that was ended meanwhile is loaded again 0.8 s later."""
         self.web.silent = 60
         self.asking.set()
         answers, asked = web.Web.answers, []

@@ -428,10 +428,10 @@ class Handler(BaseHTTPRequestHandler):
 class Web:
     """The page's server at 127.0.0.1:`port`, under `key`."""
 
-    tick, gap = 0.25, 2.0   # watch: s between looks; a look this late means iOS stopped a-Shell meanwhile
+    tick, gap = 0.1, 2.0    # watch: s between looks; a look this late means iOS stopped a-Shell meanwhile
     every = 3               # watch: s between asks of its own address
     silent = 12             # watch: the page in siboot's own view asks at least this often, or it's gone
-    back = 1.5              # watch: and this soon after a stop
+    back = 0.8              # watch: and this soon after a stop (the page retries fast, web.html `poll`)
     tries = 3               # watch: times it's loaded again before a-Shell's browser is used instead
     shown = 3               # front: a page that's shown asks at least every 1.5 s
 
@@ -448,7 +448,9 @@ class Web:
         """Raises OSError when the port can't be taken."""
         self.server = Server(("127.0.0.1", self.port), Handler)
         self.server.web = self
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True,
+        # A short poll: shutdown() in make_again waits for the next
+        # wake, and the page can't ask while the listener is down.
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
                          name="web").start()
 
     def stop(self):
@@ -487,7 +489,7 @@ class Web:
         """Keeps the page's address answering, and the page in siboot's own
         view alive.
 
-        Four times a second it looks at the clock: a look that comes late by
+        Ten times a second it looks at the clock: a look that comes late by
         far means iOS stopped a-Shell meanwhile, and may have taken the
         listener. It's asked at once then, and made again before the page
         gives up (BariStore's). Otherwise it's asked every 3 s, and two
@@ -495,8 +497,10 @@ class Web:
 
         siboot's own view has no reload button, and a page whose process iOS
         ended to free memory can stay blank there, which nothing tells siboot.
-        So a page that asks nothing for 12 s, or for 1.5 s after a stop, is
-        loaded again (`revive`)."""
+        So a page that asks nothing for 12 s, or for 0.8 s after a stop, is
+        loaded again (`revive`). A page that lived retries within 0.3 s
+        (web.html `poll`), so it asks again well inside that 0.8 s and
+        isn't loaded again over it."""
         misses, last = 0, time.time()
         asked, heard, self.due = last, 0.0, last + self.silent
         while not self.stopped.wait(self.tick):
